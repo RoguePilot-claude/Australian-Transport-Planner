@@ -127,6 +127,8 @@ struct App {
     map_pinned: bool,
     /// The legs whose stops are opened: (option name, or PIN for the pinned trip; leg).
     open_legs: HashSet<(String, usize)>,
+    /// Set when the trip pinned had already finished, so it isn't dropped straight away.
+    keep_pin: bool,
     /// Whether the last plan was to arrive by its time rather than leave after it.
     arrive_by: bool,
     /// The note on the timetable in use, and the saved file's time when it was loaded, to
@@ -233,6 +235,7 @@ pub fn run(data_dir: PathBuf, external_dir: Option<PathBuf>) -> Result<(), slint
         pinned: None,
         map_pinned: false,
         open_legs: HashSet::new(),
+        keep_pin: false,
         arrive_by: false,
         timetable: None,
         cache_stamp: None,
@@ -653,6 +656,7 @@ pub fn run(data_dir: PathBuf, external_dir: Option<PathBuf>) -> Result<(), slint
             let mut g = a.lock().unwrap();
             g.current = None;
             g.pinned = None;
+            g.keep_pin = false;
             g.open_legs.retain(|(k, _)| k != PIN);
             let _ = std::fs::remove_file(g.data_dir.join(CURRENT_FILE));
             std::mem::take(&mut g.map_pinned)
@@ -1068,6 +1072,8 @@ fn pin(ui: &AppWindow, app: &Shared, i: i32) {
             return;
         }
         let trip = CurrentTrip { from, to, time, date, label: v.label.clone(), depart_at: v.depart_at, arrive_at: v.arrive_at };
+        let (today, now) = local_now();
+        g.keep_pin = !trip.is_current(today, now);
         if g.current.as_ref() != Some(&trip) {
             let _ = std::fs::write(g.data_dir.join(CURRENT_FILE), trip.encode());
             g.current = Some(trip);
@@ -1118,7 +1124,7 @@ fn is_pinned(g: &App, v: &OptionView) -> bool {
 fn show_pin(ui: &AppWindow, app: &Shared) {
     let (today, now) = local_now();
     let mut g = app.lock().unwrap();
-    if g.current.as_ref().is_some_and(|c| !c.is_current(today, now)) {
+    if !g.keep_pin && g.current.as_ref().is_some_and(|c| !c.is_current(today, now)) {
         g.current = None;
         g.pinned = None;
         g.open_legs.retain(|(k, _)| k != PIN);

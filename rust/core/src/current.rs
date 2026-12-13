@@ -50,10 +50,12 @@ impl CurrentTrip {
         (!trip.from.is_empty() && !trip.to.is_empty()).then_some(trip)
     }
 
-    /// Whether to offer it at `now` (seconds after midnight) on `today`: until half an hour
-    /// after it arrives, including a trip from yesterday that runs past midnight.
+    /// Whether to keep it at `now` (seconds after midnight) on `today`: from when it's
+    /// pinned, for any day ahead, until half an hour after it arrives, including a trip from
+    /// yesterday that runs past midnight.
     pub fn is_current(&self, today: Date, now: Seconds) -> bool {
         let now_on_its_day = match today.0 - self.date.0 {
+            d if d < 0 => return true,
             0 => now,
             1 => now + DAY,
             _ => return false,
@@ -98,7 +100,10 @@ mod tests {
         assert!(t.is_current(d, 9 * 3600 + 29 * 60));
         assert!(!t.is_current(d, 9 * 3600 + 31 * 60));
         assert!(!t.is_current(d.add_days(1), 60));
-        assert!(!t.is_current(d.add_days(-1), 8 * 3600));
+        // A trip pinned for tomorrow, or later, is kept until then.
+        assert!(t.is_current(d.add_days(-1), 23 * 3600));
+        assert!(t.is_current(d.add_days(-5), 8 * 3600));
+        assert!(!t.is_current(d.add_days(2), 60));
         // A trip that runs past midnight is still offered just after it.
         let late = CurrentTrip { depart_at: 23 * 3600 + 50 * 60, arrive_at: 24 * 3600 + 40 * 60, ..t };
         assert!(late.is_current(d.add_days(1), 30 * 60));
