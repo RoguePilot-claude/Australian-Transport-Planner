@@ -129,6 +129,9 @@ struct App {
     open_legs: HashSet<(String, usize)>,
     /// Set when the trip pinned had already finished, so it isn't dropped straight away.
     keep_pin: bool,
+    // The leg of the pinned trip last opened by itself because you were riding it, so it opens
+    // once and you can close it again.
+    pin_auto_open: Option<usize>,
     /// Whether the last plan was to arrive by its time rather than leave after it.
     arrive_by: bool,
     /// The note on the timetable in use, and the saved file's time when it was loaded, to
@@ -236,6 +239,7 @@ pub fn run(data_dir: PathBuf, external_dir: Option<PathBuf>) -> Result<(), slint
         map_pinned: false,
         open_legs: HashSet::new(),
         keep_pin: false,
+        pin_auto_open: None,
         arrive_by: false,
         timetable: None,
         cache_stamp: None,
@@ -657,6 +661,7 @@ pub fn run(data_dir: PathBuf, external_dir: Option<PathBuf>) -> Result<(), slint
             g.current = None;
             g.pinned = None;
             g.keep_pin = false;
+            g.pin_auto_open = None;
             g.open_legs.retain(|(k, _)| k != PIN);
             let _ = std::fs::remove_file(g.data_dir.join(CURRENT_FILE));
             std::mem::take(&mut g.map_pinned)
@@ -1074,6 +1079,7 @@ fn pin(ui: &AppWindow, app: &Shared, i: i32) {
         let trip = CurrentTrip { from, to, time, date, label: v.label.clone(), depart_at: v.depart_at, arrive_at: v.arrive_at };
         let (today, now) = local_now();
         g.keep_pin = !trip.is_current(today, now);
+        g.pin_auto_open = None;
         if g.current.as_ref() != Some(&trip) {
             let _ = std::fs::write(g.data_dir.join(CURRENT_FILE), trip.encode());
             g.current = Some(trip);
@@ -1149,7 +1155,7 @@ fn show_pin(ui: &AppWindow, app: &Shared) {
         }
         refresh_rows(ui, app);
     }
-    let g = app.lock().unwrap();
+    let mut g = app.lock().unwrap();
     let Some(c) = g.current.clone() else {
         ui.set_has_pin(false);
         ui.set_pin_note("".into());
@@ -1173,6 +1179,14 @@ fn show_pin(ui: &AppWindow, app: &Shared) {
         1 => Some(now + 24 * 3600),
         _ => None,
     };
+    // Open the leg you're riding, once, so its next stops show without a tap.
+    if let Some(i) = now_on.and_then(|n| trainplanner_core::session::riding_leg(&v, n)) {
+        if g.pin_auto_open != Some(i) {
+            g.pin_auto_open = Some(i);
+            g.open_legs.insert((PIN.to_string(), i));
+        }
+    }
+    let next = now_on.map(|n| trainplanner_core::session::next_step(&v, n)).unwrap_or_default();
     let row = option_row(&v, now_on, &g.open_legs, PIN, true);
     let status = match now_on {
         Some(n) if n >= v.arrive_at => "Arrived".to_string(),
@@ -1205,6 +1219,7 @@ fn show_pin(ui: &AppWindow, app: &Shared) {
     ui.set_pin_when(when.join(" · ").into());
     ui.set_pin_date(date.into());
     ui.set_pin_row(row);
+    ui.set_pin_next(next.into());
     ui.set_pin_note("".into());
     ui.set_has_pin(true);
 }

@@ -9,6 +9,7 @@
 #   dump NAME          the screen as text (uiautomator), if Android can read it
 #   file NAME TEXT     write TEXT (\t for a tab) to the app's own file NAME
 #   zip                put the timetable zip where Settings > Import zip looks
+#   cache              put the ready-made timetable (CACHE) in the app's storage
 #   start / stop       start or stop the app
 #   log NAME           the app's log so far
 # Comments start with #.
@@ -23,7 +24,8 @@ adb shell wm size > "$OUT/screen.txt"
 echo "density $DENSITY" >> "$OUT/screen.txt"
 px() { awk -v v="$1" -v d="$DENSITY" 'BEGIN { printf "%d", v * d / 160 + 0.5 }'; }
 n=0
-while IFS= read -r line || [ -n "$line" ]; do
+# Steps come in on descriptor 3, as adb reads standard input and would eat them.
+while IFS= read -r -u 3 line || [ -n "$line" ]; do
   line="${line%%#*}"
   set -- $line
   [ $# -eq 0 ] && continue
@@ -35,15 +37,16 @@ while IFS= read -r line || [ -n "$line" ]; do
     text) adb shell input text "$(printf '%s' "$*" | sed 's/ /%s/g')" ;;
     key) adb shell input keyevent "KEYCODE_$1" ;;
     wait) sleep "$1" ;;
-    shot) n=$((n + 1)); adb exec-out screencap -p > "$OUT/$(printf %02d "$n")-$1.png" ;;
+    shot) n=$((n + 1)); adb exec-out screencap -p > "$OUT/$(printf %02d "$n")-$1.png" < /dev/null ;;
     dump) adb shell uiautomator dump /sdcard/ui.xml > /dev/null 2>&1; adb pull /sdcard/ui.xml "$OUT/$1.xml" > /dev/null 2>&1 ;;
     file) name=$1; shift; printf "$*" | adb shell run-as "$PKG" sh -c "'mkdir -p files && cat > files/$name'" ;;
     zip) adb shell mkdir -p "/sdcard/Android/data/$PKG/files"; adb push "$ZIP" "/sdcard/Android/data/$PKG/files/gtfs.zip" > /dev/null ;;
+    cache) adb exec-in run-as "$PKG" sh -c "'mkdir -p files && cat > files/feed.cache'" < "$CACHE"; adb shell run-as "$PKG" ls -l files ;;
     start) adb shell monkey -p "$PKG" -c android.intent.category.LAUNCHER 1 > /dev/null 2>&1 ;;
     stop) adb shell am force-stop "$PKG" ;;
     log) adb logcat -d > "$OUT/$1.log" ;;
     *) echo "unknown step $cmd" ;;
   esac
   sleep 1
-done < "$1"
+done 3< "$1"
 adb logcat -d > "$OUT/logcat.txt"

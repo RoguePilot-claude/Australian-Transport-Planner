@@ -797,6 +797,8 @@ export component AppWindow inherits Window {
     in property <string> pin-date;
     in property <OptionRow> pin-row;
     in property <string> pin-note;
+    // What to do next on the pinned trip: where to board, where to get off, the next stop.
+    in property <string> pin-next;
     // The Map tab shows the pinned trip rather than the selected option.
     in property <bool> map-pinned;
     // The same warning worded for the Settings tab.
@@ -1631,6 +1633,7 @@ export component AppWindow inherits Window {
                         Text { text: root.pin-title; wrap: word-wrap; font-size: 17px; font-weight: 600; color: Palette.foreground; }
                         if root.pin-date != "": Text { text: root.pin-date; font-size: 13px; color: Palette.accent-background; }
                         Text { text: root.pin-when; wrap: word-wrap; font-size: 13px; color: Palette.foreground.with-alpha(0.85); }
+                        if root.pin-next != "": Text { text: root.pin-next; wrap: word-wrap; font-size: 15px; font-weight: 600; color: Tone.train; }
                         Text { text: root.pin-row.label; wrap: word-wrap; font-size: 12px; color: Palette.foreground.with-alpha(0.7); }
                         if root.pin-note != "": Text { text: root.pin-note; wrap: word-wrap; font-size: 12px; color: Tone.warn; }
                         HorizontalLayout {

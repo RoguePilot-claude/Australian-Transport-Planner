@@ -458,6 +458,48 @@ fn with_platform(name: &str, platform: Option<&str>) -> String {
     }
 }
 
+/// "5 min" or "1 h 5 min", rounded up to the minute.
+fn minutes_text(secs: Seconds) -> String {
+    let m = (secs.max(0) + 59) / 60;
+    if m < 60 {
+        format!("{m} min")
+    } else {
+        format!("{} h {} min", m / 60, m % 60)
+    }
+}
+
+/// What to do next on trip `v` at `now` (seconds after midnight of its day), in one line:
+/// where and when to board, where to get off and the next stop on the way, or where to walk
+/// and when the next one leaves. Empty once the trip is over.
+pub fn next_step(v: &OptionView, now: Seconds) -> String {
+    let platform = |p: &str| if p.is_empty() { String::new() } else { format!(", platform {p}") };
+    for (i, l) in v.legs.iter().enumerate() {
+        if now >= l.end {
+            continue;
+        }
+        if l.kind == "walk" {
+            return match v.legs.get(i + 1) {
+                Some(n) => format!("{}, then board at {} for {}{}", l.what, clock(n.start), n.what, platform(&n.platform)),
+                None => l.what.clone(),
+            };
+        }
+        if now < l.start {
+            return format!("Board at {}{} in {}: {}", l.from, platform(&l.platform), minutes_text(l.start - now), l.what);
+        }
+        let off = format!("Get off at {} in {}", l.to, minutes_text(l.end - now));
+        return match l.stops.iter().find(|s| s.at > now) {
+            Some(s) => format!("{off}. Next stop {}", s.name),
+            None => format!("{off}. It's the next stop"),
+        };
+    }
+    String::new()
+}
+
+/// The leg of trip `v` you're riding at `now`, if any (not a walk).
+pub fn riding_leg(v: &OptionView, now: Seconds) -> Option<usize> {
+    v.legs.iter().position(|l| l.kind != "walk" && l.start <= now && now < l.end)
+}
+
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
@@ -564,6 +606,15 @@ pub(crate) mod tests {
         let again = s.trip(d, "Westall", "Upfield", top.depart_at, &top.label, None).unwrap();
         assert_eq!((again.label.as_str(), again.depart_at, again.arrive_at), (top.label.as_str(), top.depart_at, top.arrive_at));
         assert!(s.trip(d, "Westall", "Upfield", top.depart_at, "No such option", None).is_none());
+        // What to do next, before, on and after the first leg.
+        let before = next_step(&top, top.depart_at - 300);
+        assert!(before.starts_with("Board at Westall") && before.contains(" in 5 min: "), "{before}");
+        let first = &top.legs[0];
+        let on = next_step(&top, first.start + 60);
+        assert!(on.starts_with(&format!("Get off at {} in ", first.to)) && on.contains("Next stop "), "{on}");
+        assert_eq!(riding_leg(&top, first.start + 60), Some(0));
+        assert_eq!(riding_leg(&top, top.depart_at - 1), None);
+        assert_eq!(next_step(&top, top.arrive_at), "");
         // Earlier and later trains: the times the buttons step to.
         if let Some(t) = s.leave_for_earlier(d, "Westall", "Upfield", top.arrive_at) {
             let earlier = s.plan(d, "Westall", "Upfield", t).unwrap();
