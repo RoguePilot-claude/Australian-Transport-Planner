@@ -11,6 +11,13 @@ use crate::timetable::{self, is_bus, replacement_buses, vehicle_name, Journey, L
 use crate::{clock, links, Date, Feed, Seconds};
 use std::sync::Arc;
 
+/// A stop a leg passes on the way, with when it gets there.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct StopView {
+    pub at: Seconds,
+    pub name: String,
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct LegView {
     /// "ride" (a train), "bus" (a replacement bus), "tram", "busroute" (an ordinary bus) or
@@ -24,6 +31,16 @@ pub struct LegView {
     pub live_level: LiveLevel,
     /// The platform this train leaves from ("1", "2A"), empty when not known or not a train.
     pub platform: String,
+    /// "Cranbourne train to Sunbury via Metro Tunnel", or "Walk 4 min".
+    pub what: String,
+    /// Where the leg starts and ends, when, and the platform it arrives at.
+    pub from: String,
+    pub to: String,
+    pub start: Seconds,
+    pub end: Seconds,
+    pub to_platform: String,
+    /// The stops in between, in order (none for a walk).
+    pub stops: Vec<StopView>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -208,6 +225,63 @@ impl Session {
     /// change that gets there within the Settings cut-off (normally
     /// [`crate::planner::REASONABLE_EXTRA_MINUTES`]) of it.
     pub fn plan(&mut self, date: Date, from: &str, to: &str, time: Seconds) -> Result<Vec<OptionView>, String> {
+        self.plan_by(date, from, to, time, false)
+    }
+
+    /// [Session::plan], or with `arrive_by` the trips that leave latest and still arrive by
+    /// `time`, latest first.
+    pub fn plan_by(&mut self, date: Date, from: &str, to: &str, time: Seconds, arrive_by: bool) -> Result<Vec<OptionView>, String> {
+        let cutoff = self.settings.cutoff_minutes;
+        let (views, journeys, times_live) = self.build(date, from, to, time, arrive_by, cutoff)?;
+        self.last_plan = Some((date, journeys, times_live));
+        Ok(views)
+    }
+
+    /// For "Earlier trains" when leaving after a time: the latest leave time of a trip that
+    /// arrives before `arrive_before` (the earliest arrival on screen), or None.
+    pub fn leave_for_earlier(&mut self, date: Date, from: &str, to: &str, arrive_before: Seconds) -> Option<Seconds> {
+        let by = arrive_before - 60;
+        if by < 0 {
+            return None;
+        }
+        let cutoff = self.settings.cutoff_minutes;
+        let (views, _, _) = self.build(date, from, to, by, true, cutoff).ok()?;
+        views.iter().filter(|v| v.has_journey).map(|v| v.depart_at).max()
+    }
+
+    /// For "Later trains" when arriving by a time: when the quickest trip leaving at
+    /// `leave_after` or later gets in, or None.
+    pub fn arrive_for_later(&mut self, date: Date, from: &str, to: &str, leave_after: Seconds) -> Option<Seconds> {
+        let cutoff = self.settings.cutoff_minutes;
+        let (views, _, _) = self.build(date, from, to, leave_after, false, cutoff).ok()?;
+        views.iter().filter(|v| v.has_journey).map(|v| v.arrive_at).min()
+    }
+
+    /// The option called `label` among the trips leaving from `depart_at` (a trip planned
+    /// before, such as the one pinned), with live news laid over it when `feed` is given.
+    /// Leaves the last plan alone.
+    pub fn trip(&mut self, date: Date, from: &str, to: &str, depart_at: Seconds, label: &str, feed: Option<&LiveFeed>) -> Option<OptionView> {
+        // Every option, however slow, so the one wanted isn't cut.
+        let (views, journeys, times_live) = self.build(date, from, to, depart_at, false, 24 * 60).ok()?;
+        let i = views.iter().position(|v| v.has_journey && v.label == label)?;
+        let mut v = views.into_iter().nth(i)?;
+        if let (Some(feed), Some(j)) = (feed, journeys.get(i).cloned().flatten()) {
+            let (tt, _) = self.plan_tt(date)?;
+            lay_live(&mut v, &j, tt, feed, times_live);
+        }
+        Some(v)
+    }
+
+    #[allow(clippy::type_complexity)]
+    fn build(
+        &mut self,
+        date: Date,
+        from: &str,
+        to: &str,
+        time: Seconds,
+        arrive_by: bool,
+        cutoff: i32,
+    ) -> Result<(Vec<OptionView>, Vec<Option<Journey>>, bool), String> {
         let shapes = self.shapes.clone();
         self.ensure(date).ok_or("Load a timetable first")?;
         let times_live = self.plan_tt(date).ok_or("Load a timetable first")?.1;
@@ -221,13 +295,17 @@ impl Session {
             Some((_, _, t)) if tune => t,
             _ => self.plan_tt(date).ok_or("Load a timetable first")?.0,
         };
-        let cutoff = self.settings.cutoff_minutes;
         let a = tt.station_by_name(from).ok_or_else(|| format!("No station called \"{from}\""))?;
         let b = tt.station_by_name(to).ok_or_else(|| format!("No station called \"{to}\""))?;
         if a == b {
             return Err("From and To are the same station".into());
         }
-        let rows = Planner::new(tt).compare(a, b, time, None, cutoff);
+        let planner = Planner::new(tt);
+        let rows = if arrive_by {
+            planner.compare_arrive_by(a, b, time, None, cutoff)
+        } else {
+            planner.compare(a, b, time, None, cutoff)
+        };
         let views = rows
             .iter()
             .enumerate()
@@ -260,8 +338,7 @@ impl Session {
                 v
             })
             .collect();
-        self.last_plan = Some((date, rows.into_iter().map(|r| r.journey).collect(), times_live));
-        Ok(views)
+        Ok((views, rows.into_iter().map(|r| r.journey).collect(), times_live))
     }
 
     /// Live train positions for option `option` of the last plan: (lat, lon, true for a
@@ -290,15 +367,20 @@ impl Session {
                 l.live_level = LiveLevel::None;
             }
             let (Some(feed), Some(j)) = (feed, j) else { continue };
-            let live = journey_live_on(j, tt, feed, times_live);
-            v.live_summary = live.summary;
-            v.live_level = live.level;
-            v.alerts = live.alerts.into_iter().map(|a| (a.header, a.description)).collect();
-            for (l, ll) in v.legs.iter_mut().zip(live.legs) {
-                l.live = ll.note;
-                l.live_level = ll.level;
-            }
+            lay_live(v, j, tt, feed, times_live);
         }
+    }
+}
+
+/// Live news for one option's journey, on its view.
+fn lay_live(v: &mut OptionView, j: &Journey, tt: &Timetable, feed: &LiveFeed, times_live: bool) {
+    let live = journey_live_on(j, tt, feed, times_live);
+    v.live_summary = live.summary;
+    v.live_level = live.level;
+    v.alerts = live.alerts.into_iter().map(|a| (a.header, a.description)).collect();
+    for (l, ll) in v.legs.iter_mut().zip(live.legs) {
+        l.live = ll.note;
+        l.live_level = ll.level;
     }
 }
 
@@ -340,6 +422,17 @@ fn leg_view(tt: &Timetable, leg: &Leg) -> LegView {
                 ),
                 note,
                 platform: platforms.0.unwrap_or_default().to_string(),
+                what: format!("{} to {}", vehicle_name(tt.line_name(segs[0].0)), tt.headsign_for(leg)),
+                from: tt.station(from).name.clone(),
+                to: tt.station(to).name.clone(),
+                start,
+                end,
+                to_platform: platforms.1.unwrap_or_default().to_string(),
+                stops: tt
+                    .stops_between(leg)
+                    .into_iter()
+                    .map(|(station, at)| StopView { at, name: tt.station(station).name.clone() })
+                    .collect(),
                 ..Default::default()
             }
         }
@@ -347,6 +440,11 @@ fn leg_view(tt: &Timetable, leg: &Leg) -> LegView {
             kind: "walk",
             title: format!("{}  Walk to {}", clock(start), tt.station(to).name),
             detail: format!("{} → {}, {} min", tt.station(from).name, tt.station(to).name, (end - start) / 60),
+            what: format!("Walk {} min to {}", ((end - start) / 60).max(1), tt.station(to).name),
+            from: tt.station(from).name.clone(),
+            to: tt.station(to).name.clone(),
+            start,
+            end,
             ..Default::default()
         },
     }
@@ -440,6 +538,40 @@ pub(crate) mod tests {
         let sat = Date::from_ymd(2026, 12, 19);
         let rows = s.plan(sat, "Westall", "Upfield", 8 * 3600).unwrap_or_default();
         assert!(rows.is_empty() || !rows[0].has_journey);
+    }
+
+    #[test]
+    fn arrive_by_stops_on_legs_and_a_pinned_trip_found_again() {
+        let mut s = Session::default();
+        s.set_feed(Arc::new(feed()));
+        let d = Date::from_ymd(2026, 12, 14);
+        let leave = s.plan(d, "Westall", "Upfield", 7 * 3600 + 55 * 60).unwrap();
+        let top = leave[0].clone();
+        // Each ride lists the stops between, in order and in time.
+        let ride = &top.legs[0];
+        assert_eq!((ride.from.as_str(), ride.start), ("Westall", top.depart_at));
+        assert!(!ride.stops.is_empty() && ride.stops.windows(2).all(|w| w[0].at <= w[1].at), "{:?}", ride.stops);
+        assert!(ride.stops.iter().all(|st| st.name != ride.from && st.name != ride.to && st.at > ride.start && st.at < ride.end));
+        assert!(!ride.what.is_empty() && !ride.what.contains(':'), "{}", ride.what);
+        // Arriving by the top trip's arrival finds a trip that makes it, leaving no earlier.
+        let by = s.plan_by(d, "Westall", "Upfield", top.arrive_at, true).unwrap();
+        assert!(!by.is_empty() && by[0].fastest);
+        assert!(by.iter().all(|v| v.arrive_at <= top.arrive_at));
+        assert!(by[0].depart_at >= top.depart_at);
+        // Too early for any train: nothing.
+        assert!(s.plan_by(d, "Westall", "Upfield", 6 * 3600, true).unwrap().is_empty());
+        // The pinned trip is found again by its name and leave time, without touching the plan.
+        let again = s.trip(d, "Westall", "Upfield", top.depart_at, &top.label, None).unwrap();
+        assert_eq!((again.label.as_str(), again.depart_at, again.arrive_at), (top.label.as_str(), top.depart_at, top.arrive_at));
+        assert!(s.trip(d, "Westall", "Upfield", top.depart_at, "No such option", None).is_none());
+        // Earlier and later trains: the times the buttons step to.
+        if let Some(t) = s.leave_for_earlier(d, "Westall", "Upfield", top.arrive_at) {
+            let earlier = s.plan(d, "Westall", "Upfield", t).unwrap();
+            assert!(earlier[0].arrive_at < top.arrive_at && earlier[0].depart_at == t);
+        }
+        let later = s.arrive_for_later(d, "Westall", "Upfield", top.depart_at + 60);
+        assert!(later.is_none_or(|t| t > top.arrive_at), "{later:?}");
+        assert_eq!(s.arrive_for_later(d, "Westall", "Upfield", top.depart_at), Some(top.arrive_at));
     }
 
     #[test]

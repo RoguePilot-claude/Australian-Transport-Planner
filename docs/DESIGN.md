@@ -169,9 +169,20 @@ row identical to the fastest trip is kept and flagged so you still see it.
 ## Screen
 
 - Trip tab: From / To with type-ahead search (stations first, then stops) and the last six
-  stations offered when a box is tapped, Swap, leave-after time and date, Plan. Results: a
-  comparison table and a card per option with each leg. A warning card only when the
+  stations offered when a box is tapped, Swap, Leave after or Arrive by, time and date, Plan,
+  Earlier trains and Later trains. Results: a comparison table whose rows open the option's
+  details in place: a compact timeline (time column, a rail in the mode's colour, stations
+  with platforms) where each ride's "N stops" line opens the stops on the way
+  (`Timetable::stops_between`). Opened legs are kept by option name in the app, so they stay
+  open across the 30-second refresh and live replans. A warning card only when the
   timetable is missing or out of date.
+- Arrive by (`Planner::compare_arrive_by`): for each place to change, a binary search on
+  the leave time for the latest trip that still arrives in time (the earliest arrival from
+  a leave time only grows with it), within four hours before the time asked for.
+- Current tab: the pinned trip (saved in current_trip.txt with its name and leave time) is
+  found again with `Session::trip` once the timetable loads and on new live info, and shown
+  with leaves-in or arrives-in, the same timeline, live news and a Map button. Live info is
+  also fetched every two minutes while a pinned trip is under way today.
 - Map tab: a search box (stops offline, streets and places on tap), Near me, the
   OpenStreetMap street map under the network, and every station, tram stop and bus stop
   as dots that appear by zoom level (at most 500 at once). Tapping a stop opens a card with

@@ -6,7 +6,7 @@ walking links (State Library to Melbourne Central, Town Hall to Flinders Street,
 North Melbourne) and line switches such as Caulfield onto a Frankston train into the City
 Loop.
 
-Status (13 Dec 2026): builds and runs. The core has 67 unit tests, and the router matches a
+Status (13 Dec 2026): builds and runs. The core has 69 unit tests, and the router matches a
 brute-force reference on 16,000 random trips. Trams and buses are new in build 12 and have
 not yet been checked against the real timetable.
 
@@ -65,24 +65,33 @@ trams, or trains only.
 ## 3. Use it
 
 Tap From or To and the last six stations you planned with are offered before you type; type
-to search stations and tram and bus stops (stations come first). Type the leave time (digits
-only: 0830 becomes 08:30), choose Today, Tomorrow or any day the timetable covers with
-**Pick a date**, and press **Plan**. It lists every place to change that gets you there
+to search stations and tram and bus stops (stations come first). Choose **Leave after** or
+**Arrive by**, type the time (digits only: 0830 becomes 08:30), choose Today, Tomorrow or any
+day the timetable covers with **Pick a date**, and press **Plan**. It lists every place to change that gets you there
 within 30 minutes of the fastest trip (Caulfield onto a Frankston train, the Metro Tunnel
 walks, Flinders Street and so on), quickest first, with the top one marked Fastest. The table
-shows arrive, total, changes, wait and walk for each option, and the cards below list each
-leg. The **Map** tab shows the selected option full size.
+shows arrive, total, changes, wait and walk for each option. Tap an option's row and its
+details open right under it (the top one is open after planning): a compact timeline with
+each station and time, the platform to board and get off at, and an "N stops · M min" line
+on each train, tram or bus that opens every stop on the way with its time (stops already
+passed are dimmed). The **Map** tab shows the selected option full size.
+
+With **Arrive by** it finds, for each place to change, the latest trip that still gets you
+there by that time, latest leaving first.
 
 - **Trams and buses**: legs are marked TRAM or BUS. Walks between a station and a stop
   nearby (up to 400 m) are added automatically. Change options are offered at train
   stations first.
 - **Replacement buses** are orange: a BUS banner on the option, an orange bar and
   "Replacement bus" label on the leg, and an orange dashed line on the map.
-- **Current trip**: the option you last picked is remembered. If the app closes, a Current
-  trip card at the top of the Trip tab offers **Show my trip**, which plans it again (with
-  live times when on hand) and shows its legs and platforms right there, with **Map** for
-  the live map. It stays until half an hour after the trip arrives, or until **Clear**.
-- **Later trains** plans again from a minute after the top option leaves.
+- **Pin trip** (in an option's details) puts that trip on the **Current** tab, to follow
+  while you're on it: when it leaves or how long until it gets in, the same compact timeline,
+  live delays and alerts when it's today, and **Map** for its map. It's kept if the app
+  closes, until half an hour after the trip arrives, or until **Unpin**.
+- **Earlier trains** and **Later trains** step the options back or forward: leaving after a
+  time, later plans from a minute after the top option leaves, and earlier from the latest
+  leave time that gets in before the first arrival shown. Arriving by a time works the same
+  way the other way round.
 - **Leaves in N min** shows on each option when it's for today.
 - **☆ Save trip** keeps From and To on the **Saved** tab, where you set a time and tap
   **Plan**, or **Way back** for the reverse trip. The last trip you planned is filled in

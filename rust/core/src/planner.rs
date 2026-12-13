@@ -228,6 +228,81 @@ impl<'a> Planner<'a> {
     }
 }
 
+/// How far before an arrive-by time a trip may leave and still be looked for.
+pub const ARRIVE_BY_WINDOW: Seconds = 4 * 3600;
+
+impl<'a> Planner<'a> {
+    /// The trip from `find` that leaves latest and still arrives by `arrive_by`, trying
+    /// departures from `earliest` on. `find(t)` must give the earliest-arriving trip that
+    /// leaves at `t` or later, so its arrival only grows with `t`: a binary search on the
+    /// leave time finds the latest one that still makes it.
+    fn latest_by(&self, arrive_by: Seconds, earliest: Seconds, find: impl Fn(Seconds) -> Option<Journey>) -> Option<Journey> {
+        let ok = |t: Seconds| find(t).filter(|j| j.arrival() <= arrive_by);
+        let first = ok(earliest)?;
+        // `lo` always makes it; leaving at `hi` never does.
+        let mut lo = first.departure().max(earliest);
+        let mut hi = arrive_by + 1;
+        while hi - lo > 1 {
+            let mid = lo + (hi - lo) / 2;
+            match ok(mid) {
+                Some(j) => lo = j.departure().max(mid),
+                None => hi = mid,
+            }
+        }
+        ok(lo).or(Some(first))
+    }
+
+    /// Like [Planner::compare], for arriving by `arrive_by`: each place to change with the
+    /// trip that leaves latest and still gets there in time, latest first, with the first
+    /// row marked `fastest`. Rows leaving more than `max_extra_minutes` before the latest
+    /// are left out.
+    pub fn compare_arrive_by(
+        &self,
+        origin: u32,
+        destination: u32,
+        arrive_by: Seconds,
+        interchanges: Option<Vec<Interchange>>,
+        max_extra_minutes: i32,
+    ) -> Vec<RouteOption> {
+        let tt = self.tt;
+        let start = (arrive_by - ARRIVE_BY_WINDOW).max(0);
+        let best = self.latest_by(arrive_by, start, |t| self.fastest(origin, destination, t));
+        let Some(best) = best else { return Vec::new() };
+        let floor = (best.departure() - max_extra_minutes * 60).max(0);
+        let ics = interchanges.unwrap_or_else(|| self.suggest_interchanges(origin, destination));
+        let mut rows: Vec<RouteOption> = ics
+            .into_iter()
+            .filter_map(|ic| {
+                let ics = std::slice::from_ref(&ic);
+                let journey = self.latest_by(arrive_by, floor, |t| self.via(origin, destination, t, ics))?;
+                if journey.changes() == 0 {
+                    return Some(RouteOption { label: DIRECT.into(), interchanges: vec![], journey: Some(journey), fastest: false });
+                }
+                Some(RouteOption { label: ic.label(tt), interchanges: vec![ic], journey: Some(journey), fastest: false })
+            })
+            .collect();
+        if !rows.iter().any(|r| r.journey.as_ref().is_some_and(|j| j.legs == best.legs)) {
+            let ics: Vec<Interchange> =
+                best.interchanges().into_iter().map(|(alight, board)| Interchange { alight, board, board_line: None }).collect();
+            let label = if ics.is_empty() { DIRECT.to_string() } else { label_all(&ics, tt) };
+            rows.push(RouteOption { label, interchanges: ics, journey: Some(best.clone()), fastest: false });
+        }
+        rows.sort_by(|a, b| {
+            let key = |r: &RouteOption| {
+                let j = r.journey.as_ref().expect("rows without a trip were dropped");
+                (std::cmp::Reverse(j.departure()), j.changes(), j.legs != best.legs, j.walk_seconds(), j.arrival())
+            };
+            key(a).cmp(&key(b)).then_with(|| a.label.cmp(&b.label))
+        });
+        let mut seen: HashSet<Vec<Leg>> = HashSet::new();
+        rows.retain(|r| seen.insert(r.journey.as_ref().map(|j| j.legs.clone()).unwrap_or_default()));
+        if let Some(first) = rows.first_mut() {
+            first.fastest = true;
+        }
+        rows
+    }
+}
+
 #[cfg(test)]
 mod tests {
     //! Westall to Upfield and other planner checks, on a small made-up network.
@@ -431,6 +506,37 @@ mod tests {
             .and_then(|r| r.journey.clone())
             .unwrap();
         assert_eq!((sl.arrival(), sl.changes()), (hm(8, 59), 1));
+    }
+
+    #[test]
+    fn arrive_by_finds_the_latest_trip_for_each_change() {
+        let tt = westall_network();
+        let p = Planner::new(&tt);
+        let (a, b) = (id("Westall"), id("Upfield"));
+        for by in [hm(9, 0), hm(9, 20), hm(8, 59)] {
+            let rows = p.compare_arrive_by(a, b, by, None, 60);
+            assert!(!rows.is_empty(), "something arrives by {by}");
+            assert!(rows[0].fastest && rows[1..].iter().all(|r| !r.fastest));
+            let deps: Vec<_> = rows.iter().map(|r| r.journey.as_ref().unwrap().departure()).collect();
+            assert!(deps.windows(2).all(|w| w[0] >= w[1]), "latest first: {deps:?}");
+            for r in &rows {
+                let j = r.journey.as_ref().unwrap();
+                assert!(j.arrival() <= by);
+                // No later departure, minute by minute, makes it with the same change.
+                if !r.interchanges.is_empty() {
+                    for t in (j.departure() + 60..=by).step_by(60) {
+                        let later = p.via(a, b, t, &r.interchanges);
+                        assert!(later.is_none_or(|l| l.arrival() > by || l.departure() <= j.departure()), "{} leaves later at {t}", r.label);
+                    }
+                }
+            }
+            // The top row leaves no earlier than the plain fastest search allows.
+            for t in (rows[0].journey.as_ref().unwrap().departure() + 60..=by).step_by(60) {
+                assert!(p.fastest(a, b, t).is_none_or(|j| j.arrival() > by));
+            }
+        }
+        // Nothing arrives by 5 am.
+        assert!(p.compare_arrive_by(a, b, hm(5, 0), None, 60).is_empty());
     }
 
     #[test]

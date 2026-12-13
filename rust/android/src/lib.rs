@@ -30,6 +30,7 @@ use trainplanner_core::recent;
 use trainplanner_core::settings::{Modes, Settings, CUTOFF_CHOICES, EXTRA_CHANGE_CHOICES, WALK_CHOICES};
 use trainplanner_core::session::{OptionView, Session};
 use trainplanner_core::{clock, entered_time, time_entry, Date as Day, Feed};
+use std::collections::HashSet;
 
 slint::include_modules!();
 
@@ -50,8 +51,10 @@ const LIVE_KEY_FILE: &str = "live_key.txt";
 const SETTINGS_FILE: &str = "settings.txt";
 /// The last few stations planned from or to, offered when a station box is tapped.
 const RECENT_FILE: &str = "recent_stations.txt";
-/// The trip you're on: the last option picked, to open again after the app closes.
+/// The trip pinned on the Current tab, to follow it after the app closes.
 const CURRENT_FILE: &str = "current_trip.txt";
+/// Stands for the pinned trip where open legs are keyed by option name.
+const PIN: &str = "\u{1}pinned";
 /// Whether the app has asked for location ("asked") and whether "Not now" was tapped ("later").
 const LOCATION_FILE: &str = "location.txt";
 /// Which saved trip the home-screen widget shows (its place in the list).
@@ -117,7 +120,15 @@ struct App {
     /// The last trip planned (from, to, leave time, date), to plan again on new live info.
     last_request: Option<(String, String, i32, Day)>,
     recent: Vec<String>,
+    /// The trip pinned on the Current tab, that trip found in the timetable (with live news
+    /// when today), and whether the Map tab shows it rather than the selected option.
     current: Option<CurrentTrip>,
+    pinned: Option<OptionView>,
+    map_pinned: bool,
+    /// The legs whose stops are opened: (option name, or PIN for the pinned trip; leg).
+    open_legs: HashSet<(String, usize)>,
+    /// Whether the last plan was to arrive by its time rather than leave after it.
+    arrive_by: bool,
     /// The note on the timetable in use, and the saved file's time when it was loaded, to
     /// notice when the background job saves a new one.
     timetable: Option<TimetableInfo>,
@@ -219,6 +230,10 @@ pub fn run(data_dir: PathBuf, external_dir: Option<PathBuf>) -> Result<(), slint
         last_request: None,
         recent: recent_stations,
         current,
+        pinned: None,
+        map_pinned: false,
+        open_legs: HashSet::new(),
+        arrive_by: false,
         timetable: None,
         cache_stamp: None,
         loading: false,
@@ -275,7 +290,7 @@ pub fn run(data_dir: PathBuf, external_dir: Option<PathBuf>) -> Result<(), slint
         }
     }
     show_timetable(&ui, &app);
-    show_current(&ui, &app);
+    show_pin(&ui, &app);
 
     let weak = ui.as_weak();
     let a = app.clone();
@@ -435,18 +450,13 @@ pub fn run(data_dir: PathBuf, external_dir: Option<PathBuf>) -> Result<(), slint
     let a = app.clone();
     ui.on_later(move || {
         let ui = weak.unwrap();
-        // Trains after the top option's: one minute after it leaves.
-        let Some(mut next) = a.lock().unwrap().views.first().filter(|v| v.has_journey).map(|v| v.depart_at + 60) else {
-            return;
-        };
-        if next >= 24 * 3600 {
-            next -= 24 * 3600;
-            ui.set_day_offset(ui.get_day_offset() + 1);
-            refresh_date_label(&ui);
-        }
-        a.lock().unwrap().time_text = clock(next);
-        ui.set_time_text(clock(next).into());
-        plan(&ui, &a);
+        step_trains(&ui, &a, false);
+    });
+    let weak = ui.as_weak();
+    let a = app.clone();
+    ui.on_earlier(move || {
+        let ui = weak.unwrap();
+        step_trains(&ui, &a, true);
     });
 
     let weak = ui.as_weak();
@@ -492,6 +502,7 @@ pub fn run(data_dir: PathBuf, external_dir: Option<PathBuf>) -> Result<(), slint
         ui.set_from_text(from.into());
         ui.set_to_text(to.into());
         ui.set_tab(0);
+        ui.set_arrive_by(false);
         plan(&ui, &a);
         show_favourites(&ui, &a);
     });
@@ -591,14 +602,17 @@ pub fn run(data_dir: PathBuf, external_dir: Option<PathBuf>) -> Result<(), slint
             refresh_rows(&ui, &a);
             reload_if_saved(&ui, &a);
             show_timetable(&ui, &a);
-            show_current(&ui, &a);
+            show_pin(&ui, &a);
             let due = {
                 let g = a.lock().unwrap();
+                let (today, now) = local_now();
+                // Today's options planned in the last hour, or a pinned trip under way today.
+                let planned = g.plan_date == Some(today) && g.planned_at.is_some_and(|t| t.elapsed() < LIVE_FOR);
+                let riding = g.current.as_ref().is_some_and(|c| c.date == today && c.is_current(today, now));
                 !g.live_key.is_empty()
                     && g.session.settings().live_auto
                     && !g.live_busy
-                    && g.plan_date == Some(local_now().0)
-                    && g.planned_at.is_some_and(|t| t.elapsed() < LIVE_FOR)
+                    && (planned || riding)
                     && g.live_at.is_none_or(|t| t.elapsed() >= LIVE_EVERY)
             };
             if due {
@@ -617,31 +631,80 @@ pub fn run(data_dir: PathBuf, external_dir: Option<PathBuf>) -> Result<(), slint
                 return;
             }
             g.selected = i as usize;
+            g.map_pinned = false;
             g.fit_pending = true;
-            save_current(&mut g);
         }
         ui.set_selected(i);
+        ui.set_map_pinned(false);
         show_selected_map(&ui, &a);
-        show_current(&ui, &a);
     });
 
     let weak = ui.as_weak();
     let a = app.clone();
-    ui.on_open_current(move || {
+    ui.on_pin(move |i| {
         let ui = weak.unwrap();
-        open_current(&ui, &a);
+        pin(&ui, &a, i);
     });
     let weak = ui.as_weak();
     let a = app.clone();
-    ui.on_clear_current(move || {
+    ui.on_unpin(move || {
+        let ui = weak.unwrap();
+        let was_on_map = {
+            let mut g = a.lock().unwrap();
+            g.current = None;
+            g.pinned = None;
+            g.open_legs.retain(|(k, _)| k != PIN);
+            let _ = std::fs::remove_file(g.data_dir.join(CURRENT_FILE));
+            std::mem::take(&mut g.map_pinned)
+        };
+        ui.set_map_pinned(false);
+        if was_on_map {
+            a.lock().unwrap().fit_pending = true;
+            show_selected_map(&ui, &a);
+        }
+        refresh_rows(&ui, &a);
+        show_pin(&ui, &a);
+    });
+    let weak = ui.as_weak();
+    let a = app.clone();
+    ui.on_pin_map(move || {
         let ui = weak.unwrap();
         {
             let mut g = a.lock().unwrap();
-            g.current = None;
-            let _ = std::fs::remove_file(g.data_dir.join(CURRENT_FILE));
+            if g.pinned.is_none() {
+                return;
+            }
+            g.map_pinned = true;
+            g.fit_pending = true;
         }
-        ui.set_current_open(false);
-        show_current(&ui, &a);
+        ui.set_map_pinned(true);
+        show_selected_map(&ui, &a);
+        ui.set_tab(1);
+    });
+    let weak = ui.as_weak();
+    let a = app.clone();
+    ui.on_legs_toggled(move |i, l| {
+        let ui = weak.unwrap();
+        {
+            let mut g = a.lock().unwrap();
+            let key = if i < 0 {
+                PIN.to_string()
+            } else {
+                match g.views.get(i as usize) {
+                    Some(v) => v.label.clone(),
+                    None => return,
+                }
+            };
+            let k = (key, l.max(0) as usize);
+            if !g.open_legs.remove(&k) {
+                g.open_legs.insert(k);
+            }
+        }
+        if i < 0 {
+            show_pin(&ui, &a);
+        } else {
+            refresh_rows(&ui, &a);
+        }
     });
     let weak = ui.as_weak();
     let a = app.clone();
@@ -948,94 +1011,191 @@ fn refresh_date_label(ui: &AppWindow) {
 fn plan(ui: &AppWindow, app: &Shared) {
     let date = selected_date(ui);
     let Some(time) = entered_time(&ui.get_time_text()) else {
-        ui.set_error("Type the leave time as four digits, like 0830 for 08:30".into());
+        ui.set_error("Type the time as four digits, like 0830 for 08:30".into());
         return;
     };
     ui.set_error("".into());
-    ui.set_current_open(false);
     let from = ui.get_from_text().trim().to_string();
     let to = ui.get_to_text().trim().to_string();
-    run_plan(ui, app, (from, to, time, date), false);
+    run_plan(ui, app, (from, to, time, date), ui.get_arrive_by(), false);
 }
 
-/// Saves the option on screen as the trip you're on.
-fn save_current(g: &mut App) {
-    let (Some((from, to, time, date)), Some(v)) = (g.last_request.clone(), g.views.get(g.selected)) else { return };
-    if !v.has_journey {
-        return;
-    }
-    let trip = CurrentTrip { from, to, time, date, label: v.label.clone(), depart_at: v.depart_at, arrive_at: v.arrive_at };
-    if g.current.as_ref() != Some(&trip) {
-        let _ = std::fs::write(g.data_dir.join(CURRENT_FILE), trip.encode());
-        g.current = Some(trip);
-    }
-}
-
-/// The Current trip card's line, empty once the trip is over.
-fn show_current(ui: &AppWindow, app: &Shared) {
-    let (today, now) = local_now();
-    let text = {
-        let g = app.lock().unwrap();
-        g.current.as_ref().filter(|c| c.is_current(today, now)).map(CurrentTrip::summary).unwrap_or_default()
-    };
-    if text.is_empty() {
-        ui.set_current_open(false);
-    }
-    ui.set_current_trip(text.into());
-}
-
-/// Plans the trip you're on again (with live times when on hand), picks the same option and
-/// opens it at the top of the Trip tab.
-fn open_current(ui: &AppWindow, app: &Shared) {
-    let Some(trip) = app.lock().unwrap().current.clone() else { return };
-    ui.set_from_text(trip.from.clone().into());
-    ui.set_to_text(trip.to.clone().into());
-    ui.set_from_matches(strings(vec![]));
-    ui.set_to_matches(strings(vec![]));
-    app.lock().unwrap().time_text = clock(trip.time);
-    ui.set_time_text(clock(trip.time).into());
-    ui.set_day_offset(trip.date.0 - local_now().0 .0);
-    refresh_date_label(ui);
-    ui.set_error("".into());
-    run_plan(ui, app, (trip.from.clone(), trip.to.clone(), trip.time, trip.date), false);
+/// Earlier or later trains than the options on screen. Leaving after a time: later moves the
+/// time to just after the top option leaves, and earlier to the latest leave time of a trip
+/// getting in before the first arrival on screen. Arriving by a time: earlier moves it to
+/// just before the first arrival on screen, and later to when the quickest trip leaving after
+/// the last departure on screen gets in.
+fn step_trains(ui: &AppWindow, app: &Shared, earlier: bool) {
     let found = {
         let mut g = app.lock().unwrap();
-        let found = g.views.iter().position(|v| v.has_journey && v.label == trip.label);
-        match found {
-            Some(i) => {
-                g.selected = i;
-                g.fit_pending = true;
-                save_current(&mut g);
-            }
-            None => {
-                // The option has gone (say, a cancelled train): keep the trip as it was.
-                let _ = std::fs::write(g.data_dir.join(CURRENT_FILE), trip.encode());
-                g.current = Some(trip);
-            }
-        }
-        found
+        let Some((from, to, _, date)) = g.last_request.clone() else { return };
+        let arrive_by = g.arrive_by;
+        let trips: Vec<(i32, i32)> = g.views.iter().filter(|v| v.has_journey).map(|v| (v.depart_at, v.arrive_at)).collect();
+        let first_arrival = trips.iter().map(|t| t.1).min();
+        let last_departure = trips.iter().map(|t| t.0).max();
+        let top_departure = g.views.first().filter(|v| v.has_journey).map(|v| v.depart_at);
+        let t = match (arrive_by, earlier) {
+            (false, false) => top_departure.map(|d| d + 60),
+            (false, true) => first_arrival.and_then(|a| g.session.leave_for_earlier(date, &from, &to, a)),
+            (true, true) => first_arrival.map(|a| a - 60).filter(|t| *t >= 0),
+            (true, false) => last_departure.and_then(|d| g.session.arrive_for_later(date, &from, &to, d + 60)),
+        };
+        t.map(|t| (t, arrive_by))
     };
-    match found {
-        Some(i) => {
-            ui.set_selected(i as i32);
-            show_selected_map(ui, app);
-        }
-        None => ui.set_error("That option no longer runs, so the options that do are below.".into()),
+    let Some((mut t, arrive_by)) = found else {
+        ui.set_error(if earlier { "No earlier trains that day." } else { "No later trains that day." }.into());
+        return;
+    };
+    if t >= 24 * 3600 {
+        t -= 24 * 3600;
+        ui.set_day_offset(ui.get_day_offset() + 1);
+        refresh_date_label(ui);
     }
-    ui.set_current_open(found.is_some());
-    show_current(ui, app);
+    app.lock().unwrap().time_text = clock(t);
+    ui.set_time_text(clock(t).into());
+    ui.set_arrive_by(arrive_by);
+    plan(ui, app);
+}
+
+/// Pins option `i` as the trip you're on and opens the Current tab.
+fn pin(ui: &AppWindow, app: &Shared, i: i32) {
+    {
+        let mut g = app.lock().unwrap();
+        let (Some((from, to, time, date)), Some(v)) = (g.last_request.clone(), usize::try_from(i).ok().and_then(|i| g.views.get(i)).cloned()) else {
+            return;
+        };
+        if !v.has_journey {
+            return;
+        }
+        let trip = CurrentTrip { from, to, time, date, label: v.label.clone(), depart_at: v.depart_at, arrive_at: v.arrive_at };
+        if g.current.as_ref() != Some(&trip) {
+            let _ = std::fs::write(g.data_dir.join(CURRENT_FILE), trip.encode());
+            g.current = Some(trip);
+            g.open_legs.retain(|(k, _)| k != PIN);
+            g.pinned = Some(v);
+            if g.map_pinned {
+                g.fit_pending = true;
+            }
+        }
+    }
+    refresh_rows(ui, app);
+    show_pin(ui, app);
+    ui.set_tab(4);
+}
+
+/// Finds the pinned trip in the timetable again (after loading it, or on new live info),
+/// with today's live news laid over it.
+fn rebuild_pin(app: &Shared) {
+    let mut g = app.lock().unwrap();
+    let Some(c) = g.current.clone() else {
+        g.pinned = None;
+        return;
+    };
+    if !g.session.has_feed() {
+        return;
+    }
+    use_live_times(&mut g, c.date);
+    let feed = if c.date == local_now().0 { g.live.clone() } else { None };
+    let found = g.session.trip(c.date, &c.from, &c.to, c.depart_at, &c.label, feed.as_ref());
+    // Keep what was found before if the timetable no longer has it (say, a cancelled train).
+    if found.is_some() || g.pinned.is_none() {
+        g.pinned = found;
+    }
+}
+
+/// Whether option `v` of the plan on screen is the pinned trip.
+fn is_pinned(g: &App, v: &OptionView) -> bool {
+    match (&g.current, &g.last_request) {
+        (Some(c), Some((from, to, _, date))) => {
+            v.has_journey && c.date == *date && &c.from == from && &c.to == to && c.label == v.label && c.depart_at == v.depart_at
+        }
+        _ => false,
+    }
+}
+
+/// The Current tab: the pinned trip with the time it leaves or gets in, stop by stop. Drops
+/// the pin once the trip is well over.
+fn show_pin(ui: &AppWindow, app: &Shared) {
+    let (today, now) = local_now();
+    let mut g = app.lock().unwrap();
+    if g.current.as_ref().is_some_and(|c| !c.is_current(today, now)) {
+        g.current = None;
+        g.pinned = None;
+        g.open_legs.retain(|(k, _)| k != PIN);
+        let _ = std::fs::remove_file(g.data_dir.join(CURRENT_FILE));
+        if std::mem::take(&mut g.map_pinned) {
+            ui.set_map_pinned(false);
+        }
+    }
+    let Some(c) = g.current.clone() else {
+        ui.set_has_pin(false);
+        ui.set_pin_note("".into());
+        return;
+    };
+    let Some(v) = g.pinned.clone() else {
+        ui.set_has_pin(false);
+        ui.set_pin_note(
+            if g.session.has_feed() {
+                format!("Your pinned trip, {}, isn't in the timetable any more. Plan it again and pin an option that runs.", c.summary())
+            } else {
+                format!("Loading the timetable to show your pinned trip, {}…", c.summary())
+            }
+            .into(),
+        );
+        return;
+    };
+    // Seconds after midnight of the trip's day, for a trip from yesterday past midnight too.
+    let now_on = match today.0 - c.date.0 {
+        0 => Some(now),
+        1 => Some(now + 24 * 3600),
+        _ => None,
+    };
+    let row = option_row(&v, now_on, &g.open_legs, PIN, true);
+    let status = match now_on {
+        Some(n) if n >= v.arrive_at => "Arrived".to_string(),
+        Some(n) if n >= v.depart_at => {
+            let m = (v.arrive_at - n + 59) / 60;
+            format!("On the way, arrives in {m} min")
+        }
+        Some(n) => depart_in(v.depart_at, n),
+        None => String::new(),
+    };
+    let changes = match v.changes.as_str() {
+        "0" => "no changes".to_string(),
+        "1" => "1 change".to_string(),
+        n => format!("{n} changes"),
+    };
+    let mut when: Vec<String> = Vec::new();
+    if !status.is_empty() {
+        when.push(status);
+    }
+    when.push(format!("{} → {}", clock(v.depart_at), clock(v.arrive_at)));
+    when.push(format!("{} min", v.minutes));
+    when.push(changes);
+    let date = match c.date.0 - today.0 {
+        0 => String::new(),
+        1 => format!("Tomorrow, {} {}", c.date.weekday_name(), c.date),
+        _ => format!("{} {}", c.date.weekday_name(), c.date),
+    };
+    drop(g);
+    ui.set_pin_title(format!("{} → {}", c.from, c.to).into());
+    ui.set_pin_when(when.join(" · ").into());
+    ui.set_pin_date(date.into());
+    ui.set_pin_row(row);
+    ui.set_pin_note("".into());
+    ui.set_has_pin(true);
 }
 
 /// Plans again with the last request, on new live info, keeping the option shown.
 fn replan_live(ui: &AppWindow, app: &Shared) {
-    let request = {
+    let (request, arrive_by) = {
         let g = app.lock().unwrap();
         match &g.last_request {
-            Some(r) if r.3 == local_now().0 => r.clone(),
+            Some(r) if r.3 == local_now().0 => (r.clone(), g.arrive_by),
             _ => return,
         }
     };
-    run_plan(ui, app, request, true);
+    run_plan(ui, app, request, arrive_by, true);
 }
 
 /// Uses live times to plan today when live info is on hand and recent, else the timetable.
@@ -1045,22 +1205,23 @@ fn use_live_times(g: &mut App, date: Day) {
     g.session.set_live(date, feed.as_ref());
 }
 
-fn run_plan(ui: &AppWindow, app: &Shared, request: (String, String, i32, Day), quiet: bool) {
+fn run_plan(ui: &AppWindow, app: &Shared, request: (String, String, i32, Day), arrive_by: bool, quiet: bool) {
     let (from, to, time, date) = request.clone();
     let started = std::time::Instant::now();
     let result = {
         let mut g = app.lock().unwrap();
         use_live_times(&mut g, date);
-        g.session.plan(date, &from, &to, time)
+        g.session.plan_by(date, &from, &to, time, arrive_by)
     };
     match result {
         Ok(rows) => {
             let live_times = app.lock().unwrap().session.planned_live();
             ui.set_result_note(
                 format!(
-                    "{} option{}, planned in {} ms for {} {}{}",
+                    "{} option{}{}, planned in {} ms for {} {}{}",
                     rows.len(),
                     if rows.len() == 1 { "" } else { "s" },
+                    if arrive_by { format!(" arriving by {}", clock(time)) } else { String::new() },
                     started.elapsed().as_millis(),
                     date.weekday_name(),
                     date,
@@ -1089,17 +1250,14 @@ fn run_plan(ui: &AppWindow, app: &Shared, request: (String, String, i32, Day), q
                 g.views = rows;
                 g.plan_date = Some(date);
                 g.last_request = Some(request);
+                g.arrive_by = arrive_by;
                 if !keep {
                     g.selected = 0;
+                    g.map_pinned = false;
                     g.fit_pending = true;
                 }
-                // A live replan keeps the trip you're on up to date, as long as it's still the
-                // option shown (live times can reorder the options).
-                let same = g.views.get(g.selected).zip(g.current.as_ref()).is_some_and(|(v, c)| v.label == c.label);
-                if !quiet || (keep && same) {
-                    save_current(&mut g);
-                }
                 if !quiet {
+                    g.open_legs.retain(|(k, _)| k == PIN);
                     g.planned_at = Some(Instant::now());
                     let _ = std::fs::write(g.data_dir.join(LAST_TRIP_FILE), format!("{from}\t{to}"));
                     g.recent = recent::push(&g.recent, &[&from, &to]);
@@ -1109,6 +1267,8 @@ fn run_plan(ui: &AppWindow, app: &Shared, request: (String, String, i32, Day), q
             };
             if !keep {
                 ui.set_selected(0);
+                ui.set_expanded(0);
+                ui.set_map_pinned(false);
                 ui.set_results(ModelRc::new(VecModel::from(Vec::<OptionRow>::new())));
             }
             apply_live(ui, app);
@@ -1143,7 +1303,15 @@ fn run_plan(ui: &AppWindow, app: &Shared, request: (String, String, i32, Day), q
 fn show_selected_map(ui: &AppWindow, app: &Shared) {
     let (title, subtitle, legend, empty) = {
         let g = app.lock().unwrap();
-        match g.maps.get(g.selected) {
+        let pinned = match (&g.current, &g.pinned) {
+            (Some(c), Some(v)) if g.map_pinned => Some(MapEntry {
+                title: format!("{} → {}", c.from, c.to),
+                subtitle: format!("Pinned trip: {}, arrive {}", v.label, v.arrive),
+                map: v.map.clone(),
+            }),
+            _ => None,
+        };
+        match pinned.as_ref().or(g.maps.get(g.selected)) {
             Some(e) => match &e.map {
                 Some(m) => (e.title.clone(), e.subtitle.clone(), legend_rows(m), m.is_empty()),
                 None => (e.title.clone(), e.subtitle.clone(), Vec::new(), true),
@@ -1178,12 +1346,21 @@ fn legend_rows(m: &JourneyMap) -> Vec<LegendRow> {
 
 /// The street map, the network in grey, every stop at this zoom, the journey (if one is
 /// shown) in its line colours, and station markers on top.
+/// The route on the Map tab: the pinned trip's, or the selected option's.
+fn shown_map(g: &App) -> Option<JourneyMap> {
+    if g.map_pinned {
+        g.pinned.as_ref().and_then(|v| v.map.clone())
+    } else {
+        g.maps.get(g.selected).and_then(|e| e.map.clone())
+    }
+}
+
 fn draw_map(ui: &AppWindow, app: &Shared) {
     let mut g = app.lock().unwrap();
     if g.view.width <= 0.0 || g.view.height <= 0.0 {
         return;
     }
-    let map = g.maps.get(g.selected).and_then(|e| e.map.clone());
+    let map = shown_map(&g);
     if let Some((p, mpp)) = g.centre_pending.take() {
         g.view.centre_on(p, mpp);
         g.fit_pending = false;
@@ -1199,7 +1376,7 @@ fn draw_map(ui: &AppWindow, app: &Shared) {
     let track: Option<Arc<TrackShapes>> = g.session.track();
     let (today, now) = local_now();
     let trains = match (&g.live, &map) {
-        (Some(feed), Some(_)) if g.plan_date == Some(today) => g.session.live_trains(g.selected, feed),
+        (Some(feed), Some(_)) if g.plan_date == Some(today) && !g.map_pinned => g.session.live_trains(g.selected, feed),
         _ => Vec::new(),
     };
     let live_note = if trains.is_empty() {
@@ -1375,7 +1552,7 @@ fn move_map(ui: &AppWindow, app: &Shared, settle: &slint::Timer) {
             Some(drawn) if !g.fit_pending && g.centre_pending.is_none() => Some((
                 drawn,
                 g.view,
-                g.maps.get(g.selected).and_then(|e| e.map.clone()),
+                shown_map(&g),
                 g.drawn_trains.clone(),
                 map_extras(&g),
                 g.stops.clone(),
@@ -1881,7 +2058,7 @@ fn refresh_me(ui: &AppWindow, app: &Shared) {
         return;
     }
     let view = g.view;
-    let map = g.maps.get(g.selected).and_then(|e| e.map.clone());
+    let map = shown_map(&g);
     let trains = g.drawn_trains.clone();
     let extras = map_extras(&g);
     let me = g.me.map(|p| (p, g.me_acc));
@@ -1929,7 +2106,7 @@ fn refresh_rows(ui: &AppWindow, app: &Shared) {
     let rows: Vec<OptionRow> = {
         let g = app.lock().unwrap();
         let today = g.plan_date == Some(now_date);
-        g.views.iter().map(|v| option_row(v, if today { Some(now) } else { None })).collect()
+        g.views.iter().map(|v| option_row(v, if today { Some(now) } else { None }, &g.open_legs, &v.label, is_pinned(&g, v))).collect()
     };
     let model = ui.get_results();
     if model.row_count() == rows.len() {
@@ -2004,6 +2181,8 @@ fn fetch_live(ui: &AppWindow, app: &Shared) {
                     // Plan today's trip again on the live times, then lay the news over it.
                     replan_live(&ui, &app);
                     apply_live(&ui, &app);
+                    rebuild_pin(&app);
+                    show_pin(&ui, &app);
                     draw_map(&ui, &app);
                 }
                 Err(e) => ui.set_live_status(e.into()),
@@ -2057,8 +2236,11 @@ fn level(l: trainplanner_core::live::LiveLevel) -> i32 {
     }
 }
 
-fn option_row(v: &OptionView, now: Option<i32>) -> OptionRow {
+/// One option for the screen. `now` (seconds after midnight of its day, when it's today)
+/// dims what's already behind you; `key` names it in `open` (the legs with stops opened).
+fn option_row(v: &OptionView, now: Option<i32>, open: &HashSet<(String, usize)>, key: &str, pinned: bool) -> OptionRow {
     let v = v.clone();
+    let past = |t: i32| now.is_some_and(|n| t <= n);
     OptionRow {
         depart_in: match now {
             Some(now) if v.has_journey => depart_in(v.depart_at, now).into(),
@@ -2082,10 +2264,12 @@ fn option_row(v: &OptionView, now: Option<i32>) -> OptionRow {
         walk: v.walk.into(),
         fastest: v.fastest,
         has_journey: v.has_journey,
+        pinned,
         legs: ModelRc::new(VecModel::from(
             v.legs
                 .into_iter()
-                .map(|l| LegRow {
+                .enumerate()
+                .map(|(i, l)| LegRow {
                     kind: l.kind.into(),
                     title: l.title.into(),
                     detail: l.detail.into(),
@@ -2093,6 +2277,22 @@ fn option_row(v: &OptionView, now: Option<i32>) -> OptionRow {
                     live: l.live.into(),
                     live_level: level(l.live_level),
                     platform: l.platform.into(),
+                    what: l.what.into(),
+                    from: l.from.into(),
+                    to: l.to.into(),
+                    depart: clock(l.start).into(),
+                    arrive: clock(l.end).into(),
+                    to_platform: l.to_platform.into(),
+                    minutes: format!("{} min", ((l.end - l.start) / 60).max(1)).into(),
+                    open: open.contains(&(key.to_string(), i)),
+                    depart_past: past(l.start),
+                    arrive_past: past(l.end),
+                    stops: ModelRc::new(VecModel::from(
+                        l.stops
+                            .iter()
+                            .map(|st| StopRow { time: clock(st.at).into(), name: st.name.clone().into(), past: past(st.at) })
+                            .collect::<Vec<_>>(),
+                    )),
                 })
                 .collect::<Vec<_>>(),
         )),
@@ -2153,6 +2353,8 @@ fn spawn_load(
                     ui.set_ready(true);
                     ui.set_warnings(strings(warnings));
                     show_stop(&ui, &app);
+                    rebuild_pin(&app);
+                    show_pin(&ui, &app);
                     draw_map(&ui, &app);
                 }
                 Err(e) => ui.set_error(e.into()),

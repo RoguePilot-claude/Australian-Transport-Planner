@@ -406,6 +406,18 @@ impl Timetable {
     }
 
     /// The lines a ride is on, in order, each with the station where that part starts.
+    /// The stops a ride passes between where it's boarded and left, with when it gets to
+    /// each (arrival time).
+    pub fn stops_between(&self, ride: &Leg) -> Vec<(u32, Seconds)> {
+        let Leg::Ride { trip, start, end, to, .. } = *ride else { return Vec::new() };
+        self.trip_connections[trip as usize]
+            .iter()
+            .map(|&ci| &self.connections[ci as usize])
+            .filter(|c| c.departure >= start && c.arrival <= end && c.to != to)
+            .map(|c| (c.to, c.arrival))
+            .collect()
+    }
+
     pub fn ride_segments(&self, ride: &Leg) -> Vec<(u16, u32)> {
         let Leg::Ride { trip, start, end, from, .. } = *ride else { return Vec::new() };
         let mut out: Vec<(u16, u32)> = Vec::new();
