@@ -1,0 +1,49 @@
+#!/bin/bash
+# Installs the app on a running emulator and follows a steps file, one step a line:
+#   tap X Y            tap at X, Y in the app's own units (dp)
+#   swipe X1 Y1 X2 Y2  drag (500 ms)
+#   text WORDS         type (spaces allowed)
+#   key NAME           a key, such as BACK or ENTER
+#   wait SECONDS
+#   shot NAME          a screenshot, numbered in order
+#   dump NAME          the screen as text (uiautomator), if Android can read it
+#   file NAME TEXT     write TEXT (\t for a tab) to the app's own file NAME
+#   zip                put the timetable zip where Settings > Import zip looks
+#   start / stop       start or stop the app
+#   log NAME           the app's log so far
+# Comments start with #.
+set -u
+OUT=${OUT:-shots}
+PKG=au.trainplanner.rust
+mkdir -p "$OUT"
+adb install -r -g "$APK"
+DENSITY=$(adb shell wm density | tr -d '\r' | awk '{print $NF}' | tail -1)
+echo "density $DENSITY"
+adb shell wm size > "$OUT/screen.txt"
+echo "density $DENSITY" >> "$OUT/screen.txt"
+px() { awk -v v="$1" -v d="$DENSITY" 'BEGIN { printf "%d", v * d / 160 + 0.5 }'; }
+n=0
+while IFS= read -r line || [ -n "$line" ]; do
+  line="${line%%#*}"
+  set -- $line
+  [ $# -eq 0 ] && continue
+  cmd=$1; shift
+  echo "> $cmd $*"
+  case "$cmd" in
+    tap) adb shell input tap "$(px "$1")" "$(px "$2")" ;;
+    swipe) adb shell input swipe "$(px "$1")" "$(px "$2")" "$(px "$3")" "$(px "$4")" 500 ;;
+    text) adb shell input text "$(printf '%s' "$*" | sed 's/ /%s/g')" ;;
+    key) adb shell input keyevent "KEYCODE_$1" ;;
+    wait) sleep "$1" ;;
+    shot) n=$((n + 1)); adb exec-out screencap -p > "$OUT/$(printf %02d "$n")-$1.png" ;;
+    dump) adb shell uiautomator dump /sdcard/ui.xml > /dev/null 2>&1; adb pull /sdcard/ui.xml "$OUT/$1.xml" > /dev/null 2>&1 ;;
+    file) name=$1; shift; printf "$*" | adb shell run-as "$PKG" sh -c "'mkdir -p files && cat > files/$name'" ;;
+    zip) adb shell mkdir -p "/sdcard/Android/data/$PKG/files"; adb push "$ZIP" "/sdcard/Android/data/$PKG/files/gtfs.zip" > /dev/null ;;
+    start) adb shell monkey -p "$PKG" -c android.intent.category.LAUNCHER 1 > /dev/null 2>&1 ;;
+    stop) adb shell am force-stop "$PKG" ;;
+    log) adb logcat -d > "$OUT/$1.log" ;;
+    *) echo "unknown step $cmd" ;;
+  esac
+  sleep 1
+done < "$1"
+adb logcat -d > "$OUT/logcat.txt"

@@ -1,0 +1,89 @@
+# Runs the app on an Android emulator and takes screenshots as it goes through the steps in
+# rust/android/emulator/steps.txt. Runs when anything under rust/android/emulator changes on
+# route-map. The screenshots, the screen as text and the app's log are kept as an artifact.
+name: Emulator test
+
+on:
+  push:
+    branches: [route-map]
+    paths: ["rust/android/emulator/**", ".github/workflows/emulator-test.yml"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: emulator-test
+  cancel-in-progress: true
+
+env:
+  NDK_VERSION: "30.0.16248370"
+  CARGO_APK_VERSION: "0.10.0"
+  SYSTEM_IMAGE: "system-images;android-34;google_apis;x86_64"
+  GTFS_URL: "https://opendata.transport.vic.gov.au/dataset/3f4e292e-7f8a-4ffe-831f-1953be0fe448/resource/8af7737c-5c9e-4022-aa98-911aa04370a7/download/gtfs.zip"
+
+jobs:
+  emulator:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Install the Android NDK, emulator and system image
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;$NDK_VERSION" "platforms;android-35" "build-tools;35.0.0" emulator "$SYSTEM_IMAGE" > /dev/null
+          echo "ANDROID_NDK_ROOT=$ANDROID_HOME/ndk/$NDK_VERSION" >> "$GITHUB_ENV"
+
+      - name: Fetch the timetable (in the background)
+        run: nohup curl -sSfL --retry 3 -o "$RUNNER_TEMP/gtfs.zip" "$GTFS_URL" > "$RUNNER_TEMP/curl.log" 2>&1 &
+
+      - name: Start the emulator (in the background)
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          echo no | "$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager" create avd -n test -k "$SYSTEM_IMAGE" -d pixel_6 --force
+          printf 'hw.ramSize=4096\ndisk.dataPartition.size=6G\n' >> "$HOME/.android/avd/test.avd/config.ini"
+          nohup "$ANDROID_HOME/emulator/emulator" -avd test -no-window -no-audio -no-boot-anim -no-snapshot \
+            -gpu swiftshader_indirect -timezone Australia/Melbourne > "$RUNNER_TEMP/emulator.log" 2>&1 &
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-linux-android
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust
+          key: emulator
+
+      - name: Install cargo-apk
+        run: cargo apk --help > /dev/null 2>&1 || cargo install cargo-apk --version "$CARGO_APK_VERSION" --locked
+
+      - name: Build the app (x86_64, debuggable so files can be put in its storage)
+        run: |
+          keytool -genkeypair -keystore "$RUNNER_TEMP/test.jks" -storetype PKCS12 -storepass android \
+            -alias test -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Test" > /dev/null
+          sed -i 's/android:hasCode="true"/android:hasCode="true" android:debuggable="true"/' rust/android/AndroidManifest.xml.in
+          export CARGO_APK_RELEASE_KEYSTORE="$RUNNER_TEMP/test.jks" CARGO_APK_RELEASE_KEYSTORE_PASSWORD=android
+          rust/android/build-apk.sh x86_64
+
+      - name: Run the steps
+        run: |
+          export PATH="$ANDROID_HOME/platform-tools:$PATH"
+          adb wait-for-device
+          for i in $(seq 1 120); do [ "$(adb shell getprop sys.boot_completed | tr -d '\r')" = 1 ] && break; sleep 5; done
+          for i in $(seq 1 120); do [ -s "$RUNNER_TEMP/gtfs.zip" ] && ! pgrep -x curl > /dev/null && break; sleep 5; done
+          ls -la "$RUNNER_TEMP/gtfs.zip"; cat "$RUNNER_TEMP/curl.log"
+          OUT=shots APK=rust/target/release/apk/MelbourneTrainPlannerRust.apk ZIP="$RUNNER_TEMP/gtfs.zip" \
+            bash rust/android/emulator/run.sh rust/android/emulator/steps.txt
+
+      - name: Keep the screenshots and log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: emulator-shots
+          path: shots
