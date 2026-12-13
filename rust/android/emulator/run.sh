@@ -25,17 +25,14 @@ echo "density $DENSITY"
 adb shell wm size > "$OUT/screen.txt"
 echo "density $DENSITY" >> "$OUT/screen.txt"
 px() { awk -v v="$1" -v d="$DENSITY" 'BEGIN { printf "%d", v * d / 160 + 0.5 }'; }
-# No emulated display cutout, so the status bar is the same height every run; then where the
-# app starts, from the status bar's height.
-for o in $(adb shell cmd overlay list | tr -d '\r' | grep -o 'com.android.internal.display.cutout.emulation[a-z_.]*'); do
-  adb shell cmd overlay disable "$o" < /dev/null
-done
-sleep 2
-TOP=$(adb shell dumpsys window | tr -d '\r' | grep -oE 'type=statusBars, frame=\[0,0\]\[[0-9]+,[0-9]+\]' | head -1 | grep -oE '[0-9]+\]$' | tr -d ']')
+# Where the app starts: below the status bar or the camera cutout, whichever reaches lower
+# (the emulator has the cutout on some runs and not others).
+TOP=$(adb shell dumpsys window | tr -d '\r' | grep -oE 'type=(statusBars|displayCutout),? frame=\[0,0\]\[[0-9]+,[0-9]+\]' \
+  | grep -oE '[0-9]+\]$' | tr -d ']' | sort -n | tail -1)
 TOP=${TOP:-63}
 echo "app top $TOP px"
 echo "app top $TOP px" >> "$OUT/screen.txt"
-adb shell dumpsys window | tr -d '\r' | grep -E 'statusBars|Cutout' | head -8 >> "$OUT/screen.txt"
+adb shell dumpsys window | tr -d '\r' | grep -E 'type=(statusBars|displayCutout)' | head -6 >> "$OUT/screen.txt"
 y() { awk -v v="$1" -v d="$DENSITY" -v t="$TOP" 'BEGIN { printf "%d", t + v * d / 160 + 0.5 }'; }
 n=0
 # Steps come in on descriptor 3, as adb reads standard input and would eat them.
