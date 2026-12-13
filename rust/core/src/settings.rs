@@ -61,11 +61,13 @@ pub struct Settings {
     pub modes: Modes,
     /// Download a new timetable by itself about once a week, on Wi-Fi.
     pub auto_update: bool,
+    /// Draw OpenStreetMap's street map under the Map tab and let its search find places.
+    pub street_map: bool,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { cutoff_minutes: 30, extra_change_minutes: 0, walk_percent: 100, live_auto: true, modes: Modes::All, auto_update: true }
+        Settings { cutoff_minutes: 30, extra_change_minutes: 0, walk_percent: 100, live_auto: true, modes: Modes::All, auto_update: true, street_map: true }
     }
 }
 
@@ -77,13 +79,14 @@ impl Settings {
 
     pub fn encode(&self) -> String {
         format!(
-            "cutoff_minutes={}\nextra_change_minutes={}\nwalk_percent={}\nlive_auto={}\nmodes={}\nauto_update={}\n",
+            "cutoff_minutes={}\nextra_change_minutes={}\nwalk_percent={}\nlive_auto={}\nmodes={}\nauto_update={}\nstreet_map={}\n",
             self.cutoff_minutes,
             self.extra_change_minutes,
             self.walk_percent,
             self.live_auto,
             self.modes.key(),
-            self.auto_update
+            self.auto_update,
+            self.street_map
         )
     }
 
@@ -101,6 +104,7 @@ impl Settings {
                 ("walk_percent", Some(n)) if WALK_CHOICES.contains(&n) => s.walk_percent = n,
                 ("live_auto", _) if v == "true" || v == "false" => s.live_auto = v == "true",
                 ("auto_update", _) if v == "true" || v == "false" => s.auto_update = v == "true",
+                ("street_map", _) if v == "true" || v == "false" => s.street_map = v == "true",
                 ("modes", _) => {
                     if let Some(m) = Modes::CHOICES.into_iter().find(|m| m.key() == v) {
                         s.modes = m;
@@ -161,6 +165,7 @@ mod tests {
             live_auto: false,
             modes: Modes::TrainsAndTrams,
             auto_update: false,
+            street_map: false,
         };
         assert_eq!(Settings::decode(&s.encode()), s);
         assert_eq!(Settings::decode(""), Settings::default());

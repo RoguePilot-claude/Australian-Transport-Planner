@@ -13,11 +13,14 @@ pub mod favourites;
 pub mod links;
 pub mod live;
 pub mod map;
+pub mod places;
 pub mod planner;
 pub mod recent;
 pub mod router;
 pub mod session;
 pub mod settings;
+pub mod stops;
+pub mod tiles;
 pub mod timetable;
 pub mod widget;
 

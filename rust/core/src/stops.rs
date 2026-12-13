@@ -1,0 +1,282 @@
+//! Every train station and tram and bus stop, for the map: which are on screen, which is
+//! under a finger, which are near a spot, and which match a search. Built from the feed's
+//! own stops, so it shows every stop whatever the Settings say to plan with.
+
+use crate::gtfs::{Feed, Mode};
+use crate::map::{LatLon, View};
+use crate::timetable::{display_name, normalise_name};
+use std::collections::HashMap;
+
+/// One stop on the map.
+#[derive(Clone, Debug, PartialEq)]
+pub struct StopPoint {
+    /// The name as the Trip tab shows it, which is also what plans from it.
+    pub name: String,
+    pub at: LatLon,
+    pub mode: Mode,
+}
+
+/// Trams are drawn once a map pixel is under this many metres, buses under this many.
+/// Train stations always are.
+pub const TRAM_STOPS_BELOW_M_PER_PX: f64 = 16.0;
+pub const BUS_STOPS_BELOW_M_PER_PX: f64 = 7.0;
+/// At most this many stops are drawn at once, trains first.
+pub const MAX_ON_SCREEN: usize = 500;
+
+const CELL_M: f64 = 500.0;
+const M_PER_DEG_LAT: f64 = 110_540.0;
+
+pub struct StopIndex {
+    stops: Vec<StopPoint>,
+    kx: f64,
+    grid: HashMap<(i64, i64), Vec<u32>>,
+}
+
+/// What a stop name starts with in the feed decides its kind (see [crate::gtfs::Mode]).
+fn mode_of_id(id: &str) -> Mode {
+    if id.starts_with("tram:") {
+        Mode::Tram
+    } else if id.starts_with("bus:") {
+        Mode::Bus
+    } else {
+        Mode::Train
+    }
+}
+
+impl StopIndex {
+    /// The feed's stations and stand-alone stops (not their platforms or entrances), each at
+    /// its own position or, when it has none, the middle of its platforms.
+    pub fn from_feed(feed: &Feed) -> StopIndex {
+        let mut spots: HashMap<u32, (f64, f64, u32)> = HashMap::new();
+        for s in &feed.stops {
+            if let Some(p) = s.parent {
+                if s.lat.is_finite() && s.lon.is_finite() && s.location_type == 0 {
+                    let e = spots.entry(p).or_insert((0.0, 0.0, 0));
+                    e.0 += s.lat;
+                    e.1 += s.lon;
+                    e.2 += 1;
+                }
+            }
+        }
+        let mut stops = Vec::new();
+        for (i, s) in feed.stops.iter().enumerate() {
+            if s.parent.is_some() || s.location_type > 1 {
+                continue;
+            }
+            let (lat, lon) = if s.lat.is_finite() && s.lon.is_finite() {
+                (s.lat, s.lon)
+            } else {
+                match spots.get(&(i as u32)) {
+                    Some(&(a, b, n)) if n > 0 => (a / n as f64, b / n as f64),
+                    _ => continue,
+                }
+            };
+            stops.push(StopPoint { name: display_name(&s.name), at: LatLon::new(lat, lon), mode: mode_of_id(&s.id) });
+        }
+        StopIndex::new(stops)
+    }
+
+    pub fn new(stops: Vec<StopPoint>) -> StopIndex {
+        let kx = 111_320.0 * (-37.8f64).to_radians().cos();
+        let mut index = StopIndex { stops, kx, grid: HashMap::new() };
+        for (i, s) in index.stops.iter().enumerate() {
+            let c = index.cell(s.at);
+            index.grid.entry(c).or_default().push(i as u32);
+        }
+        index
+    }
+
+    pub fn len(&self) -> usize {
+        self.stops.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.stops.is_empty()
+    }
+
+    pub fn get(&self, i: u32) -> &StopPoint {
+        &self.stops[i as usize]
+    }
+
+    fn xy(&self, p: LatLon) -> (f64, f64) {
+        (p.lon * self.kx, p.lat * M_PER_DEG_LAT)
+    }
+
+    fn cell(&self, p: LatLon) -> (i64, i64) {
+        let (x, y) = self.xy(p);
+        ((x / CELL_M).floor() as i64, (y / CELL_M).floor() as i64)
+    }
+
+    /// Metres between two points (flat earth, fine across a city).
+    pub fn metres(&self, a: LatLon, b: LatLon) -> f64 {
+        let (ax, ay) = self.xy(a);
+        let (bx, by) = self.xy(b);
+        (ax - bx).hypot(ay - by)
+    }
+
+    /// Stops in the cells that overlap the box (south, west, north, east).
+    fn in_box(&self, s: f64, w: f64, n: f64, e: f64) -> impl Iterator<Item = u32> + '_ {
+        let (c0, c1) = (self.cell(LatLon::new(s, w)), self.cell(LatLon::new(n, e)));
+        (c0.0..=c1.0).flat_map(move |x| (c0.1..=c1.1).map(move |y| (x, y))).filter_map(|c| self.grid.get(&c)).flatten().copied()
+    }
+
+    /// Whether this kind of stop is drawn at the view's zoom.
+    pub fn shown_at(mode: Mode, view: &View) -> bool {
+        let mpp = view.metres_per_pixel();
+        match mode {
+            Mode::Train => true,
+            Mode::Tram => mpp < TRAM_STOPS_BELOW_M_PER_PX,
+            Mode::Bus => mpp < BUS_STOPS_BELOW_M_PER_PX,
+        }
+    }
+
+    /// The stops to draw: on screen (or within `margin` pixels of it), of a kind shown at
+    /// this zoom, trains then trams then buses, at most [MAX_ON_SCREEN]. Each with its
+    /// screen position.
+    pub fn on_screen(&self, view: &View, margin: f64) -> Vec<(u32, f64, f64)> {
+        let a = view.unproject(-margin, view.height + margin);
+        let b = view.unproject(view.width + margin, -margin);
+        let mut out: Vec<(u32, f64, f64)> = self
+            .in_box(a.lat, a.lon, b.lat, b.lon)
+            .filter(|&i| StopIndex::shown_at(self.get(i).mode, view))
+            .filter_map(|i| {
+                let (x, y) = view.project(self.get(i).at);
+                let inside = x >= -margin && y >= -margin && x <= view.width + margin && y <= view.height + margin;
+                inside.then_some((i, x, y))
+            })
+            .collect();
+        out.sort_by_key(|&(i, _, _)| (mode_rank(self.get(i).mode), i));
+        out.truncate(MAX_ON_SCREEN);
+        out
+    }
+
+    /// The drawn stop nearest the screen point (x, y), if one is within `reach` pixels.
+    pub fn at_point(&self, view: &View, x: f64, y: f64, reach: f64) -> Option<u32> {
+        self.on_screen(view, reach)
+            .into_iter()
+            .map(|(i, sx, sy)| (i, (sx - x).hypot(sy - y)))
+            .filter(|&(_, d)| d <= reach)
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+            .map(|(i, _)| i)
+    }
+
+    /// Stops within `radius` metres of `at`, nearest first, at most `max`.
+    pub fn near(&self, at: LatLon, radius: f64, max: usize) -> Vec<(u32, f64)> {
+        let dlat = radius / M_PER_DEG_LAT;
+        let dlon = radius / self.kx;
+        let mut out: Vec<(u32, f64)> = self
+            .in_box(at.lat - dlat, at.lon - dlon, at.lat + dlat, at.lon + dlon)
+            .map(|i| (i, self.metres(at, self.get(i).at)))
+            .filter(|&(_, d)| d <= radius)
+            .collect();
+        out.sort_by(|a, b| a.1.total_cmp(&b.1));
+        out.truncate(max);
+        out
+    }
+
+    /// Stops whose name matches `query`: names starting with it first, then names with a
+    /// word starting with it, then names containing it; train stations first among equals.
+    /// A name shared by several stops (two sides of a road) is listed once, the first found.
+    pub fn search(&self, query: &str, max: usize) -> Vec<u32> {
+        let q = normalise_name(query);
+        if q.is_empty() {
+            return Vec::new();
+        }
+        let mut found: Vec<(u8, u8, &str, u32)> = Vec::new();
+        for (i, s) in self.stops.iter().enumerate() {
+            let n = normalise_name(&s.name);
+            let rank = if n.starts_with(&q) {
+                0
+            } else if n.split(' ').any(|w| w.starts_with(&q)) || n.contains(&format!(" {q}")) {
+                1
+            } else if n.contains(&q) {
+                2
+            } else {
+                continue;
+            };
+            found.push((rank, mode_rank(s.mode), s.name.as_str(), i as u32));
+        }
+        found.sort();
+        let mut seen = std::collections::HashSet::new();
+        found.into_iter().filter(|f| seen.insert(f.2)).take(max).map(|f| f.3).collect()
+    }
+}
+
+fn mode_rank(m: Mode) -> u8 {
+    match m {
+        Mode::Train => 0,
+        Mode::Tram => 1,
+        Mode::Bus => 2,
+    }
+}
+
+/// "Train station", "Tram stop" or "Bus stop".
+pub fn kind_label(m: Mode) -> &'static str {
+    match m {
+        Mode::Train => "Train station",
+        Mode::Tram => "Tram stop",
+        Mode::Bus => "Bus stop",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn stop(name: &str, lat: f64, lon: f64, mode: Mode) -> StopPoint {
+        StopPoint { name: name.into(), at: LatLon::new(lat, lon), mode }
+    }
+
+    fn index() -> StopIndex {
+        StopIndex::new(vec![
+            stop("Flinders Street", -37.8183, 144.9671, Mode::Train),
+            stop("13-Federation Square/Swanston St", -37.8173, 144.9675, Mode::Tram),
+            stop("Flinders St/Elizabeth St", -37.8179, 144.9644, Mode::Bus),
+            stop("Westall", -37.9383, 145.1386, Mode::Train),
+            stop("Westall Station/Westall Rd", -37.9386, 145.1390, Mode::Bus),
+            stop("Westall Station/Westall Rd", -37.9380, 145.1391, Mode::Bus),
+        ])
+    }
+
+    #[test]
+    fn stops_are_found_near_a_point_nearest_first() {
+        let ix = index();
+        let near = ix.near(LatLon::new(-37.8180, 144.9670), 400.0, 10);
+        let names: Vec<&str> = near.iter().map(|n| ix.get(n.0).name.as_str()).collect();
+        assert_eq!(names, vec!["Flinders Street", "13-Federation Square/Swanston St", "Flinders St/Elizabeth St"]);
+        assert!(ix.near(LatLon::new(-37.8180, 144.9670), 100.0, 10).len() < 3);
+    }
+
+    #[test]
+    fn buses_and_trams_only_show_when_zoomed_in() {
+        let ix = index();
+        let mut view = View::new(400.0, 600.0);
+        view.centre_on(LatLon::new(-37.8180, 144.9665), 60.0);
+        let far: Vec<Mode> = ix.on_screen(&view, 0.0).iter().map(|s| ix.get(s.0).mode).collect();
+        assert_eq!(far, vec![Mode::Train]);
+        view.centre_on(LatLon::new(-37.8180, 144.9665), 3.0);
+        let close: Vec<Mode> = ix.on_screen(&view, 0.0).iter().map(|s| ix.get(s.0).mode).collect();
+        assert_eq!(close, vec![Mode::Train, Mode::Tram, Mode::Bus]);
+    }
+
+    #[test]
+    fn a_tap_picks_the_nearest_drawn_stop() {
+        let ix = index();
+        let mut view = View::new(400.0, 600.0);
+        view.centre_on(LatLon::new(-37.8180, 144.9665), 3.0);
+        let (x, y) = view.project(LatLon::new(-37.8173, 144.9675));
+        let hit = ix.at_point(&view, x + 5.0, y - 4.0, 24.0).unwrap();
+        assert_eq!(ix.get(hit).name, "13-Federation Square/Swanston St");
+        assert_eq!(ix.at_point(&view, 5.0, 5.0, 24.0), None);
+    }
+
+    #[test]
+    fn search_puts_name_starts_and_trains_first_and_lists_a_name_once() {
+        let ix = index();
+        let names: Vec<&str> = ix.search("westall", 10).iter().map(|&i| ix.get(i).name.as_str()).collect();
+        assert_eq!(names, vec!["Westall", "Westall Station/Westall Rd"]);
+        let names: Vec<&str> = ix.search("swanston", 10).iter().map(|&i| ix.get(i).name.as_str()).collect();
+        assert_eq!(names, vec!["13-Federation Square/Swanston St"]);
+        assert!(ix.search("  ", 10).is_empty());
+    }
+}

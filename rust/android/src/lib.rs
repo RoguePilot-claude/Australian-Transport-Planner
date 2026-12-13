@@ -19,7 +19,11 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use trainplanner_core::favourites::{self, Favourite};
 use trainplanner_core::live::{read_feed, LiveFeed, KEY_HEADERS, SERVICE_ALERTS_URL, TRIP_UPDATES_URL, VEHICLE_POSITIONS_URL};
-use trainplanner_core::map::{JourneyMap, MapLegKind, MapStopRole, TrackShapes, View};
+use trainplanner_core::gtfs::Mode;
+use trainplanner_core::map::{JourneyMap, LatLon, MapLegKind, MapStopRole, TrackShapes, View};
+use trainplanner_core::places::{self, Place};
+use trainplanner_core::stops::{self, StopIndex};
+use trainplanner_core::tiles::{self, TileKey};
 use trainplanner_core::current::CurrentTrip;
 use trainplanner_core::freshness::{self, TimetableInfo};
 use trainplanner_core::recent;
@@ -29,8 +33,13 @@ use trainplanner_core::{clock, entered_time, time_entry, Date as Day, Feed};
 
 slint::include_modules!();
 
+mod location;
+mod tiles_store;
 mod update;
 mod widget;
+
+use location::Fix;
+use tiles_store::TileStore;
 
 const GTFS_URL: &str = "https://opendata.transport.vic.gov.au/dataset/3f4e292e-7f8a-4ffe-831f-1953be0fe448/\
 resource/8af7737c-5c9e-4022-aa98-911aa04370a7/download/gtfs.zip";
@@ -113,6 +122,26 @@ struct App {
     cache_stamp: Option<std::time::SystemTime>,
     /// Set while a timetable is being loaded, downloaded or imported.
     loading: bool,
+    /// Every stop, for the map, and the one tapped there.
+    stops: Option<Arc<StopIndex>>,
+    picked: Option<u32>,
+    /// A place found by the map's search, marked on the map.
+    place: Option<(LatLon, String)>,
+    /// Where the phone was when last asked, and whether it's being asked now (and the map
+    /// should move there when it answers).
+    me: Option<LatLon>,
+    locating: bool,
+    locate_centre: bool,
+    /// Where to move the map once it has a size (it has none until the Map tab opens).
+    centre_pending: Option<(LatLon, f64)>,
+    /// The lines under the map's search box.
+    finds: Vec<Find>,
+    /// Street map tiles.
+    tiles: Option<Arc<TileStore>>,
+    /// Place searches answered so far, one running now, and when the last one ended.
+    place_cache: std::collections::HashMap<String, Vec<Place>>,
+    place_busy: bool,
+    place_at: Option<Instant>,
 }
 
 type Shared = Arc<Mutex<App>>;
@@ -181,7 +210,37 @@ pub fn run(data_dir: PathBuf, external_dir: Option<PathBuf>) -> Result<(), slint
         timetable: None,
         cache_stamp: None,
         loading: false,
+        stops: None,
+        picked: None,
+        place: None,
+        me: None,
+        locating: false,
+        locate_centre: false,
+        centre_pending: None,
+        finds: Vec::new(),
+        tiles: None,
+        place_cache: Default::default(),
+        place_busy: false,
+        place_at: None,
     }));
+    // Street map tiles are fetched in the background; each new one is drawn as it comes.
+    {
+        static REDRAW_DUE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+        let dir = app.lock().unwrap().data_dir.join("tiles");
+        let weak = ui.as_weak();
+        let a = app.clone();
+        let store = TileStore::start(dir, move || {
+            if REDRAW_DUE.swap(true, std::sync::atomic::Ordering::SeqCst) {
+                return;
+            }
+            let a = a.clone();
+            let _ = weak.upgrade_in_event_loop(move |ui| {
+                REDRAW_DUE.store(false, std::sync::atomic::Ordering::SeqCst);
+                show_tiles(&ui, &a, false);
+            });
+        });
+        app.lock().unwrap().tiles = Some(store);
+    }
     show_favourites(&ui, &app);
     refresh_date_label(&ui);
     show_settings(&ui, &settings);
@@ -484,6 +543,7 @@ pub fn run(data_dir: PathBuf, external_dir: Option<PathBuf>) -> Result<(), slint
                 2 => s.walk_percent = pick(&WALK_CHOICES, index, s.walk_percent),
                 3 => s.live_auto = index == 0,
                 5 => s.modes = Modes::CHOICES.get(index.max(0) as usize).copied().unwrap_or_default(),
+                7 => s.street_map = index == 0,
                 _ => s.auto_update = index == 0,
             }
             g.session.set_settings(s);
@@ -497,6 +557,9 @@ pub fn run(data_dir: PathBuf, external_dir: Option<PathBuf>) -> Result<(), slint
             }
         }
         show_settings(&ui, &s);
+        if which == 7 {
+            draw_map(&ui, &a);
+        }
         widget::refresh();
     });
 
@@ -623,6 +686,122 @@ pub fn run(data_dir: PathBuf, external_dir: Option<PathBuf>) -> Result<(), slint
         draw_map(&ui, &a);
     });
 
+    let weak = ui.as_weak();
+    let a = app.clone();
+    ui.on_map_tapped(move |x, y| {
+        let ui = weak.unwrap();
+        {
+            let mut g = a.lock().unwrap();
+            let hit = g.stops.as_ref().and_then(|ix| ix.at_point(&g.view, x as f64, y as f64, 26.0));
+            g.picked = hit;
+        }
+        show_finds(&ui, &a, Vec::new());
+        show_stop(&ui, &a);
+        draw_map(&ui, &a);
+    });
+    let weak = ui.as_weak();
+    let a = app.clone();
+    ui.on_map_search_edited(move |text| {
+        let ui = weak.unwrap();
+        search_edited(&ui, &a, &text);
+    });
+    let weak = ui.as_weak();
+    let a = app.clone();
+    ui.on_map_search_go(move |text| {
+        let ui = weak.unwrap();
+        search_edited(&ui, &a, &text);
+        // Enter picks the first stop found, or searches places when no stop matches.
+        let first = a.lock().unwrap().finds.first().cloned();
+        match first {
+            Some(Find::Stop(_)) | Some(Find::SearchPlaces(_)) => find_picked(&ui, &a, 0),
+            _ => {}
+        }
+    });
+    let weak = ui.as_weak();
+    let a = app.clone();
+    ui.on_map_find_picked(move |i| {
+        let ui = weak.unwrap();
+        if i >= 0 {
+            find_picked(&ui, &a, i as usize);
+        }
+    });
+    let weak = ui.as_weak();
+    let a = app.clone();
+    ui.on_clear_finds(move || {
+        let ui = weak.unwrap();
+        show_finds(&ui, &a, Vec::new());
+    });
+    let weak = ui.as_weak();
+    let a = app.clone();
+    ui.on_near_me(move || {
+        let ui = weak.unwrap();
+        show_finds(&ui, &a, Vec::new());
+        locate(&ui, &a, true);
+    });
+    let weak = ui.as_weak();
+    let a = app.clone();
+    ui.on_pick_on_map(move |target| {
+        let ui = weak.unwrap();
+        ui.set_pick_target(target);
+        ui.set_map_note("".into());
+        show_finds(&ui, &a, Vec::new());
+        // Start at the stop already in the box, if there is one; the map moves to you once
+        // the phone says where you are.
+        let text = if target == 1 { ui.get_from_text() } else { ui.get_to_text() };
+        let at = {
+            let mut g = a.lock().unwrap();
+            g.picked = None;
+            g.stops.as_ref().and_then(|ix| ix.search(&text, 1).first().map(|&i| ix.get(i))).filter(|s| {
+                trainplanner_core::timetable::normalise_name(&s.name) == trainplanner_core::timetable::normalise_name(&text)
+            }).map(|s| s.at)
+        };
+        show_stop(&ui, &a);
+        ui.set_tab(1);
+        match at {
+            Some(p) => centre_map(&ui, &a, p, 4.0),
+            None => {
+                let mut g = a.lock().unwrap();
+                if g.view.metres_per_pixel() > 6.0 {
+                    let c = g.view.centre();
+                    g.centre_pending = Some((c, 6.0));
+                }
+            }
+        }
+        locate(&ui, &a, true);
+    });
+    let weak = ui.as_weak();
+    let a = app.clone();
+    ui.on_stop_closed(move || {
+        let ui = weak.unwrap();
+        a.lock().unwrap().picked = None;
+        show_stop(&ui, &a);
+        draw_map(&ui, &a);
+    });
+    let weak = ui.as_weak();
+    let a = app.clone();
+    ui.on_use_stop(move |which| {
+        let ui = weak.unwrap();
+        let name = {
+            let mut g = a.lock().unwrap();
+            let name = g.picked.zip(g.stops.as_ref()).map(|(i, ix)| ix.get(i).name.clone());
+            g.picked = None;
+            name
+        };
+        let Some(name) = name else { return };
+        if which == 2 {
+            ui.set_to_text(name.into());
+        } else {
+            ui.set_from_text(name.into());
+        }
+        ui.set_from_matches(strings(vec![]));
+        ui.set_to_matches(strings(vec![]));
+        ui.set_pick_target(0);
+        ui.set_map_note("".into());
+        show_stop(&ui, &a);
+        show_favourites(&ui, &a);
+        ui.set_tab(0);
+    });
+
     let result = ui.run();
     drop(ticker);
     result
@@ -653,6 +832,7 @@ fn show_settings(ui: &AppWindow, s: &Settings) {
     ui.set_modes_choices(strings(Modes::CHOICES.iter().map(|m| m.label().to_string()).collect()));
     ui.set_modes_index(Modes::CHOICES.iter().position(|&m| m == s.modes).unwrap_or(0) as i32);
     ui.set_auto_update_index(if s.auto_update { 0 } else { 1 });
+    ui.set_street_map_index(if s.street_map { 0 } else { 1 });
     ui.set_options_note(
         format!(
             "Plan lists every place to change that gets you there within {} minutes of the fastest trip, quickest first.",
@@ -912,15 +1092,19 @@ fn legend_rows(m: &JourneyMap) -> Vec<LegendRow> {
         .collect()
 }
 
-/// The network in grey, the journey in its line colours, station markers on top.
+/// The street map, the network in grey, every stop at this zoom, the journey (if one is
+/// shown) in its line colours, and station markers on top.
 fn draw_map(ui: &AppWindow, app: &Shared) {
     let mut g = app.lock().unwrap();
     if g.view.width <= 0.0 || g.view.height <= 0.0 {
         return;
     }
-    let Some(map) = g.maps.get(g.selected).and_then(|e| e.map.clone()) else { return };
-    if g.fit_pending {
-        if let Some(b) = map.bounds() {
+    let map = g.maps.get(g.selected).and_then(|e| e.map.clone());
+    if let Some((p, mpp)) = g.centre_pending.take() {
+        g.view.centre_on(p, mpp);
+        g.fit_pending = false;
+    } else if g.fit_pending {
+        if let Some(b) = map.as_ref().and_then(JourneyMap::bounds) {
             // Room at the sides for the station names next to the end markers.
             let pad = (g.view.width / 5.0).clamp(36.0, 90.0);
             g.view.fit(b, pad);
@@ -930,8 +1114,8 @@ fn draw_map(ui: &AppWindow, app: &Shared) {
     let view = g.view;
     let track: Option<Arc<TrackShapes>> = g.session.track();
     let (today, now) = local_now();
-    let trains = match &g.live {
-        Some(feed) if g.plan_date == Some(today) => g.session.live_trains(g.selected, feed),
+    let trains = match (&g.live, &map) {
+        (Some(feed), Some(_)) if g.plan_date == Some(today) => g.session.live_trains(g.selected, feed),
         _ => Vec::new(),
     };
     let live_note = if trains.is_empty() {
@@ -945,9 +1129,13 @@ fn draw_map(ui: &AppWindow, app: &Shared) {
             if own { "the blue dot is your train, " } else { "" }
         )
     };
+    let extras = map_extras(&g);
+    let stops = g.stops.clone();
+    let picked = g.picked;
+    let street = g.session.settings().street_map;
     drop(g);
     ui.set_map_live(live_note.into());
-    let (network, lines, mut markers) = render(&map, track.as_deref(), &view);
+    let (network, lines, mut markers) = render(map.as_ref(), &extras, track.as_deref(), &view);
     // Other trains under yours.
     let mut trains = trains;
     trains.sort_by_key(|t| t.2);
@@ -961,13 +1149,128 @@ fn draw_map(ui: &AppWindow, app: &Shared) {
     ui.set_map_network(network.into());
     ui.set_map_lines(ModelRc::new(VecModel::from(lines)));
     ui.set_map_markers(ModelRc::new(VecModel::from(markers)));
+    ui.set_map_dots(ModelRc::new(VecModel::from(dot_rows(stops.as_deref(), &view, picked))));
     ui.set_map_scale(scale_text(&view).into());
+    ui.set_map_credit(if street { tiles::ATTRIBUTION } else { "" }.into());
+    show_tiles(ui, app, true);
+}
+
+/// Markers that aren't part of a journey: you, a place found by the search, and the name of
+/// the stop tapped. (position, name, role as in app.slint).
+fn map_extras(g: &App) -> Vec<(LatLon, String, i32)> {
+    let mut out = Vec::new();
+    if let (Some(i), Some(stops)) = (g.picked, &g.stops) {
+        if (i as usize) < stops.len() {
+            let s = stops.get(i);
+            out.push((s.at, s.name.clone(), 8));
+        }
+    }
+    if let Some((p, name)) = &g.place {
+        out.push((*p, name.clone(), 7));
+    }
+    if let Some(p) = g.me {
+        out.push((p, "You".to_string(), 6));
+    }
+    out
+}
+
+thread_local! {
+    /// Street map tiles read from their files, kept while they're likely to be drawn again.
+    static TILE_IMAGES: std::cell::RefCell<std::collections::HashMap<TileKey, slint::Image>> = Default::default();
+}
+
+fn tile_image(store: &TileStore, key: TileKey) -> Option<slint::Image> {
+    if let Some(i) = TILE_IMAGES.with(|c| c.borrow().get(&key).cloned()) {
+        return Some(i);
+    }
+    if !store.has(key) {
+        return None;
+    }
+    let img = slint::Image::load_from_path(&store.path(key)).ok()?;
+    TILE_IMAGES.with(|c| {
+        let mut c = c.borrow_mut();
+        if c.len() > 300 {
+            c.clear();
+        }
+        c.insert(key, img.clone());
+    });
+    Some(img)
+}
+
+/// The street map tiles for the view: each tile from its file, or while it's being fetched,
+/// the matching part of a bigger tile already saved. With `fetch`, the missing and
+/// week-old tiles are asked for.
+fn tile_rows(store: &TileStore, view: &View, fetch: bool) -> Vec<MapTile> {
+    let z = tiles::zoom_for(view);
+    let places = tiles::tiles_for(view, z, 0.0);
+    let mut rows = Vec::new();
+    for p in &places {
+        let found = tile_image(store, p.key).map(|i| (i, 0.0, 0.0, 256.0)).or_else(|| {
+            (1..=5).find_map(|d| {
+                let (k, ox, oy, size) = p.key.ancestor(d)?;
+                tile_image(store, k).map(|i| (i, ox, oy, size))
+            })
+        });
+        if let Some((image, cx, cy, cs)) = found {
+            // A hair larger, so no seam shows between neighbours.
+            rows.push(MapTile {
+                image,
+                x: p.x as f32,
+                y: p.y as f32,
+                w: (p.w + 0.6) as f32,
+                h: (p.h + 0.6) as f32,
+                cx: cx as i32,
+                cy: cy as i32,
+                cs: cs as i32,
+            });
+        }
+    }
+    if fetch {
+        store.want(&places.iter().map(|p| p.key).collect::<Vec<_>>());
+    }
+    rows
+}
+
+/// Puts the street map under the map (or takes it away when it's off in Settings).
+fn show_tiles(ui: &AppWindow, app: &Shared, fetch: bool) {
+    let (store, view, on) = {
+        let g = app.lock().unwrap();
+        (g.tiles.clone(), g.view, g.session.settings().street_map)
+    };
+    let rows = match store {
+        Some(store) if on && view.width > 0.0 && view.height > 0.0 => tile_rows(&store, &view, fetch),
+        _ => Vec::new(),
+    };
+    ui.set_map_tiles(ModelRc::new(VecModel::from(rows)));
+}
+
+/// The stops to draw at this zoom, the tapped one on top.
+fn dot_rows(stops: Option<&StopIndex>, view: &View, picked: Option<u32>) -> Vec<MapDot> {
+    let Some(stops) = stops else { return Vec::new() };
+    let mode = |m: Mode| match m {
+        Mode::Train => 0,
+        Mode::Tram => 1,
+        Mode::Bus => 2,
+    };
+    let mut rows: Vec<MapDot> = stops
+        .on_screen(view, 20.0)
+        .into_iter()
+        .rev() // buses under trams under trains
+        .filter(|&(i, _, _)| Some(i) != picked)
+        .map(|(i, x, y)| MapDot { x: x as f32, y: y as f32, mode: mode(stops.get(i).mode), picked: false })
+        .collect();
+    if let Some(i) = picked.filter(|&i| (i as usize) < stops.len()) {
+        let s = stops.get(i);
+        let (x, y) = view.project(s.at);
+        rows.push(MapDot { x: x as f32, y: y as f32, mode: mode(s.mode), picked: true });
+    }
+    rows
 }
 
 /// Live train dots (yours on top) as map markers, for those on or near the screen.
 fn add_trains(markers: &mut Vec<MapMarker>, trains: &[(f64, f64, bool)], view: &View) {
     for &(lat, lon, own) in trains {
-        let (x, y) = view.project(trainplanner_core::map::LatLon::new(lat, lon));
+        let (x, y) = view.project(LatLon::new(lat, lon));
         if x < -20.0 || y < -20.0 || x > view.width + 20.0 || y > view.height + 20.0 {
             continue;
         }
@@ -977,17 +1280,25 @@ fn add_trains(markers: &mut Vec<MapMarker>, trains: &[(f64, f64, bool)], view: &
 }
 
 /// While a finger moves the map: shift and scale the paths drawn before with a view box and
-/// put the markers where they now are, which is quick, then draw everything again once the
-/// map has been still for a moment.
+/// put the markers, stops and tiles where they now are, which is quick, then draw
+/// everything again once the map has been still for a moment.
 fn move_map(ui: &AppWindow, app: &Shared, settle: &slint::Timer) {
     let quick = {
         let g = app.lock().unwrap();
-        match (g.drawn, g.maps.get(g.selected).and_then(|e| e.map.clone())) {
-            (Some(drawn), Some(map)) if !g.fit_pending => Some((drawn, g.view, map, g.drawn_trains.clone())),
+        match g.drawn {
+            Some(drawn) if !g.fit_pending && g.centre_pending.is_none() => Some((
+                drawn,
+                g.view,
+                g.maps.get(g.selected).and_then(|e| e.map.clone()),
+                g.drawn_trains.clone(),
+                map_extras(&g),
+                g.stops.clone(),
+                g.picked,
+            )),
             _ => None,
         }
     };
-    let Some((drawn, view, map, trains)) = quick else {
+    let Some((drawn, view, map, trains, extras, stops, picked)) = quick else {
         draw_map(ui, app);
         return;
     };
@@ -996,10 +1307,12 @@ fn move_map(ui: &AppWindow, app: &Shared, settle: &slint::Timer) {
     ui.set_map_vb_y(by as f32);
     ui.set_map_vb_h(bh as f32);
     ui.set_map_vb_w(bw as f32);
-    let mut markers = place_markers(&map, &view);
+    let mut markers = place_markers(map.as_ref(), &extras, &view);
     add_trains(&mut markers, &trains, &view);
     ui.set_map_markers(ModelRc::new(VecModel::from(markers)));
+    ui.set_map_dots(ModelRc::new(VecModel::from(dot_rows(stops.as_deref(), &view, picked))));
     ui.set_map_scale(scale_text(&view).into());
+    show_tiles(ui, app, false);
     let weak = ui.as_weak();
     let a = app.clone();
     settle.start(slint::TimerMode::SingleShot, Duration::from_millis(150), move || {
@@ -1009,7 +1322,12 @@ fn move_map(ui: &AppWindow, app: &Shared, settle: &slint::Timer) {
     });
 }
 
-fn render(map: &JourneyMap, track: Option<&TrackShapes>, view: &View) -> (String, Vec<MapLine>, Vec<MapMarker>) {
+fn render(
+    map: Option<&JourneyMap>,
+    extras: &[(LatLon, String, i32)],
+    track: Option<&TrackShapes>,
+    view: &View,
+) -> (String, Vec<MapLine>, Vec<MapMarker>) {
     // Draw half a screen past each edge, so a drag shows track before the map is drawn
     // again, and skip points on the same pixel: the paths are read again every frame.
     let margin = view.width.max(view.height) / 2.0;
@@ -1025,11 +1343,12 @@ fn render(map: &JourneyMap, track: Option<&TrackShapes>, view: &View) -> (String
     }
     let white = slint::Color::from_argb_encoded(0xFFFF_FFFF);
     let mut lines = Vec::new();
+    let legs: &[trainplanner_core::map::MapLeg] = map.map_or(&[], |m| &m.legs);
     // A white casing under every line keeps it readable over the grey network.
-    for leg in &map.legs {
+    for leg in legs {
         lines.push(MapLine { path: view.path_within(&leg.points, margin, 1.0).into(), color: white, width: 9.0 });
     }
-    for leg in &map.legs {
+    for leg in legs {
         let color = slint::Color::from_argb_encoded(leg.color);
         let (path, width) = match leg.kind {
             MapLegKind::Train => (view.path_within(&leg.points, margin, 1.0), 6.0),
@@ -1038,33 +1357,43 @@ fn render(map: &JourneyMap, track: Option<&TrackShapes>, view: &View) -> (String
         };
         lines.push(MapLine { path: path.into(), color, width });
     }
-    let markers = place_markers(map, view);
+    let markers = place_markers(map, extras, view);
     (network, lines, markers)
 }
 
 /// Station markers, with names placed so they don't cover each other or run off the map.
-/// Start and end are named first, then changes, then (only once zoomed
-/// in) the stops on the way; each name tries the right, left, above and below its marker,
-/// and is left off if none of those is free.
-fn place_markers(map: &JourneyMap, view: &View) -> Vec<MapMarker> {
+/// The tapped stop, start and end are named first, then a place found, changes and you,
+/// then (only once zoomed in) the stops on the way; each name tries the right, left, above
+/// and below its marker, and is left off if none of those is free.
+fn place_markers(map: Option<&JourneyMap>, extras: &[(LatLon, String, i32)], view: &View) -> Vec<MapMarker> {
     let close = view.metres_per_pixel() < 12.0;
-    let mut markers: Vec<MapMarker> = map
-        .stops
-        .iter()
-        .map(|s| {
-            let (x, y) = view.project(s.at);
-            let role = match s.role {
-                MapStopRole::Start => 0,
-                MapStopRole::End => 1,
-                MapStopRole::Change => 2,
-                MapStopRole::Stop => 3,
-            };
-            MapMarker { x: x as f32, y: y as f32, label: s.name.clone().into(), role, show_label: false, label_x: 0.0, label_y: 0.0 }
+    let journey = map.map_or(&[][..], |m| &m.stops[..]).iter().map(|s| {
+        let role = match s.role {
+            MapStopRole::Start => 0,
+            MapStopRole::End => 1,
+            MapStopRole::Change => 2,
+            MapStopRole::Stop => 3,
+        };
+        (s.at, s.name.clone(), role)
+    });
+    let mut markers: Vec<MapMarker> = journey
+        .chain(extras.iter().cloned())
+        .map(|(at, name, role)| {
+            let (x, y) = view.project(at);
+            MapMarker { x: x as f32, y: y as f32, label: name.into(), role, show_label: false, label_x: 0.0, label_y: 0.0 }
         })
         .filter(|m| m.x > -50.0 && m.y > -50.0 && (m.x as f64) < view.width + 50.0 && (m.y as f64) < view.height + 50.0)
         .collect();
+    let rank = |role: i32| match role {
+        8 => 0,
+        0 | 1 => 1,
+        7 => 2,
+        2 => 3,
+        6 => 4,
+        _ => 5,
+    };
     let mut order: Vec<usize> = (0..markers.len()).collect();
-    order.sort_by_key(|&i| markers[i].role);
+    order.sort_by_key(|&i| rank(markers[i].role));
     let mut taken: Vec<(f32, f32, f32, f32)> = markers.iter().map(|m| (m.x - 8.0, m.y - 8.0, m.x + 8.0, m.y + 8.0)).collect();
     let (w, h) = (view.width as f32, view.height as f32);
     for i in order {
@@ -1086,7 +1415,7 @@ fn place_markers(map: &JourneyMap, view: &View) -> Vec<MapMarker> {
             r.0 >= 2.0
                 && r.1 >= 2.0
                 && r.2 <= w - 64.0 // keep clear of the zoom buttons
-                && r.3 <= h - 2.0
+                && r.3 <= h - 24.0 // and of the scale and credit
                 && !taken.iter().any(|t| r.0 < t.2 && t.0 < r.2 && r.1 < t.3 && t.1 < r.3)
         };
         if let Some(&(lx, ly)) = candidates.iter().find(|&&(lx, ly)| free((lx, ly, lx + tw, ly + th))) {
@@ -1098,6 +1427,253 @@ fn place_markers(map: &JourneyMap, view: &View) -> Vec<MapMarker> {
         }
     }
     markers
+}
+
+/// Moves the map to `p` at `mpp` metres a pixel now if it has a size, else when it gets one.
+fn centre_map(ui: &AppWindow, app: &Shared, p: LatLon, mpp: f64) {
+    app.lock().unwrap().centre_pending = Some((p, mpp));
+    draw_map(ui, app);
+}
+
+/// The tapped stop's card under the map, or none.
+fn show_stop(ui: &AppWindow, app: &Shared) {
+    let g = app.lock().unwrap();
+    let stop = g.picked.zip(g.stops.as_ref()).filter(|(i, s)| (*i as usize) < s.len()).map(|(i, s)| s.get(i).clone());
+    let Some(stop) = stop else {
+        ui.set_stop_name("".into());
+        ui.set_stop_detail("".into());
+        return;
+    };
+    let mut detail = stops::kind_label(stop.mode).to_string();
+    if let (Some(me), Some(ix)) = (g.me, &g.stops) {
+        let m = ix.metres(me, stop.at);
+        detail += &if m < 1000.0 { format!(", {:.0} m from you", (m / 10.0).round() * 10.0) } else { format!(", {:.1} km from you", m / 1000.0) };
+    }
+    if !g.session.settings().modes.list().contains(&stop.mode) {
+        detail += ". Planning leaves these out: change \"Plan with\" in Settings to plan from it.";
+    }
+    ui.set_stop_name(stop.name.into());
+    ui.set_stop_detail(detail.into());
+}
+
+/// What a line under the map's search box stands for.
+#[derive(Clone)]
+enum Find {
+    Stop(u32),
+    Place(Place),
+    SearchPlaces(String),
+    Note,
+}
+
+fn show_finds(ui: &AppWindow, app: &Shared, finds: Vec<Find>) {
+    let rows: Vec<MapFind> = {
+        let g = app.lock().unwrap();
+        finds
+            .iter()
+            .map(|f| match f {
+                Find::Stop(i) => {
+                    let s = g.stops.as_ref().map(|ix| ix.get(*i).clone());
+                    MapFind {
+                        title: s.as_ref().map(|s| s.name.clone()).unwrap_or_default().into(),
+                        detail: s.map(|s| stops::kind_label(s.mode)).unwrap_or_default().into(),
+                        kind: 0,
+                    }
+                }
+                Find::Place(p) => MapFind { title: p.name.clone().into(), detail: p.detail.clone().into(), kind: 1 },
+                Find::SearchPlaces(q) => MapFind { title: format!("Search streets and places for “{q}”").into(), detail: "".into(), kind: 2 },
+                Find::Note => MapFind { title: "".into(), detail: "".into(), kind: 3 },
+            })
+            .collect()
+    };
+    app.lock().unwrap().finds = finds;
+    ui.set_map_finds(ModelRc::new(VecModel::from(rows)));
+}
+
+/// One line under the search box that isn't a result, such as "No places found".
+fn show_find_note(ui: &AppWindow, app: &Shared, text: &str) {
+    app.lock().unwrap().finds = vec![Find::Note];
+    ui.set_map_finds(ModelRc::new(VecModel::from(vec![MapFind { title: text.into(), detail: "".into(), kind: 3 }])));
+}
+
+/// Stops matching what's typed, then (with the street map on) a line to search places.
+fn search_edited(ui: &AppWindow, app: &Shared, text: &str) {
+    let (stops, street) = {
+        let g = app.lock().unwrap();
+        (g.stops.clone(), g.session.settings().street_map)
+    };
+    let q = text.trim();
+    if q.is_empty() {
+        show_finds(ui, app, Vec::new());
+        return;
+    }
+    let mut finds: Vec<Find> = stops.map(|ix| ix.search(q, 5)).unwrap_or_default().into_iter().map(Find::Stop).collect();
+    if street && q.chars().count() >= 3 {
+        finds.push(Find::SearchPlaces(q.to_string()));
+    }
+    show_finds(ui, app, finds);
+}
+
+/// Searches OpenStreetMap for places (one search at a time, at most one a second, and
+/// each answer kept so the same search isn't sent twice).
+fn search_places(ui: &AppWindow, app: &Shared, query: String) {
+    let key = query.to_lowercase();
+    let cached = {
+        let mut g = app.lock().unwrap();
+        if g.place_busy {
+            return;
+        }
+        let c = g.place_cache.get(&key).cloned();
+        if c.is_none() {
+            g.place_busy = true;
+        }
+        c
+    };
+    if let Some(places) = cached {
+        place_results(ui, app, &query, Ok(places));
+        return;
+    }
+    show_find_note(ui, app, "Searching…");
+    let wait = app.lock().unwrap().place_at.map(|t| Duration::from_millis(1100).saturating_sub(t.elapsed())).unwrap_or_default();
+    let weak = ui.as_weak();
+    let a = app.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(wait);
+        let result = (|| -> Result<Vec<Place>, String> {
+            let resp = ureq::get(&places::search_url(&query))
+                .set("User-Agent", tiles::USER_AGENT)
+                .timeout(Duration::from_secs(15))
+                .call()
+                .map_err(|e| match e {
+                    ureq::Error::Status(code, _) => format!("the search answered {code}"),
+                    e => format!("no connection ({e})"),
+                })?;
+            let mut text = String::new();
+            resp.into_reader().take(1 << 20).read_to_string(&mut text).map_err(|e| e.to_string())?;
+            places::parse_results(&text)
+        })();
+        {
+            let mut g = a.lock().unwrap();
+            g.place_busy = false;
+            g.place_at = Some(Instant::now());
+            if let Ok(p) = &result {
+                g.place_cache.insert(key, p.clone());
+            }
+        }
+        let _ = weak.upgrade_in_event_loop(move |ui| place_results(&ui, &a, &query, result));
+    });
+}
+
+fn place_results(ui: &AppWindow, app: &Shared, query: &str, result: Result<Vec<Place>, String>) {
+    match result {
+        Ok(p) if p.is_empty() => show_find_note(ui, app, &format!("No streets or places found for “{query}”.")),
+        Ok(p) => show_finds(ui, app, p.into_iter().map(Find::Place).collect()),
+        Err(e) => show_find_note(ui, app, &format!("The place search didn't work: {e}.")),
+    }
+}
+
+/// A line under the search box was tapped.
+fn find_picked(ui: &AppWindow, app: &Shared, i: usize) {
+    let Some(f) = app.lock().unwrap().finds.get(i).cloned() else { return };
+    match f {
+        Find::Stop(s) => {
+            let at = {
+                let mut g = app.lock().unwrap();
+                g.picked = Some(s);
+                g.place = None;
+                g.stops.as_ref().map(|ix| ix.get(s).at)
+            };
+            show_finds(ui, app, Vec::new());
+            ui.invoke_release_search();
+            ui.set_map_note("".into());
+            show_stop(ui, app);
+            if let Some(at) = at {
+                centre_map(ui, app, at, 3.0);
+            }
+        }
+        Find::Place(p) => {
+            {
+                let mut g = app.lock().unwrap();
+                g.place = Some((p.at, p.name.clone()));
+                g.picked = None;
+            }
+            show_finds(ui, app, Vec::new());
+            ui.invoke_release_search();
+            show_stop(ui, app);
+            ui.set_map_note(format!("Tap a stop near {} to plan from or to it.", p.name).into());
+            centre_map(ui, app, p.at, 3.0);
+        }
+        Find::SearchPlaces(q) => {
+            ui.invoke_release_search();
+            search_places(ui, app, q);
+        }
+        Find::Note => {}
+    }
+}
+
+/// Finds where the phone is (asking for permission the first time), then shows it on the
+/// map, and with `centre` moves the map there to show the stops nearby.
+fn locate(ui: &AppWindow, app: &Shared, centre: bool) {
+    {
+        let mut g = app.lock().unwrap();
+        g.locate_centre |= centre;
+        if g.locating {
+            return;
+        }
+        g.locating = true;
+    }
+    if centre {
+        ui.set_map_note("Finding where you are…".into());
+    }
+    let weak = ui.as_weak();
+    let a = app.clone();
+    std::thread::spawn(move || {
+        location::start();
+        let began = Instant::now();
+        let mut was_denied = false;
+        let fix = loop {
+            let f = location::fix();
+            let waited = began.elapsed();
+            match f {
+                // A recent position, or after a few seconds whatever the phone last knew.
+                Fix::At(_, _, age) if age < 120 || waited > Duration::from_secs(5) => break f,
+                Fix::Denied => was_denied = true,
+                _ if was_denied => {
+                    // Permission just given: now ask for a fresh position.
+                    was_denied = false;
+                    location::start();
+                }
+                _ => {}
+            }
+            if waited > Duration::from_secs(30) {
+                break f;
+            }
+            std::thread::sleep(Duration::from_millis(500));
+        };
+        let _ = weak.upgrade_in_event_loop(move |ui| {
+            let centre = {
+                let mut g = a.lock().unwrap();
+                g.locating = false;
+                std::mem::take(&mut g.locate_centre)
+            };
+            match fix {
+                Fix::At(p, accuracy, _) => {
+                    a.lock().unwrap().me = Some(p);
+                    ui.set_map_note(if accuracy > 500.0 { "Your position is rough (within about a kilometre)." } else { "" }.into());
+                    if centre {
+                        centre_map(&ui, &a, p, 3.0);
+                    } else {
+                        draw_map(&ui, &a);
+                    }
+                    show_stop(&ui, &a);
+                }
+                Fix::Denied => ui.set_map_note(
+                    "The app isn't allowed to use your location. Allow it for Trains (Rust) in Android's app settings to see stops near you."
+                        .into(),
+                ),
+                Fix::Waiting => ui.set_map_note("Couldn't find where you are. Check that location is on, then tap Near me.".into()),
+            }
+        });
+    });
 }
 
 /// "1 km" style scale: the width of 80 pixels, rounded.
@@ -1350,6 +1926,8 @@ fn spawn_load(
                     g.timetable = update::info_for(&dir, f);
                     g.cache_stamp = cache_stamp(&dir);
                     g.session.set_feed(f.clone());
+                    g.stops = Some(Arc::new(StopIndex::from_feed(f)));
+                    g.picked = None;
                     let due = g.session.settings().auto_update && freshness::needs_update(g.timetable.as_ref(), update::now_unix());
                     (g.session.ensure(local_now().0).unwrap_or_default(), due)
                 }
@@ -1368,6 +1946,8 @@ fn spawn_load(
                     }
                     ui.set_ready(true);
                     ui.set_warnings(strings(warnings));
+                    show_stop(&ui, &app);
+                    draw_map(&ui, &app);
                 }
                 Err(e) => ui.set_error(e.into()),
             }

@@ -91,6 +91,35 @@ export struct MapMarker {
     label-y: length,
 }
 
+// A street map tile and where it goes. Part of a bigger tile (cx, cy, cs: the square of its
+// pixels to show) stands in while a closer one is fetched.
+export struct MapTile {
+    image: image,
+    x: length,
+    y: length,
+    w: length,
+    h: length,
+    cx: int,
+    cy: int,
+    cs: int,
+}
+
+// A stop on the map. mode: 0 train, 1 tram, 2 bus. picked: the one tapped.
+export struct MapDot {
+    x: length,
+    y: length,
+    mode: int,
+    picked: bool,
+}
+
+// A line under the map's search box. kind: 0 stop, 1 place, 2 "search places" action,
+// 3 a note (not tappable).
+export struct MapFind {
+    title: string,
+    detail: string,
+    kind: int,
+}
+
 export struct LegendRow {
     color: color,
     text: string,
@@ -149,6 +178,11 @@ component JourneyMap inherits Rectangle {
     in property <string> network;
     in property <[MapLine]> lines;
     in property <[MapMarker]> markers;
+    in property <[MapTile]> tiles;
+    in property <[MapDot]> dots;
+    // "© OpenStreetMap contributors" while the street map shows.
+    in property <string> credit;
+    in property <bool> can-fit: true;
     in property <string> scale-text;
     // While a finger moves the map, the paths drawn before are moved and scaled with this
     // view box (in their own pixels) until the map is drawn again; width 0 means as drawn.
@@ -162,6 +196,11 @@ component JourneyMap inherits Rectangle {
     // Zoom by a factor keeping the point (x, y) still: for pinching.
     callback zoom-at(float, length, length);
     callback fit();
+    // A tap that didn't move the map, at (x, y).
+    callback tapped(length, length);
+    property <length> down-x;
+    property <length> down-y;
+    property <bool> dragged;
     property <length> last-x;
     property <length> last-y;
     // Pinch state: the gesture's scale and centre at the last update.
@@ -177,6 +216,18 @@ component JourneyMap inherits Rectangle {
     changed width => { root.resized(self.width, self.height); }
     changed height => { root.resized(self.width, self.height); }
 
+    for t in root.tiles: Image {
+        x: t.x;
+        y: t.y;
+        width: t.w;
+        height: t.h;
+        source: t.image;
+        source-clip-x: t.cx;
+        source-clip-y: t.cy;
+        source-clip-width: t.cs;
+        source-clip-height: t.cs;
+        image-fit: fill;
+    }
     Path {
         x: 0; y: 0;
         width: root.width; height: root.height;
@@ -199,16 +250,27 @@ component JourneyMap inherits Rectangle {
         stroke: l.color;
         stroke-width: l.width;
     }
+    for d in root.dots: Rectangle {
+        property <length> r: d.picked ? 8px : d.mode == 0 ? 5.5px : d.mode == 1 ? 4.5px : 4px;
+        x: d.x - r; y: d.y - r;
+        width: 2 * r; height: 2 * r;
+        border-radius: r;
+        background: d.mode == 0 ? #0072ce : d.mode == 1 ? #5e9c18 : #e67300;
+        border-color: d.picked ? #202124 : #ffffff;
+        border-width: d.picked ? 3px : 1.5px;
+    }
     // Roles: 0 start, 1 end, 2 change, 3 stop on the way, 4 your train (live), 5 another
-    // train on the same lines (live).
+    // train on the same lines (live), 6 you, 7 a place found by the search, 8 the stop
+    // tapped (its name only; the stop's own dot is drawn above).
     for m in root.markers: Rectangle {
-        property <length> r: m.role == 3 ? 3.5px : m.role == 5 ? 4.5px : m.role == 2 || m.role == 4 ? 7px : 8px;
+        visible: m.role != 8;
+        property <length> r: m.role == 3 ? 3.5px : m.role == 5 ? 4.5px : m.role == 2 || m.role == 4 || m.role == 6 ? 7px : 8px;
         x: m.x - r; y: m.y - r;
         width: 2 * r; height: 2 * r;
         border-radius: r;
-        background: m.role == 0 ? #1b5e20 : m.role == 1 ? #b71c1c : m.role == 4 ? #1565c0 : m.role == 5 ? #5f6368 : #ffffff;
+        background: m.role == 0 ? #1b5e20 : m.role == 1 ? #b71c1c : m.role == 4 ? #1565c0 : m.role == 5 ? #5f6368 : m.role == 6 ? #1a73e8 : m.role == 7 ? #6a1b9a : #ffffff;
         border-color: m.role >= 4 ? #ffffff : #202124;
-        border-width: m.role == 2 || m.role == 4 ? 2.5px : 1px;
+        border-width: m.role == 2 || m.role == 4 ? 2.5px : m.role == 6 ? 3px : 1px;
     }
     for m in root.markers: Rectangle {
         visible: m.show-label;
@@ -222,7 +284,7 @@ component JourneyMap inherits Rectangle {
             x: 4px;
             text: m.label;
             font-size: m.role == 3 ? 11px : 13px;
-            font-weight: m.role == 3 ? 400 : 600;
+            font-weight: m.role == 3 || m.role == 6 ? 400 : 600;
             vertical-alignment: center;
             height: parent.height;
             color: Palette.foreground;
@@ -230,6 +292,7 @@ component JourneyMap inherits Rectangle {
     }
     pinch := ScaleRotateGestureHandler {
         started => {
+            root.dragged = true;
             root.pinch-scale = 1;
             root.pinch-x = self.center.x;
             root.pinch-y = self.center.y;
@@ -252,10 +315,19 @@ component JourneyMap inherits Rectangle {
                 if (e.kind == PointerEventKind.down) {
                     root.last-x = self.mouse-x;
                     root.last-y = self.mouse-y;
+                    root.down-x = self.mouse-x;
+                    root.down-y = self.mouse-y;
+                    root.dragged = false;
                     root.drag-resync = false;
+                }
+                if (e.kind == PointerEventKind.up && !root.dragged && !pinch.active) {
+                    root.tapped(self.mouse-x, self.mouse-y);
                 }
             }
             moved => {
+                if abs(self.mouse-x - root.down-x) > 10px || abs(self.mouse-y - root.down-y) > 10px {
+                    root.dragged = true;
+                }
                 if pinch.active {
                     return;
                 }
@@ -279,14 +351,39 @@ component JourneyMap inherits Rectangle {
         alignment: start;
         Button { text: "+"; clicked => { root.zoom(2.0); } }
         Button { text: "−"; clicked => { root.zoom(0.5); } }
-        Button { text: "Fit"; clicked => { root.fit(); } }
+        if root.can-fit: Button { text: "Fit"; clicked => { root.fit(); } }
     }
-    Text {
-        x: 8px;
+    Rectangle {
+        x: 4px;
         y: root.height - 22px;
-        text: root.scale-text;
-        font-size: 11px;
-        color: Palette.foreground.with-alpha(0.7);
+        width: scale.preferred-width + 8px;
+        height: 18px;
+        border-radius: 4px;
+        background: root.credit != "" ? #ffffffcc : transparent;
+        scale := Text {
+            x: 4px;
+            text: root.scale-text;
+            font-size: 11px;
+            vertical-alignment: center;
+            height: parent.height;
+            color: root.credit != "" ? #202124 : Palette.foreground.with-alpha(0.7);
+        }
+    }
+    if root.credit != "": Rectangle {
+        x: root.width - credit.preferred-width - 12px;
+        y: root.height - 22px;
+        width: credit.preferred-width + 8px;
+        height: 18px;
+        border-radius: 4px;
+        background: #ffffffcc;
+        credit := Text {
+            x: 4px;
+            text: root.credit;
+            font-size: 10px;
+            vertical-alignment: center;
+            height: parent.height;
+            color: #202124;
+        }
     }
 }
 
@@ -347,14 +444,21 @@ component StationField inherits VerticalLayout {
     callback picked(string);
     // Tapped into: the app offers the last few stations before anything is typed.
     callback focused();
+    // "Map": pick the stop on the map instead.
+    callback map-pick();
     out property <bool> editing: field.has-focus;
     spacing: 4px;
     Text { text: label; font-size: 13px; color: Palette.foreground.with-alpha(0.7); }
-    field := LineEdit {
-        text <=> root.text;
-        placeholder-text: "Type a station or stop";
-        edited(t) => { root.edited(t); }
-        changed has-focus => { if self.has-focus { root.focused(); } }
+    HorizontalLayout {
+        spacing: 6px;
+        field := LineEdit {
+            horizontal-stretch: 1;
+            text <=> root.text;
+            placeholder-text: "Type a station or stop";
+            edited(t) => { root.edited(t); }
+            changed has-focus => { if self.has-focus { root.focused(); } }
+        }
+        Button { text: "Map"; clicked => { root.map-pick(); } }
     }
     for m in matches: Rectangle {
         height: 44px;
@@ -427,6 +531,19 @@ export component AppWindow inherits Window {
     in property <string> map-subtitle;
     // "Live trains at 10:42: ..." when train positions are shown, else empty.
     in property <string> map-live;
+    in property <[MapTile]> map-tiles;
+    in property <[MapDot]> map-dots;
+    in property <string> map-credit;
+    // Under the search box: stops and places found, and a line such as "Tap a stop...".
+    in-out property <string> search-text;
+    in property <[MapFind]> map-finds;
+    in property <string> map-note;
+    // The stop tapped on the map, shown in a card under it.
+    in property <string> stop-name;
+    in property <string> stop-detail;
+    // Picking a stop for From (1) or To (2) on the map, or 0.
+    in-out property <int> pick-target;
+    in-out property <int> street-map-index;
     // 0 = Trip (plan and options), 1 = Map, 2 = Saved trips, 3 = Settings.
     in-out property <int> tab;
 
@@ -478,6 +595,16 @@ export component AppWindow inherits Window {
     callback map-zoom(float);
     callback map-zoom-at(float, length, length);
     callback map-fit();
+    callback map-tapped(length, length);
+    callback map-search-edited(string);
+    callback map-search-go(string);
+    callback map-find-picked(int);
+    callback clear-finds();
+    callback near-me();
+    callback pick-on-map(int);
+    callback stop-closed();
+    // Use the tapped stop as From (1) or To (2).
+    callback use-stop(int);
     callback toggle-favourite();
     callback plan-favourite(int, bool);
     callback remove-favourite(int);
@@ -496,6 +623,7 @@ export component AppWindow inherits Window {
     property <bool> typing-time;
     property <bool> typing-fav;
     property <bool> typing-key;
+    property <bool> typing-search;
 
     changed tab => {
         root.typing-from = false;
@@ -503,6 +631,7 @@ export component AppWindow inherits Window {
         root.typing-time = false;
         root.typing-fav = false;
         root.typing-key = false;
+        root.typing-search = false;
         keys.focus();
     }
     changed key-editing => {
@@ -521,7 +650,16 @@ export component AppWindow inherits Window {
             root.key-editing = false;
             return true;
         }
+        if root.tab == 1 && root.map-finds.length > 0 {
+            root.clear-finds();
+            return true;
+        }
+        if root.tab == 1 && root.stop-name != "" {
+            root.stop-closed();
+            return true;
+        }
         if root.tab != 0 {
+            root.pick-target = 0;
             root.tab = 0;
             return true;
         }
@@ -649,6 +787,7 @@ export component AppWindow inherits Window {
                     focused => { root.from-focused(); }
                     changed editing => { root.typing-from = self.editing; }
                     picked(s) => { root.from-picked(s); }
+                    map-pick => { root.pick-on-map(1); }
                 }
                 HorizontalLayout {
                     alignment: start;
@@ -668,6 +807,7 @@ export component AppWindow inherits Window {
                     focused => { root.to-focused(); }
                     changed editing => { root.typing-to = self.editing; }
                     picked(s) => { root.to-picked(s); }
+                    map-pick => { root.pick-on-map(2); }
                 }
 
                 VerticalLayout {
@@ -860,20 +1000,73 @@ export component AppWindow inherits Window {
             }
         }
 
-        // The Map tab: the selected option over the whole network, with arrows to step through
-        // the options. Outside any scrolling, so dragging moves the map.
+        // The Map tab: every stop over the street map, with a search box; the selected
+        // option on top, with arrows to step through the options; tap a stop to plan from or
+        // to it. Outside any scrolling, so dragging moves the map.
         if root.tab == 1: VerticalLayout {
             y: root.top-inset + root.tabs-height;
             height: root.height - root.top-inset - root.tabs-height;
             padding: 8px;
             padding-bottom: 56px; // clear of the gesture bar
             spacing: 6px;
-            if root.results.length == 0: Text {
-                text: "Plan a trip on the Trip tab to see it here.";
-                wrap: word-wrap;
-                color: Palette.foreground;
+            HorizontalLayout {
+                spacing: 6px;
+                LineEdit {
+                    horizontal-stretch: 1;
+                    text <=> root.search-text;
+                    placeholder-text: "Search stops or places";
+                    edited(t) => { root.map-search-edited(t); }
+                    accepted(t) => { root.map-search-go(t); }
+                    changed has-focus => { root.typing-search = self.has-focus; }
+                }
+                Button { text: "Near me"; clicked => { root.near-me(); } }
             }
-            if root.results.length > 0: HorizontalLayout {
+            for f[i] in root.map-finds: Rectangle {
+                height: f.detail != "" ? 54px : 44px;
+                border-radius: 6px;
+                background: f.kind == 3 ? transparent : fta.pressed ? Palette.accent-background.with-alpha(0.2) : Palette.alternate-background;
+                VerticalLayout {
+                    padding-left: 12px;
+                    padding-right: 12px;
+                    alignment: center;
+                    Text {
+                        text: f.title;
+                        overflow: elide;
+                        font-weight: f.kind == 2 ? 600 : 400;
+                        color: f.kind == 2 ? Palette.accent-background : Palette.foreground;
+                    }
+                    if f.detail != "": Text {
+                        text: f.detail;
+                        overflow: elide;
+                        font-size: 12px;
+                        color: Palette.foreground.with-alpha(0.7);
+                    }
+                }
+                fta := TouchArea {
+                    enabled: f.kind != 3;
+                    clicked => { root.map-find-picked(i); }
+                }
+            }
+            if root.pick-target != 0 || root.map-note != "": HorizontalLayout {
+                spacing: 8px;
+                Text {
+                    horizontal-stretch: 1;
+                    vertical-alignment: center;
+                    text: root.map-note != "" ? root.map-note : root.pick-target == 1 ? "Tap a stop to plan from it." : "Tap a stop to plan to it.";
+                    wrap: word-wrap;
+                    font-size: 13px;
+                    color: Palette.foreground;
+                }
+                if root.pick-target != 0: Button {
+                    text: "Cancel";
+                    clicked => {
+                        root.pick-target = 0;
+                        root.stop-closed();
+                        root.tab = 0;
+                    }
+                }
+            }
+            if root.results.length > 0 && root.pick-target == 0 && root.map-finds.length == 0: HorizontalLayout {
                 spacing: 6px;
                 VerticalLayout {
                     alignment: center;
@@ -890,23 +1083,27 @@ export component AppWindow inherits Window {
                     Button { text: "›"; enabled: root.selected < root.results.length - 1; clicked => { root.select(root.selected + 1); } }
                 }
             }
-            if root.results.length > 0 && root.map-empty: Text {
+            if root.results.length > 0 && root.pick-target == 0 && root.map-finds.length == 0 && root.map-empty: Text {
                 text: "No positions for these stations in the timetable.";
                 wrap: word-wrap;
                 color: Palette.foreground;
             }
-            if root.results.length > 0 && !root.map-empty: Legend { rows: root.map-legend; }
-            if root.results.length > 0 && !root.map-empty && root.map-live != "": Text {
+            if root.results.length > 0 && root.pick-target == 0 && root.map-finds.length == 0 && !root.map-empty: Legend { rows: root.map-legend; }
+            if root.results.length > 0 && root.pick-target == 0 && root.map-finds.length == 0 && !root.map-empty && root.map-live != "": Text {
                 text: root.map-live;
                 font-size: 12px;
                 wrap: word-wrap;
                 color: #1565c0;
             }
-            if root.results.length > 0 && !root.map-empty: JourneyMap {
+            JourneyMap {
                 vertical-stretch: 1;
                 network: root.map-network;
                 lines: root.map-lines;
                 markers: root.map-markers;
+                tiles: root.map-tiles;
+                dots: root.map-dots;
+                credit: root.map-credit;
+                can-fit: root.results.length > 0 && !root.map-empty;
                 scale-text: root.map-scale;
                 vb-x: root.map-vb-x;
                 vb-y: root.map-vb-y;
@@ -917,8 +1114,32 @@ export component AppWindow inherits Window {
                 zoom(f) => { root.map-zoom(f); }
                 zoom-at(f, x, y) => { root.map-zoom-at(f, x, y); }
                 fit => { root.map-fit(); }
+                tapped(x, y) => { root.map-tapped(x, y); }
             }
-            if root.results.length == 0 || root.map-empty: Rectangle { vertical-stretch: 1; }
+            if root.stop-name != "": Card {
+                VerticalLayout {
+                    padding: 12px;
+                    spacing: 8px;
+                    HorizontalLayout {
+                        spacing: 8px;
+                        VerticalLayout {
+                            horizontal-stretch: 1;
+                            alignment: center;
+                            Text { text: root.stop-name; font-weight: 600; wrap: word-wrap; color: Palette.foreground; }
+                            Text { text: root.stop-detail; font-size: 12px; wrap: word-wrap; color: Palette.foreground.with-alpha(0.75); }
+                        }
+                        VerticalLayout {
+                            alignment: center;
+                            Button { text: "Close"; clicked => { root.stop-closed(); } }
+                        }
+                    }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        Button { horizontal-stretch: 1; text: "From here"; primary: root.pick-target != 2; clicked => { root.use-stop(1); } }
+                        Button { horizontal-stretch: 1; text: "To here"; primary: root.pick-target == 2; clicked => { root.use-stop(2); } }
+                    }
+                }
+            }
         }
 
         // Saved trips: tap Plan with just a time.
@@ -972,6 +1193,12 @@ export component AppWindow inherits Window {
                     choices: root.modes-choices;
                     index <=> root.modes-index;
                     chosen(i) => { root.setting-choose(5, i); }
+                }
+                SettingChoice {
+                    title: "Street map and place search";
+                    choices: ["On, from OpenStreetMap", "Off"];
+                    index <=> root.street-map-index;
+                    chosen(i) => { root.setting-choose(7, i); }
                 }
 
                 // Live delays: needs the user's own Transport Victoria API key.
@@ -1139,10 +1366,16 @@ export component AppWindow inherits Window {
         interval: 400ms;
         running: true;
         triggered => {
-            if !keys.has-focus && !root.typing-from && !root.typing-to && !root.typing-time && !root.typing-fav && !root.typing-key {
+            if !keys.has-focus && !root.typing-from && !root.typing-to && !root.typing-time && !root.typing-fav && !root.typing-key && !root.typing-search {
                 keys.focus();
             }
         }
+    }
+
+    // Puts the keyboard away after a search result is picked.
+    public function release-search() {
+        root.typing-search = false;
+        keys.focus();
     }
 
     public function pick-date() {

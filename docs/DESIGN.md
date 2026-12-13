@@ -16,11 +16,12 @@ rust/core/     No Android. GTFS reader (handles the Victorian zip-in-zip layout)
                calendar, timetable builder, Connection Scan router, planner (pinned
                interchanges, suggestions, comparison), live feeds, journey map, app
                session, settings, saved trips, recent stations, timetable age, widget
-               text. Fully unit tested.
+               text, stop index and search, map tile maths, place-search request and
+               answer parsing. Fully unit tested.
 rust/cli/      Desktop check against the real timetable.
 rust/android/  The Android app: Slint UI and app logic in Rust (src/, ui/app.slint), plus
-               two small Java classes in java/: the home-screen widget and the job that
-               updates the timetable in the background.
+               small Java classes in java/: the home-screen widget, the job that updates
+               the timetable in the background, and Locator (location for Near me).
 ```
 
 Keeping the core free of Android means it builds and tests on any PC, and the same code
@@ -171,7 +172,13 @@ row identical to the fastest trip is kept and flagged so you still see it.
   stations offered when a box is tapped, Swap, leave-after time and date, Plan. Results: a
   comparison table and a card per option with each leg. A warning card only when the
   timetable is missing or out of date.
-- Map, Saved and Settings tabs. Settings holds the timetable (Update now, Import zip,
+- Map tab: a search box (stops offline, streets and places on tap), Near me, the
+  OpenStreetMap street map under the network, and every station, tram stop and bus stop
+  as dots that appear by zoom level (at most 500 at once). Tapping a stop opens a card with
+  From here and To here. The Map button beside From and To opens this tab to pick a stop.
+  Tiles are fetched one at a time by a background thread, kept on disk for at least 7 days
+  with ETag checks, and a missing tile is drawn from a zoomed part of an ancestor tile.
+- Saved and Settings tabs. Settings holds the timetable (Update now, Import zip,
   weekly update on or off, which kinds of transport to plan with), the live API key and
   the planning choices.
 

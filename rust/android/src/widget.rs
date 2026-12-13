@@ -137,3 +137,32 @@ pub fn call_static(class: &str, method: &str, flag: Option<bool>) -> Result<(), 
     }
     result.map_err(|e| e.to_string())
 }
+
+/// Calls `class.method(Context)` that returns a String, on one of the app's own Java
+/// classes. Empty off Android.
+pub fn call_static_string(class: &str, method: &str) -> Result<String, String> {
+    let (vm, activity) = (VM.load(Ordering::Relaxed), ACTIVITY.load(Ordering::Relaxed));
+    if vm.is_null() || activity.is_null() {
+        return Ok(String::new());
+    }
+    // SAFETY: both pointers come from the running NativeActivity and live as long as it.
+    let vm = unsafe { jni::JavaVM::from_raw(vm as *mut jni::sys::JavaVM) }.map_err(|e| e.to_string())?;
+    let mut env = vm.attach_current_thread().map_err(|e| e.to_string())?;
+    let activity = unsafe { JObject::from_raw(activity as jni::sys::jobject) };
+    let result = (|| -> jni::errors::Result<String> {
+        let loader = env.call_method(&activity, "getClassLoader", "()Ljava/lang/ClassLoader;", &[])?.l()?;
+        let name = env.new_string(class)?;
+        let class = env.call_method(&loader, "loadClass", "(Ljava/lang/String;)Ljava/lang/Class;", &[JValue::Object(&name)])?.l()?;
+        let class = JClass::from(class);
+        let out = env.call_static_method(&class, method, "(Landroid/content/Context;)Ljava/lang/String;", &[JValue::Object(&activity)])?.l()?;
+        if out.is_null() {
+            return Ok(String::new());
+        }
+        let s: String = env.get_string(&JString::from(out))?.into();
+        Ok(s)
+    })();
+    if result.is_err() {
+        let _ = env.exception_clear();
+    }
+    result.map_err(|e| e.to_string())
+}

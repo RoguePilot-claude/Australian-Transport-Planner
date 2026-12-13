@@ -531,6 +531,24 @@ impl View {
         (self.cx + (px - self.width / 2.0) / self.scale, self.cy - (py - self.height / 2.0) / self.scale)
     }
 
+    /// The point at screen position (px, py).
+    pub fn unproject(&self, px: f64, py: f64) -> LatLon {
+        let (x, y) = self.unproject_m(px, py);
+        LatLon::new(y / M_PER_DEG_LAT_Y, x / self.kx)
+    }
+
+    /// The point in the middle of the map.
+    pub fn centre(&self) -> LatLon {
+        LatLon::new(self.cy / M_PER_DEG_LAT_Y, self.cx / self.kx)
+    }
+
+    /// Puts `p` in the middle of the map at `metres_per_pixel` (kept within the zoom limits).
+    pub fn centre_on(&mut self, p: LatLon, metres_per_pixel: f64) {
+        self.cx = p.lon * self.kx;
+        self.cy = p.lat * M_PER_DEG_LAT_Y;
+        self.scale = (1.0 / metres_per_pixel.max(1e-6)).clamp(MIN_SCALE, MAX_SCALE);
+    }
+
     /// Screen position of a point.
     pub fn project(&self, p: LatLon) -> (f64, f64) {
         (

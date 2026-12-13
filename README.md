@@ -6,7 +6,7 @@ walking links (State Library to Melbourne Central, Town Hall to Flinders Street,
 North Melbourne) and line switches such as Caulfield onto a Frankston train into the City
 Loop.
 
-Status (12 Dec 2026): builds and runs. The core has 56 unit tests, and the router matches a
+Status (13 Dec 2026): builds and runs. The core has 65 unit tests, and the router matches a
 brute-force reference on 16,000 random trips. Trams and buses are new in build 12 and have
 not yet been checked against the real timetable.
 
@@ -122,6 +122,22 @@ live times (a late train is moved, a cancelled one left out) and the map shows l
 
 Drag to move and pinch (or double-tap) to zoom, or use the +, − and Fit buttons. Trains
 follow the real track; trams and buses are drawn stop to stop.
+
+- **Stops:** every station shows as a blue dot; tram stops (green) appear once you zoom in a
+  little and bus stops (orange) closer still. Tap a stop for its card, then **From here** or
+  **To here** to plan with it.
+- **Pick a stop:** the **Map** button beside From and To opens the map at the stop already in
+  the box, or at where you are, ready to tap one.
+- **Near me:** centres the map on you. Android asks for location permission the first time;
+  the location stays on the phone.
+- **Search:** finds stops by name as you type (offline). With the street map on, **Search
+  streets and places** asks OpenStreetMap's Nominatim, only when you tap it, at most once a
+  second, and remembers answers.
+- **Street map:** © OpenStreetMap contributors. Tiles come from tile.openstreetmap.org one at
+  a time as you look, with the app's own User-Agent, and are kept on the phone for at least 7
+  days, as the tile policy asks. Settings, **Street map and place search**, turns both off.
+  Google Maps was not used: it needs your own API key with a billing account, its terms don't
+  allow keeping tiles, and its map view can't sit inside this app's screen.
 
 ### Home-screen widget
 
