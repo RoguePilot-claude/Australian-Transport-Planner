@@ -1198,7 +1198,7 @@ export component AppWindow inherits Window {
                                         VerticalLayout {
                                             horizontal-stretch: 1;
                                             Text { text: (i == root.expanded ? "˄ " : "˅ ") + r.label; wrap: word-wrap; font-size: 12px; font-weight: r.fastest ? 600 : 400; color: Palette.foreground; }
-                                            if r.pinned: Text { text: "📌 Pinned"; font-size: 11px; font-weight: 600; color: Palette.accent-background; }
+                                            if r.pinned: HorizontalLayout { alignment: start; Pill { text: "PINNED"; tone: Palette.accent-background; } }
                                             if r.platform != "": Text { text: "Platform " + r.platform; font-size: 11px; color: Palette.foreground.with-alpha(0.7); }
                                             if r.bus-note != "": Text { text: "Replacement bus"; font-size: 11px; font-weight: 600; color: Tone.bus; }
                                             if r.live-level >= 2 || r.alerts.length > 0: Text {
@@ -1246,10 +1246,17 @@ export component AppWindow inherits Window {
                                     if r.has-journey: HorizontalLayout {
                                         spacing: 8px;
                                         alignment: start;
+                                        // Pin trip, or Unpin when this is the trip pinned.
                                         Button {
-                                            text: r.pinned ? "📌 Pinned" : "Pin trip";
+                                            text: r.pinned ? "Unpin" : "Pin trip";
                                             primary: !r.pinned;
-                                            clicked => { root.pin(i); }
+                                            clicked => {
+                                                if r.pinned {
+                                                    root.unpin();
+                                                } else {
+                                                    root.pin(i);
+                                                }
+                                            }
                                         }
                                         Button {
                                             text: "Map";

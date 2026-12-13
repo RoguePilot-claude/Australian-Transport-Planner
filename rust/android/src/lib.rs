@@ -1123,16 +1123,27 @@ fn is_pinned(g: &App, v: &OptionView) -> bool {
 /// the pin once the trip is well over.
 fn show_pin(ui: &AppWindow, app: &Shared) {
     let (today, now) = local_now();
-    let mut g = app.lock().unwrap();
-    if !g.keep_pin && g.current.as_ref().is_some_and(|c| !c.is_current(today, now)) {
-        g.current = None;
-        g.pinned = None;
-        g.open_legs.retain(|(k, _)| k != PIN);
-        let _ = std::fs::remove_file(g.data_dir.join(CURRENT_FILE));
-        if std::mem::take(&mut g.map_pinned) {
-            ui.set_map_pinned(false);
+    let dropped = {
+        let mut g = app.lock().unwrap();
+        let over = !g.keep_pin && g.current.as_ref().is_some_and(|c| !c.is_current(today, now));
+        if over {
+            g.current = None;
+            g.pinned = None;
+            g.open_legs.retain(|(k, _)| k != PIN);
+            let _ = std::fs::remove_file(g.data_dir.join(CURRENT_FILE));
         }
+        over.then(|| std::mem::take(&mut g.map_pinned))
+    };
+    // The trip is over: take the pin off the options too, and off the map.
+    if let Some(was_on_map) = dropped {
+        ui.set_map_pinned(false);
+        if was_on_map {
+            app.lock().unwrap().fit_pending = true;
+            show_selected_map(ui, app);
+        }
+        refresh_rows(ui, app);
     }
+    let g = app.lock().unwrap();
     let Some(c) = g.current.clone() else {
         ui.set_has_pin(false);
         ui.set_pin_note("".into());

@@ -87,7 +87,8 @@ there by that time, latest leaving first.
 - **Pin trip** (in an option's details) puts that trip on the **Current** tab, to follow
   while you're on it: when it leaves or how long until it gets in, the same compact timeline,
   live delays and alerts when it's today, and **Map** for its map. It's kept if the app
-  closes, until half an hour after the trip arrives, or until **Unpin**.
+  closes, until half an hour after the trip arrives (a trip for a later day stays until
+  then), or until **Unpin**, on the Current tab or in the pinned option's details.
 - **Earlier trains** and **Later trains** step the options back or forward: leaving after a
   time, later plans from a minute after the top option leaves, and earlier from the latest
   leave time that gets in before the first arrival shown. Arriving by a time works the same
