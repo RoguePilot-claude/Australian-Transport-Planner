@@ -9,7 +9,8 @@
 #   dump NAME          the screen as text (uiautomator), if Android can read it
 #   file NAME TEXT     write TEXT (\t for a tab) to the app's own file NAME
 #   zip                put the timetable zip where Settings > Import zip looks
-#   cache              put the ready-made timetable (CACHE) in the app's storage
+#   cache              put the ready-made timetable (CACHE) in the app's storage, with a
+#                      note saying it's new and complete so the app doesn't update it
 #   start / stop       start or stop the app
 #   log NAME           the app's log so far
 # Comments start with #.
@@ -43,6 +44,8 @@ while IFS= read -r -u 3 line || [ -n "$line" ]; do
     zip) adb shell mkdir -p "/sdcard/Android/data/$PKG/files"; adb push "$ZIP" "/sdcard/Android/data/$PKG/files/gtfs.zip" > /dev/null ;;
     cache) adb push "$CACHE" /data/local/tmp/feed.cache > /dev/null; adb shell chmod 644 /data/local/tmp/feed.cache
       adb shell run-as "$PKG" mkdir -p files; adb shell run-as "$PKG" cp /data/local/tmp/feed.cache files/feed.cache
+      printf 'saved=%s\nfirst=2026-01-01\nlast=2027-12-31\nformat=2\ntrams_and_buses=true\n' "$(date +%s)" \
+        | adb shell run-as "$PKG" sh -c "'cat > files/timetable_info.txt'"
       adb shell run-as "$PKG" ls -l files < /dev/null ;;
     start) adb shell monkey -p "$PKG" -c android.intent.category.LAUNCHER 1 > /dev/null 2>&1 ;;
     stop) adb shell am force-stop "$PKG" ;;

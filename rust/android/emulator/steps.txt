@@ -1,5 +1,5 @@
-# Run 5: the ready-made timetable, then plan tomorrow 08:00 Westall to Upfield and look around.
-# Taps in dp, measured from run 4's screenshots (1080 x 2400 at 420 dpi, 411 x 914 dp) for the
+# Run 6: the ready-made timetable, then plan tomorrow 08:00 Westall to Upfield and look around.
+# Taps in dp, measured from run 5's screenshots (1080 x 2400 at 420 dpi, 411 x 914 dp) for the
 # Trip tab once the timetable is loaded (no warning card).
 cache
 file last_trip.txt Westall\tUpfield
@@ -8,17 +8,17 @@ start
 wait 40
 shot start
 # Clear the time and type 08:00, hide the keyboard, pick tomorrow, plan.
-tap 270 500
-tap 137 500
+tap 270 498
+tap 137 498
 text 0800
 wait 1
 shot typed
 key BACK
 wait 1
-tap 166 553
+tap 166 551
 wait 1
 shot tomorrow
-tap 199 671
+tap 199 670
 wait 15
 shot planned
 swipe 200 800 200 450
