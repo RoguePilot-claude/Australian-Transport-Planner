@@ -39,9 +39,11 @@ while IFS= read -r -u 3 line || [ -n "$line" ]; do
     wait) sleep "$1" ;;
     shot) n=$((n + 1)); adb exec-out screencap -p > "$OUT/$(printf %02d "$n")-$1.png" < /dev/null ;;
     dump) adb shell uiautomator dump /sdcard/ui.xml > /dev/null 2>&1; adb pull /sdcard/ui.xml "$OUT/$1.xml" > /dev/null 2>&1 ;;
-    file) name=$1; shift; printf "$*" | adb shell run-as "$PKG" sh -c "'mkdir -p files && cat > files/$name'" ;;
+    file) name=$1; shift; printf "$*" | adb shell run-as "$PKG" sh -c "'mkdir -p files && cat > files/$name'"; adb shell run-as "$PKG" cat "files/$name" < /dev/null; echo ;;
     zip) adb shell mkdir -p "/sdcard/Android/data/$PKG/files"; adb push "$ZIP" "/sdcard/Android/data/$PKG/files/gtfs.zip" > /dev/null ;;
-    cache) adb exec-in run-as "$PKG" sh -c "'mkdir -p files && cat > files/feed.cache'" < "$CACHE"; adb shell run-as "$PKG" ls -l files ;;
+    cache) adb push "$CACHE" /data/local/tmp/feed.cache > /dev/null; adb shell chmod 644 /data/local/tmp/feed.cache
+      adb shell run-as "$PKG" mkdir -p files; adb shell run-as "$PKG" cp /data/local/tmp/feed.cache files/feed.cache
+      adb shell run-as "$PKG" ls -l files < /dev/null ;;
     start) adb shell monkey -p "$PKG" -c android.intent.category.LAUNCHER 1 > /dev/null 2>&1 ;;
     stop) adb shell am force-stop "$PKG" ;;
     log) adb logcat -d > "$OUT/$1.log" ;;

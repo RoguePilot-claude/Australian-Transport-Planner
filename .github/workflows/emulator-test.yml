@@ -97,7 +97,6 @@ jobs:
         run: |
           [ -d shots ] || exit 0
           cd shots
-          for f in *.png; do [ -f "$f" ] && convert "$f" -resize 50% -quality 80 "${f%.png}.jpg" && rm "$f"; done
           for f in *.log logcat.txt; do [ -f "$f" ] && grep -E "trainplanner|AndroidRuntime|FATAL|DEBUG|F libc|RustStdout|slint" "$f" | tail -3000 > "$f.tmp" && mv "$f.tmp" "$f"; done
           git init -q -b emulator-shots
           git -c user.name="github-actions" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" add -A

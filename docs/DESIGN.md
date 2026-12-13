@@ -181,7 +181,9 @@ row identical to the fastest trip is kept and flagged so you still see it.
   a leave time only grows with it), within four hours before the time asked for.
 - Current tab: the pinned trip (saved in current_trip.txt with its name and leave time) is
   found again with `Session::trip` once the timetable loads and on new live info, and shown
-  with leaves-in or arrives-in, the same timeline, live news and a Map button. Live info is
+  with leaves-in or arrives-in, the next step from `session::next_step` (board, get off,
+  next stop), the same timeline with the leg being ridden (`session::riding_leg`) opened once
+  by itself, live news and a Map button. Live info is
   also fetched every two minutes while a pinned trip is under way today.
 - Map tab: a search box (stops offline, streets and places on tap), Near me, the
   OpenStreetMap street map under the network, and every station, tram stop and bus stop

@@ -85,10 +85,12 @@ there by that time, latest leaving first.
 - **Replacement buses** are orange: a BUS banner on the option, an orange bar and
   "Replacement bus" label on the leg, and an orange dashed line on the map.
 - **Pin trip** (in an option's details) puts that trip on the **Current** tab, to follow
-  while you're on it: when it leaves or how long until it gets in, the same compact timeline,
-  live delays and alerts when it's today, and **Map** for its map. It's kept if the app
-  closes, until half an hour after the trip arrives (a trip for a later day stays until
-  then), or until **Unpin**, on the Current tab or in the pinned option's details.
+  while you're on it: when it leaves or how long until it gets in, one line on what to do
+  next (where to board and on which platform, or where to get off and the next stop), the
+  same compact timeline with the leg you're riding opened, live delays and alerts when it's
+  today, and **Map** for its map. It's kept if the app closes, until half an hour after the
+  trip arrives (a trip for a later day stays until then), or until **Unpin**, on the Current
+  tab or in the pinned option's details.
 - **Earlier trains** and **Later trains** step the options back or forward: leaving after a
   time, later plans from a minute after the top option leaves, and earlier from the latest
   leave time that gets in before the first arrival shown. Arriving by a time works the same
