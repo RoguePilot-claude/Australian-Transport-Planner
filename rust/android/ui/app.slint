@@ -748,6 +748,8 @@ component StationField inherits VerticalLayout {
     // "Map": pick the stop on the map instead.
     callback map-pick();
     out property <bool> editing: field.has-focus;
+    // Lets go of the keyboard (and its text handles) once planning starts.
+    public function unfocus() { field.clear-focus(); }
     spacing: 4px;
     Text { text: label; font-size: 13px; color: Palette.foreground.with-alpha(0.7); }
     HorizontalLayout {
@@ -1080,7 +1082,7 @@ export component AppWindow inherits Window {
                     color: Palette.foreground.with-alpha(0.75);
                 }
 
-                StationField {
+                from-field := StationField {
                     label: "From";
                     text <=> root.from-text;
                     matches: root.from-matches;
@@ -1100,7 +1102,7 @@ export component AppWindow inherits Window {
                         clicked => { root.toggle-favourite(); }
                     }
                 }
-                StationField {
+                to-field := StationField {
                     label: "To";
                     text <=> root.to-text;
                     matches: root.to-matches;
@@ -1121,7 +1123,7 @@ export component AppWindow inherits Window {
                     }
                     HorizontalLayout {
                         spacing: 8px;
-                        LineEdit {
+                        time-field := LineEdit {
                             text <=> root.time-text;
                             placeholder-text: "HH:MM";
                             input-type: InputType.number;
@@ -1155,7 +1157,12 @@ export component AppWindow inherits Window {
                     text: "Plan";
                     primary: true;
                     enabled: root.ready && root.busy == "";
-                    clicked => { root.plan(); }
+                    clicked => {
+                        from-field.unfocus();
+                        to-field.unfocus();
+                        time-field.clear-focus();
+                        root.plan();
+                    }
                 }
                 if root.results.length > 0: HorizontalLayout {
                     spacing: 8px;
