@@ -6,7 +6,7 @@ walking links (State Library to Melbourne Central, Town Hall to Flinders Street,
 North Melbourne) and line switches such as Caulfield onto a Frankston train into the City
 Loop.
 
-Status (13 Dec 2026): builds and runs. The core has 66 unit tests, and the router matches a
+Status (13 Dec 2026): builds and runs. The core has 67 unit tests, and the router matches a
 brute-force reference on 16,000 random trips. Trams and buses are new in build 12 and have
 not yet been checked against the real timetable.
 
@@ -120,7 +120,9 @@ live times (a late train is moved, a cancelled one left out) and the map shows l
 
 ### Map
 
-Drag to move and pinch (or double-tap) to zoom, or use the +, − and Fit buttons. Trains
+Drag to move and pinch (or double-tap) to zoom, or use the +, − and Fit buttons. Only a
+single quick tap picks a stop: drags, pinches and double-taps never do, and opening a stop's
+card keeps the map where it was. Trains
 follow the real track; trams and buses are drawn stop to stop.
 
 - **Stops:** every station shows as a blue dot; tram stops (green) appear once you zoom in a

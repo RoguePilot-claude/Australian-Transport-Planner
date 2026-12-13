@@ -500,6 +500,16 @@ impl View {
         self.height = height;
     }
 
+    /// A new size at the same zoom, with the top edge where it was: the map gets shorter
+    /// when a card opens under it, and what's on screen shouldn't move.
+    pub fn resize_keep_top(&mut self, width: f64, height: f64) {
+        if self.height > 0.0 {
+            self.cy += (self.height - height) / (2.0 * self.scale);
+        }
+        self.width = width;
+        self.height = height;
+    }
+
     /// Shows (south, west, north, east) with `padding` pixels to spare on each side.
     pub fn fit(&mut self, bounds: (f64, f64, f64, f64), padding: f64) {
         let (s, w, n, e) = bounds;
@@ -811,6 +821,21 @@ mod tests {
         v.pan(10.0, -5.0);
         let moved = v.project(p0);
         assert!((moved.0 - after.0 - 10.0).abs() < 1e-6 && (moved.1 - after.1 + 5.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn a_shorter_map_keeps_its_top_edge_and_zoom() {
+        let mut v = View::new(400.0, 600.0);
+        v.centre_on(p(0.0, 0.0), 2.0);
+        let top = v.unproject(200.0, 0.0);
+        let mid = p(0.0, 0.0);
+        let before = v.project(mid);
+        v.resize_keep_top(400.0, 450.0);
+        let after = v.unproject(200.0, 0.0);
+        assert!((top.lat - after.lat).abs() < 1e-9 && (top.lon - after.lon).abs() < 1e-9);
+        assert!((v.metres_per_pixel() - 2.0).abs() < 1e-9);
+        let moved = v.project(mid);
+        assert!((moved.0 - before.0).abs() < 1e-6 && (moved.1 - before.1).abs() < 1e-6);
     }
 
     #[test]

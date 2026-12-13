@@ -653,11 +653,23 @@ pub fn run(data_dir: PathBuf, external_dir: Option<PathBuf>) -> Result<(), slint
         {
             let mut g = a.lock().unwrap();
             let (w, h) = (w as f64, h as f64);
-            // A new size (full screen, or the phone turned): fit the journey again.
-            if (g.view.width - w).abs() > 1.0 || (g.view.height - h).abs() > 1.0 {
+            if g.view.width > 0.0 && (g.view.width - w).abs() > 1.0 {
+                // The phone turned: fit the journey again.
                 g.fit_pending = true;
+                g.view.resize(w, h);
+            } else {
+                // Only the height changed, as when a stop's card opens under the map or the
+                // search list above it: same zoom, same place on screen.
+                g.view.resize_keep_top(w, h);
+                // Keep a tapped stop in sight above the card.
+                let picked = g.picked.zip(g.stops.clone()).filter(|(i, s)| (*i as usize) < s.len()).map(|(i, s)| s.get(i).at);
+                if let Some(at) = picked {
+                    let (_, y) = g.view.project(at);
+                    if y > h - 40.0 {
+                        g.view.pan(0.0, (h - 40.0) - y);
+                    }
+                }
             }
-            g.view.resize(w, h);
         }
         draw_map(&ui, &a);
     });

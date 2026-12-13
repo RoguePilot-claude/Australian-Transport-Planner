@@ -206,6 +206,29 @@ component JourneyMap inherits Rectangle {
     property <length> down-x;
     property <length> down-y;
     property <bool> dragged;
+    // Just after a pinch, when the fingers lift one at a time: no taps.
+    property <bool> settling;
+    property <length> tap-x;
+    property <length> tap-y;
+    // A tap counts only once no second tap (a double-tap zoom) or finger follows it.
+    tap-wait := Timer {
+        interval: 280ms;
+        running: false;
+        triggered => {
+            self.running = false;
+            if !root.dragged && !root.settling {
+                root.tapped(root.tap-x, root.tap-y);
+            }
+        }
+    }
+    settle-wait := Timer {
+        interval: 400ms;
+        running: false;
+        triggered => {
+            self.running = false;
+            root.settling = false;
+        }
+    }
     property <length> last-x;
     property <length> last-y;
     // Pinch state: the gesture's scale and centre at the last update.
@@ -306,6 +329,8 @@ component JourneyMap inherits Rectangle {
     pinch := ScaleRotateGestureHandler {
         started => {
             root.dragged = true;
+            root.settling = true;
+            tap-wait.running = false;
             root.pinch-scale = 1;
             root.pinch-x = self.center.x;
             root.pinch-y = self.center.y;
@@ -320,21 +345,39 @@ component JourneyMap inherits Rectangle {
             }
             root.pinch-scale = self.scale;
         }
-        ended => { root.drag-resync = true; }
-        cancelled => { root.drag-resync = true; }
+        ended => {
+            root.drag-resync = true;
+            root.settling = true;
+            settle-wait.running = false;
+            settle-wait.running = true;
+        }
+        cancelled => {
+            root.drag-resync = true;
+            root.settling = true;
+            settle-wait.running = false;
+            settle-wait.running = true;
+        }
 
         TouchArea {
             pointer-event(e) => {
                 if (e.kind == PointerEventKind.down) {
+                    if tap-wait.running {
+                        // The second tap of a double-tap (which zooms): not a tap.
+                        root.dragged = true;
+                        tap-wait.running = false;
+                    } else {
+                        root.dragged = false;
+                    }
                     root.last-x = self.mouse-x;
                     root.last-y = self.mouse-y;
                     root.down-x = self.mouse-x;
                     root.down-y = self.mouse-y;
-                    root.dragged = false;
                     root.drag-resync = false;
                 }
-                if (e.kind == PointerEventKind.up && !root.dragged && !pinch.active) {
-                    root.tapped(self.mouse-x, self.mouse-y);
+                if e.kind == PointerEventKind.up && !root.dragged && !pinch.active && !root.settling {
+                    root.tap-x = self.mouse-x;
+                    root.tap-y = self.mouse-y;
+                    tap-wait.running = true;
                 }
             }
             moved => {
