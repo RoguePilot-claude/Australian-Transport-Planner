@@ -958,6 +958,8 @@ export component AppWindow inherits Window {
     property <bool> pin-problems-open;
     // A route is on the Map tab: an option from the plan, or the pinned trip.
     property <bool> route-shown: root.results.length > 0 || root.map-pinned;
+    // How far the Trip tab is scrolled, kept while other tabs are open.
+    property <length> trip-scroll: 0;
 
     changed tab => {
         root.typing-from = false;
@@ -1031,6 +1033,8 @@ export component AppWindow inherits Window {
         if root.tab == 0: ScrollView {
             y: root.top-inset + root.tabs-height;
             height: root.height - root.top-inset - root.tabs-height;
+            // Back on the Trip tab where you left it, say after pinning a trip.
+            viewport-y <=> root.trip-scroll;
             VerticalLayout {
                 padding: 16px;
                 spacing: 14px;

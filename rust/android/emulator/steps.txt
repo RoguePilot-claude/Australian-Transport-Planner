@@ -1,7 +1,7 @@
-# Run 9: plan tomorrow 08:00 Westall to Upfield, pin the top option, look at the option and at
-# Current, restart and look again, unpin there; then pin and unpin from the option's details.
+# Run 10: pin, unpin on the Current card, back to the Trip tab where it was left; then later
+# and earlier trains, leaving after and arriving by.
 # Taps in dp (1080 x 2400 at 420 dpi = 411 x 914 dp) from the top of the app, measured from
-# runs 7 and 8; tapabs is from the top of the screen.
+# runs 7 to 9; tapabs is from the top of the screen.
 cache
 file last_trip.txt Westall\tUpfield
 wait 20
@@ -16,64 +16,48 @@ key BACK
 wait 1
 tap 199 621
 wait 15
-# To the bottom: the top option's details end with Pin trip and Map.
 swipe 200 750 200 400
 wait 1
 swipe 200 750 200 400
 wait 1
 swipe 200 750 200 400
 wait 3
-shot bottom
 tapabs 78 442
 wait 3
-shot after-pin
+shot pinned
+tap 154 269
+wait 3
+shot unpinned-on-current
 tap 34 27
 wait 3
-shot trip-after-pin
-tap 185 27
-wait 2
-stop
-wait 2
-start
-wait 40
-tap 185 27
+shot trip-kept-scroll
+tapabs 78 442
 wait 3
-shot current-after-restart
-# Pin and unpin from the option's details (the trip pinned before the restart).
+shot pinned-again
+# Later and earlier trains, leaving after 08:00 tomorrow.
 tap 34 27
 wait 2
+swipe 200 300 200 800
+wait 1
+swipe 200 300 200 800
+wait 2
+tap 295 675
+wait 8
+shot later
+tap 108 675
+wait 8
+shot earlier
+# Arriving by 08:00 tomorrow, then earlier.
 tap 270 449
 tap 137 449
 text 0800
-tap 166 502
 key BACK
 wait 1
-shot ready-again
+tap 194 398
 tap 199 621
 wait 15
-swipe 200 750 200 400
-wait 1
-swipe 200 750 200 400
-wait 1
-swipe 200 750 200 400
-wait 3
-shot bottom-again
-tapabs 78 442
-wait 3
-shot after-unpin-in-details
-tap 185 27
-wait 3
-shot current-after-unpin
-# Pin again, then Unpin on the Current card.
-tap 34 27
-wait 3
-tapabs 78 442
-wait 3
-shot current-pinned-again
-tap 154 269
-wait 3
-shot current-unpinned
-tap 34 27
-wait 3
-shot trip-at-end
+shot arrive-by
+tap 108 675
+wait 8
+shot arrive-by-earlier
 log app
