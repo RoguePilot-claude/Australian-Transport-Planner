@@ -15,8 +15,8 @@
 #   find TEXT          tap the middle of the first thing on screen whose text or description
 #                      contains TEXT (from a uiautomator dump)
 #   hold X Y           press and hold at X, Y in dp from the top of the screen
-#   dragfind X Y TEXT  press and hold what `find` would tap, then drag it to X, Y (dp from the
-#                      top of the screen) and let go
+#   drag X1 Y1 X2 Y2   press and hold at X1, Y1, drag to X2, Y2 and let go (dp from the top
+#                      of the screen)
 #   start / stop       start or stop the app
 #   log NAME           the app's log so far
 # Comments start with #.
@@ -73,7 +73,10 @@ while IFS= read -r -u 3 line || [ -n "$line" ]; do
     key) adb shell input keyevent "KEYCODE_$1" ;;
     wait) sleep "$1" ;;
     shot) n=$((n + 1)); f="$OUT/$(printf %02d "$n")-$1.png"
-      for try in 1 2 3; do adb exec-out screencap -p > "$f" < /dev/null; [ -s "$f" ] && break; sleep 2; done ;;
+      for try in 1 2 3; do adb exec-out screencap -p > "$f" < /dev/null; [ -s "$f" ] && break; sleep 2; done
+      # Through a file on the device when that came out empty (it does on the home screen).
+      if [ ! -s "$f" ]; then adb shell screencap -p /sdcard/shot.png < /dev/null; adb pull /sdcard/shot.png "$f" > /dev/null 2>&1 < /dev/null; fi
+      ls -l "$f" ;;
     dump) adb shell uiautomator dump /sdcard/ui.xml > /dev/null 2>&1; adb pull /sdcard/ui.xml "$OUT/$1.xml" > /dev/null 2>&1 ;;
     file) name=$1; shift; printf "$*" | adb shell run-as "$PKG" sh -c "'mkdir -p files && cat > files/$name'"; adb shell run-as "$PKG" cat "files/$name" < /dev/null; echo ;;
     zip) adb shell mkdir -p "/sdcard/Android/data/$PKG/files"; adb push "$ZIP" "/sdcard/Android/data/$PKG/files/gtfs.zip" > /dev/null ;;
@@ -84,8 +87,7 @@ while IFS= read -r -u 3 line || [ -n "$line" ]; do
       adb shell run-as "$PKG" ls -l files < /dev/null ;;
     find) at=$(where "$*"); echo "  at $at"; [ -n "$at" ] && adb shell input tap $at ;;
     hold) adb shell input swipe "$(px "$1")" "$(px "$2")" "$(px "$1")" "$(px "$2")" 1500 ;;
-    dragfind) tx=$(px "$1"); ty=$(px "$2"); shift 2; at=$(where "$*"); echo "  at $at"
-      [ -n "$at" ] && adb shell input draganddrop $at "$tx" "$ty" 2500 ;;
+    drag) adb shell input draganddrop "$(px "$1")" "$(px "$2")" "$(px "$3")" "$(px "$4")" 2500 ;;
     start) adb shell monkey -p "$PKG" -c android.intent.category.LAUNCHER 1 > /dev/null 2>&1 ;;
     stop) adb shell am force-stop "$PKG" ;;
     log) adb logcat -d > "$OUT/$1.log" ;;

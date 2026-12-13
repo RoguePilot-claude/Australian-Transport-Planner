@@ -1,7 +1,7 @@
-# Run 11: the home-screen widget follows the pinned trip. Put the widget on the home screen,
+# Run 12: the home-screen widget follows the pinned trip. Put the widget on the home screen,
 # pin 08:00 tomorrow from Westall to Upfield in the app, look at the widget, unpin, look again.
 # Taps in dp (1080 x 2400 at 420 dpi = 411 x 914 dp) from the top of the app, measured from
-# runs 7 to 10; tapabs, hold and dragfind are from the top of the screen.
+# runs 7 to 10; tapabs, hold and drag are from the top of the screen.
 cache
 file last_trip.txt Westall\tUpfield
 wait 20
@@ -24,7 +24,8 @@ shot widget-search
 dump widget-search
 find Trains (Rust)
 wait 2
-dragfind 205 350 Next trains (Rust)
+# The widget's preview, measured from run 11, dragged onto the home screen.
+drag 205 449 205 300
 wait 6
 shot widget-added
 dump widget-added
