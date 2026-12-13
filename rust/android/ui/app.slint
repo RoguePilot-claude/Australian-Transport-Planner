@@ -182,6 +182,11 @@ component JourneyMap inherits Rectangle {
     in property <[MapDot]> dots;
     // "© OpenStreetMap contributors" while the street map shows.
     in property <string> credit;
+    // Where you are: the dot's centre and the circle of how far off it may be (0 = none).
+    in property <length> me-x;
+    in property <length> me-y;
+    in property <length> me-r;
+    in property <bool> me-shown;
     in property <bool> can-fit: true;
     in property <string> scale-text;
     // While a finger moves the map, the paths drawn before are moved and scaled with this
@@ -249,6 +254,14 @@ component JourneyMap inherits Rectangle {
         commands: l.path != "" ? l.path : "M -10 -10 L -11 -11";
         stroke: l.color;
         stroke-width: l.width;
+    }
+    if root.me-shown && root.me-r > 10px: Rectangle {
+        x: root.me-x - root.me-r; y: root.me-y - root.me-r;
+        width: 2 * root.me-r; height: 2 * root.me-r;
+        border-radius: root.me-r;
+        background: #1a73e8.with-alpha(0.14);
+        border-color: #1a73e8.with-alpha(0.45);
+        border-width: 1px;
     }
     for d in root.dots: Rectangle {
         property <length> r: d.picked ? 8px : d.mode == 0 ? 5.5px : d.mode == 1 ? 4.5px : 4px;
@@ -538,6 +551,12 @@ export component AppWindow inherits Window {
     in-out property <string> search-text;
     in property <[MapFind]> map-finds;
     in property <string> map-note;
+    // The card asking for location: 0 hidden, 1 ask, 2 turned off in Android's settings.
+    in property <int> location-ask;
+    in property <length> map-me-x;
+    in property <length> map-me-y;
+    in property <length> map-me-r;
+    in property <bool> map-me-shown;
     // The stop tapped on the map, shown in a card under it.
     in property <string> stop-name;
     in property <string> stop-detail;
@@ -601,6 +620,9 @@ export component AppWindow inherits Window {
     callback map-find-picked(int);
     callback clear-finds();
     callback near-me();
+    callback location-allow();
+    callback location-later();
+    callback tab-shown(int);
     callback pick-on-map(int);
     callback stop-closed();
     // Use the tapped stop as From (1) or To (2).
@@ -633,6 +655,7 @@ export component AppWindow inherits Window {
         root.typing-key = false;
         root.typing-search = false;
         keys.focus();
+        root.tab-shown(root.tab);
     }
     changed key-editing => {
         root.typing-key = false;
@@ -1047,6 +1070,36 @@ export component AppWindow inherits Window {
                     clicked => { root.map-find-picked(i); }
                 }
             }
+            if root.location-ask != 0: Card {
+                VerticalLayout {
+                    padding: 12px;
+                    spacing: 8px;
+                    Text {
+                        text: root.location-ask == 1 ? "Show where you are on the map?" : "Location is off for this app";
+                        font-weight: 600;
+                        wrap: word-wrap;
+                        color: Palette.foreground;
+                    }
+                    Text {
+                        text: root.location-ask == 1
+                            ? "Allow location to see a blue dot for you and the stops nearby. Your location stays on your phone."
+                            : "To see where you are, open the app's settings, tap Permissions, then Location, and choose Allow only while using the app.";
+                        font-size: 12px;
+                        wrap: word-wrap;
+                        color: Palette.foreground.with-alpha(0.75);
+                    }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        Button { horizontal-stretch: 1; text: "Not now"; clicked => { root.location-later(); } }
+                        Button {
+                            horizontal-stretch: 1;
+                            text: root.location-ask == 1 ? "Allow location" : "Open settings";
+                            primary: true;
+                            clicked => { root.location-allow(); }
+                        }
+                    }
+                }
+            }
             if root.pick-target != 0 || root.map-note != "": HorizontalLayout {
                 spacing: 8px;
                 Text {
@@ -1103,6 +1156,10 @@ export component AppWindow inherits Window {
                 tiles: root.map-tiles;
                 dots: root.map-dots;
                 credit: root.map-credit;
+                me-x: root.map-me-x;
+                me-y: root.map-me-y;
+                me-r: root.map-me-r;
+                me-shown: root.map-me-shown;
                 can-fit: root.results.length > 0 && !root.map-empty;
                 scale-text: root.map-scale;
                 vb-x: root.map-vb-x;

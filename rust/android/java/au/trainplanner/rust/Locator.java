@@ -3,22 +3,27 @@ package au.trainplanner.rust;
 import android.Manifest;
 import android.app.Activity;
 import android.content.Context;
+import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.location.Location;
 import android.location.LocationListener;
 import android.location.LocationManager;
+import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Looper;
+import android.provider.Settings;
 import java.util.function.Consumer;
 
 /**
- * Where the phone is, for "Near me" and "Pick on map". The Rust app calls start() when it
- * wants a position (which asks for location permission the first time) and then where()
- * a few times until one comes. Nothing runs in the background.
+ * Where the phone is, for the blue dot on the map, "Near me" and "Pick on map". The Rust
+ * app calls start() when it wants a position (which asks for location permission the first
+ * time), follow(true) while the Map tab is open and follow(false) when it closes, and
+ * where() to read the newest position. Nothing runs in the background.
  */
 public final class Locator {
     private static volatile Location fresh;
+    private static LocationListener following;
 
     private Locator() {}
 
@@ -27,10 +32,71 @@ public final class Locator {
                 || c.checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED;
     }
 
+    /**
+     * Whether `loc` should replace `old`: it's newer and about as accurate, or `old` is more
+     * than 10 seconds older. This stops a rough network fix replacing a close GPS one.
+     */
+    private static boolean better(Location loc, Location old) {
+        if (old == null) return true;
+        long dt = loc.getTime() - old.getTime();
+        return dt > 10000 || (dt >= 0 && loc.getAccuracy() <= old.getAccuracy() * 1.5f);
+    }
+
     private static void keep(Location loc) {
         if (loc == null) return;
-        Location f = fresh;
-        if (f == null || loc.getTime() >= f.getTime() || loc.getAccuracy() < f.getAccuracy()) fresh = loc;
+        if (better(loc, fresh)) fresh = loc;
+    }
+
+    /**
+     * "granted"; "asking" while something covers the app, such as Android's permission
+     * question; "rationale" (Android will ask again); or "no".
+     */
+    public static String state(Context c) {
+        if (allowed(c)) return "granted";
+        if (c instanceof Activity && !((Activity) c).hasWindowFocus()) return "asking";
+        if (c instanceof Activity
+                && ((Activity) c).shouldShowRequestPermissionRationale(Manifest.permission.ACCESS_FINE_LOCATION)) {
+            return "rationale";
+        }
+        return "no";
+    }
+
+    /** Opens this app's page in Android's settings, where location can be allowed. */
+    public static void openSettings(final Context c) {
+        final Intent i = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", c.getPackageName(), null));
+        i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        if (c instanceof Activity) {
+            ((Activity) c).runOnUiThread(new Runnable() {
+                @Override public void run() {
+                    try { c.startActivity(i); } catch (RuntimeException e) { /* No settings app. */ }
+                }
+            });
+        }
+    }
+
+    /** Keeps the position up to date every couple of seconds while on, for the blue dot. */
+    public static synchronized void follow(Context c, boolean on) {
+        LocationManager lm = (LocationManager) c.getSystemService(Context.LOCATION_SERVICE);
+        if (lm == null) return;
+        if (following != null) {
+            lm.removeUpdates(following);
+            following = null;
+        }
+        if (!on || !allowed(c)) return;
+        LocationListener l = new LocationListener() {
+            @Override public void onLocationChanged(Location loc) { keep(loc); }
+            @Override public void onStatusChanged(String s, int i, Bundle b) {}
+            @Override public void onProviderEnabled(String s) {}
+            @Override public void onProviderDisabled(String s) {}
+        };
+        for (String p : new String[] { LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER }) {
+            try {
+                if (lm.isProviderEnabled(p)) lm.requestLocationUpdates(p, 2000L, 0f, l, Looper.getMainLooper());
+            } catch (SecurityException | IllegalArgumentException e) {
+                // Permission taken away, or no such provider: try the next.
+            }
+        }
+        following = l;
     }
 
     /** Asks for permission if the app doesn't have it yet, else asks for a fresh position. */
@@ -82,7 +148,7 @@ public final class Locator {
             for (String p : new String[] { LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER, LocationManager.PASSIVE_PROVIDER }) {
                 try {
                     Location l = lm.getLastKnownLocation(p);
-                    if (l != null && (best == null || l.getTime() > best.getTime())) best = l;
+                    if (l != null && better(l, best)) best = l;
                 } catch (SecurityException | IllegalArgumentException e) {
                     // Skip it.
                 }

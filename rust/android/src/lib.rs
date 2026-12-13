@@ -38,7 +38,7 @@ mod tiles_store;
 mod update;
 mod widget;
 
-use location::Fix;
+use location::{Fix, Permission};
 use tiles_store::TileStore;
 
 const GTFS_URL: &str = "https://opendata.transport.vic.gov.au/dataset/3f4e292e-7f8a-4ffe-831f-1953be0fe448/\
@@ -52,6 +52,8 @@ const SETTINGS_FILE: &str = "settings.txt";
 const RECENT_FILE: &str = "recent_stations.txt";
 /// The trip you're on: the last option picked, to open again after the app closes.
 const CURRENT_FILE: &str = "current_trip.txt";
+/// Whether the app has asked for location ("asked") and whether "Not now" was tapped ("later").
+const LOCATION_FILE: &str = "location.txt";
 /// Which saved trip the home-screen widget shows (its place in the list).
 const WIDGET_TRIP_FILE: &str = "widget_trip.txt";
 /// Live info is refreshed this often while today's options are on screen...
@@ -130,6 +132,15 @@ struct App {
     /// Where the phone was when last asked, and whether it's being asked now (and the map
     /// should move there when it answers).
     me: Option<LatLon>,
+    /// How far off `me` may be, in metres.
+    me_acc: f64,
+    /// Whether the phone is keeping the position fresh (while the Map tab is open).
+    following: bool,
+    /// The location card: whether Android has been asked, "Not now" tapped, and until when
+    /// to keep the card hidden after Allow (while Android's question comes up).
+    loc_asked: bool,
+    loc_later: bool,
+    loc_quiet_until: Option<Instant>,
     locating: bool,
     locate_centre: bool,
     /// Where to move the map once it has a size (it has none until the Map tab opens).
@@ -169,6 +180,7 @@ pub fn run(data_dir: PathBuf, external_dir: Option<PathBuf>) -> Result<(), slint
     let settings = Settings::decode(&read(SETTINGS_FILE));
     let recent_stations = recent::decode(&read(RECENT_FILE));
     let current = CurrentTrip::decode(&read(CURRENT_FILE));
+    let location_note = read(LOCATION_FILE);
     if let Some((f, t)) = read(LAST_TRIP_FILE).trim().split_once('\t') {
         ui.set_from_text(f.into());
         ui.set_to_text(t.into());
@@ -214,6 +226,11 @@ pub fn run(data_dir: PathBuf, external_dir: Option<PathBuf>) -> Result<(), slint
         picked: None,
         place: None,
         me: None,
+        me_acc: 0.0,
+        following: false,
+        loc_asked: location_note.contains("asked"),
+        loc_later: location_note.contains("later"),
+        loc_quiet_until: None,
         locating: false,
         locate_centre: false,
         centre_pending: None,
@@ -736,7 +753,48 @@ pub fn run(data_dir: PathBuf, external_dir: Option<PathBuf>) -> Result<(), slint
     ui.on_near_me(move || {
         let ui = weak.unwrap();
         show_finds(&ui, &a, Vec::new());
+        {
+            let mut g = a.lock().unwrap();
+            g.loc_asked = true;
+            g.loc_later = false;
+            save_location(&g);
+        }
         locate(&ui, &a, true);
+    });
+    let weak = ui.as_weak();
+    let a = app.clone();
+    ui.on_location_allow(move || {
+        let ui = weak.unwrap();
+        if ui.get_location_ask() == 2 {
+            location::open_settings();
+            return;
+        }
+        {
+            let mut g = a.lock().unwrap();
+            g.loc_asked = true;
+            g.loc_later = false;
+            g.loc_quiet_until = Some(Instant::now() + Duration::from_secs(3));
+            save_location(&g);
+        }
+        ui.set_location_ask(0);
+        locate(&ui, &a, true);
+    });
+    let weak = ui.as_weak();
+    let a = app.clone();
+    ui.on_location_later(move || {
+        let ui = weak.unwrap();
+        {
+            let mut g = a.lock().unwrap();
+            g.loc_later = true;
+            save_location(&g);
+        }
+        ui.set_location_ask(0);
+    });
+    let weak = ui.as_weak();
+    let a = app.clone();
+    ui.on_tab_shown(move |_| {
+        let ui = weak.unwrap();
+        location_tick(&ui, &a);
     });
     let weak = ui.as_weak();
     let a = app.clone();
@@ -758,12 +816,12 @@ pub fn run(data_dir: PathBuf, external_dir: Option<PathBuf>) -> Result<(), slint
         show_stop(&ui, &a);
         ui.set_tab(1);
         match at {
-            Some(p) => centre_map(&ui, &a, p, 4.0),
+            Some(p) => centre_map(&ui, &a, p, 1.5),
             None => {
                 let mut g = a.lock().unwrap();
-                if g.view.metres_per_pixel() > 6.0 {
+                if g.view.metres_per_pixel() > 3.0 {
                     let c = g.view.centre();
-                    g.centre_pending = Some((c, 6.0));
+                    g.centre_pending = Some((c, 3.0));
                 }
             }
         }
@@ -802,7 +860,21 @@ pub fn run(data_dir: PathBuf, external_dir: Option<PathBuf>) -> Result<(), slint
         ui.set_tab(0);
     });
 
+    // Every second: the blue dot follows you while the Map tab is open, and the card asking
+    // for location shows when it should.
+    let loc_timer = slint::Timer::default();
+    {
+        let weak = ui.as_weak();
+        let a = app.clone();
+        loc_timer.start(slint::TimerMode::Repeated, Duration::from_secs(1), move || {
+            if let Some(ui) = weak.upgrade() {
+                location_tick(&ui, &a);
+            }
+        });
+    }
+
     let result = ui.run();
+    drop(loc_timer);
     drop(ticker);
     result
 }
@@ -1133,7 +1205,9 @@ fn draw_map(ui: &AppWindow, app: &Shared) {
     let stops = g.stops.clone();
     let picked = g.picked;
     let street = g.session.settings().street_map;
+    let me = g.me.map(|p| (p, g.me_acc));
     drop(g);
+    set_me(ui, me, &view);
     ui.set_map_live(live_note.into());
     let (network, lines, mut markers) = render(map.as_ref(), &extras, track.as_deref(), &view);
     // Other trains under yours.
@@ -1294,11 +1368,12 @@ fn move_map(ui: &AppWindow, app: &Shared, settle: &slint::Timer) {
                 map_extras(&g),
                 g.stops.clone(),
                 g.picked,
+                g.me.map(|p| (p, g.me_acc)),
             )),
             _ => None,
         }
     };
-    let Some((drawn, view, map, trains, extras, stops, picked)) = quick else {
+    let Some((drawn, view, map, trains, extras, stops, picked, me)) = quick else {
         draw_map(ui, app);
         return;
     };
@@ -1312,6 +1387,7 @@ fn move_map(ui: &AppWindow, app: &Shared, settle: &slint::Timer) {
     ui.set_map_markers(ModelRc::new(VecModel::from(markers)));
     ui.set_map_dots(ModelRc::new(VecModel::from(dot_rows(stops.as_deref(), &view, picked))));
     ui.set_map_scale(scale_text(&view).into());
+    set_me(ui, me, &view);
     show_tiles(ui, app, false);
     let weak = ui.as_weak();
     let a = app.clone();
@@ -1587,7 +1663,7 @@ fn find_picked(ui: &AppWindow, app: &Shared, i: usize) {
             ui.set_map_note("".into());
             show_stop(ui, app);
             if let Some(at) = at {
-                centre_map(ui, app, at, 3.0);
+                centre_map(ui, app, at, 1.5);
             }
         }
         Find::Place(p) => {
@@ -1600,7 +1676,7 @@ fn find_picked(ui: &AppWindow, app: &Shared, i: usize) {
             ui.invoke_release_search();
             show_stop(ui, app);
             ui.set_map_note(format!("Tap a stop near {} to plan from or to it.", p.name).into());
-            centre_map(ui, app, p.at, 3.0);
+            centre_map(ui, app, p.at, 2.0);
         }
         Find::SearchPlaces(q) => {
             ui.invoke_release_search();
@@ -1657,19 +1733,28 @@ fn locate(ui: &AppWindow, app: &Shared, centre: bool) {
             };
             match fix {
                 Fix::At(p, accuracy, _) => {
-                    a.lock().unwrap().me = Some(p);
+                    {
+                        let mut g = a.lock().unwrap();
+                        g.me = Some(p);
+                        g.me_acc = accuracy;
+                    }
                     ui.set_map_note(if accuracy > 500.0 { "Your position is rough (within about a kilometre)." } else { "" }.into());
                     if centre {
-                        centre_map(&ui, &a, p, 3.0);
+                        centre_map(&ui, &a, p, 1.5);
                     } else {
                         draw_map(&ui, &a);
                     }
                     show_stop(&ui, &a);
                 }
-                Fix::Denied => ui.set_map_note(
-                    "The app isn't allowed to use your location. Allow it for Trains (Rust) in Android's app settings to see stops near you."
-                        .into(),
-                ),
+                Fix::Denied => {
+                    // The card under the search box says how to allow it.
+                    ui.set_map_note("".into());
+                    let mut g = a.lock().unwrap();
+                    g.loc_later = false;
+                    g.loc_quiet_until = None;
+                    drop(g);
+                    location_tick(&ui, &a);
+                }
                 Fix::Waiting => ui.set_map_note("Couldn't find where you are. Check that location is on, then tap Near me.".into()),
             }
         });
@@ -1681,9 +1766,118 @@ fn scale_text(view: &View) -> String {
     let m = view.metres_per_pixel() * 80.0;
     if m >= 1000.0 {
         format!("80 px ≈ {:.1} km", m / 1000.0)
-    } else {
+    } else if m >= 100.0 {
         format!("80 px ≈ {:.0} m", (m / 10.0).round() * 10.0)
+    } else {
+        format!("80 px ≈ {:.0} m", m.round())
     }
+}
+
+fn save_location(g: &App) {
+    let mut words = Vec::new();
+    if g.loc_asked {
+        words.push("asked");
+    }
+    if g.loc_later {
+        words.push("later");
+    }
+    let _ = std::fs::write(g.data_dir.join(LOCATION_FILE), words.join(" "));
+}
+
+/// The blue circle of how far off your position may be, under the "You" dot.
+fn set_me(ui: &AppWindow, me: Option<(LatLon, f64)>, view: &View) {
+    match me {
+        Some((p, acc)) => {
+            let (x, y) = view.project(p);
+            let r = (acc.max(0.0) / view.metres_per_pixel()).min(4000.0);
+            ui.set_map_me_x(x as f32);
+            ui.set_map_me_y(y as f32);
+            ui.set_map_me_r(r as f32);
+            ui.set_map_me_shown(true);
+        }
+        None => ui.set_map_me_shown(false),
+    }
+}
+
+/// Called every second and when the tab changes. While the Map tab is open: once location
+/// is allowed, keeps the position fresh and moves the blue dot when it changes; otherwise
+/// shows the card asking for it (unless "Not now" was tapped). Stops following elsewhere.
+fn location_tick(ui: &AppWindow, app: &Shared) {
+    let on_map = ui.get_tab() == 1;
+    let mut g = app.lock().unwrap();
+    if !on_map {
+        if g.following {
+            g.following = false;
+            drop(g);
+            location::follow(false);
+        }
+        return;
+    }
+    let quiet = g.loc_quiet_until.is_some_and(|t| Instant::now() < t);
+    let (following, later, asked) = (g.following, g.loc_later, g.loc_asked);
+    drop(g);
+    match location::permission() {
+        Permission::Granted => {
+            if ui.get_location_ask() != 0 {
+                ui.set_location_ask(0);
+            }
+            if !following {
+                app.lock().unwrap().following = true;
+                location::follow(true);
+            }
+            if let Fix::At(p, acc, age) = location::fix() {
+                let changed = {
+                    let mut g = app.lock().unwrap();
+                    let moved = g.me.is_none_or(|m| m != p) || (g.me_acc - acc).abs() > 1.0;
+                    if age < 300 && moved {
+                        g.me = Some(p);
+                        g.me_acc = acc;
+                        true
+                    } else {
+                        false
+                    }
+                };
+                if changed {
+                    refresh_me(ui, app);
+                }
+            }
+        }
+        perm => {
+            if following {
+                app.lock().unwrap().following = false;
+                location::follow(false);
+            }
+            let ask = match perm {
+                Permission::Asking => 0,
+                _ if quiet || later => 0,
+                Permission::No if asked => 2,
+                _ => 1,
+            };
+            if ui.get_location_ask() != ask {
+                ui.set_location_ask(ask);
+            }
+        }
+    }
+}
+
+/// Moves the "You" dot and its circle without drawing the whole map again.
+fn refresh_me(ui: &AppWindow, app: &Shared) {
+    let g = app.lock().unwrap();
+    if g.drawn.is_none() || g.view.width <= 0.0 {
+        drop(g);
+        draw_map(ui, app);
+        return;
+    }
+    let view = g.view;
+    let map = g.maps.get(g.selected).and_then(|e| e.map.clone());
+    let trains = g.drawn_trains.clone();
+    let extras = map_extras(&g);
+    let me = g.me.map(|p| (p, g.me_acc));
+    drop(g);
+    let mut markers = place_markers(map.as_ref(), &extras, &view);
+    add_trains(&mut markers, &trains, &view);
+    ui.set_map_markers(ModelRc::new(VecModel::from(markers)));
+    set_me(ui, me, &view);
 }
 
 fn save_favourites(g: &App) {

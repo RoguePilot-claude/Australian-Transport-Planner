@@ -1,5 +1,6 @@
-//! Where the phone is, through java/au/trainplanner/rust/Locator.java. Asked for only when
-//! "Near me" or "Pick on map" is tapped; Android asks for permission the first time.
+//! Where the phone is, through java/au/trainplanner/rust/Locator.java: followed while the
+//! Map tab is open (once allowed), and asked for when "Near me" or "Pick on map" is tapped.
+//! Android asks for permission the first time.
 
 use trainplanner_core::map::LatLon;
 
@@ -17,6 +18,44 @@ pub enum Fix {
 /// Asks for permission the first time, else for a fresh position.
 pub fn start() {
     if let Err(e) = super::widget::call_static("au.trainplanner.rust.Locator", "start", None) {
+        log::warn!("location: {e}");
+    }
+}
+
+/// Whether the app may use location: allowed, Android will still ask, or Android won't
+/// ask again (turned off, or never asked yet).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Permission {
+    Granted,
+    /// Something covers the app, such as Android's question about it.
+    Asking,
+    Rationale,
+    No,
+}
+
+pub fn permission() -> Permission {
+    match super::widget::call_static_string("au.trainplanner.rust.Locator", "state").as_deref() {
+        Ok("granted") => Permission::Granted,
+        Ok("asking") => Permission::Asking,
+        Ok("rationale") => Permission::Rationale,
+        Ok(_) => Permission::No,
+        Err(e) => {
+            log::warn!("location: {e}");
+            Permission::No
+        }
+    }
+}
+
+/// Keeps the position fresh every couple of seconds (on), or stops (off).
+pub fn follow(on: bool) {
+    if let Err(e) = super::widget::call_static("au.trainplanner.rust.Locator", "follow", Some(on)) {
+        log::warn!("location: {e}");
+    }
+}
+
+/// Opens the app's page in Android's settings.
+pub fn open_settings() {
+    if let Err(e) = super::widget::call_static("au.trainplanner.rust.Locator", "openSettings", None) {
         log::warn!("location: {e}");
     }
 }

@@ -482,9 +482,11 @@ pub struct View {
     scale: f64,
 }
 
-/// Closest and furthest zoom: about 3 m and 200 m per pixel.
-const MAX_SCALE: f64 = 1.0 / 3.0;
+/// Closest and furthest zoom: 0.2 m and 200 m per pixel. Fitting a journey stops at 3 m per
+/// pixel, so a short trip still shows the streets around it.
+const MAX_SCALE: f64 = 1.0 / 0.2;
 const MIN_SCALE: f64 = 1.0 / 200.0;
+const FIT_MAX_SCALE: f64 = 1.0 / 3.0;
 
 impl View {
     /// A view of Melbourne, before anything is fitted.
@@ -509,7 +511,7 @@ impl View {
         let room_y = (self.height - 2.0 * padding).max(10.0);
         let span_x = (x1 - x0).max(1.0);
         let span_y = (y1 - y0).max(1.0);
-        self.scale = (room_x / span_x).min(room_y / span_y).clamp(MIN_SCALE, MAX_SCALE);
+        self.scale = (room_x / span_x).min(room_y / span_y).clamp(MIN_SCALE, FIT_MAX_SCALE);
     }
 
     /// Moves the map with a finger drag of (dx, dy) pixels.
@@ -809,6 +811,20 @@ mod tests {
         v.pan(10.0, -5.0);
         let moved = v.project(p0);
         assert!((moved.0 - after.0 - 10.0).abs() < 1e-6 && (moved.1 - after.1 + 5.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn zoom_goes_close_enough_for_streets_but_fitting_stays_wider() {
+        let mut v = View::new(400.0, 600.0);
+        for _ in 0..40 {
+            v.zoom(2.0, 200.0, 300.0);
+        }
+        assert!((v.metres_per_pixel() - 0.2).abs() < 1e-9, "{}", v.metres_per_pixel());
+        v.centre_on(p(0.0, 0.0), 0.5);
+        assert!((v.metres_per_pixel() - 0.5).abs() < 1e-9);
+        // A trip 20 m long is fitted at 3 m per pixel, not as close as the map goes.
+        v.fit((-37.8, 144.9, -37.8002, 144.9002), 20.0);
+        assert!((v.metres_per_pixel() - 3.0).abs() < 1e-9, "{}", v.metres_per_pixel());
     }
 
     #[test]

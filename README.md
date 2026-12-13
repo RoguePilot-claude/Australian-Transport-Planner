@@ -6,7 +6,7 @@ walking links (State Library to Melbourne Central, Town Hall to Flinders Street,
 North Melbourne) and line switches such as Caulfield onto a Frankston train into the City
 Loop.
 
-Status (13 Dec 2026): builds and runs. The core has 65 unit tests, and the router matches a
+Status (13 Dec 2026): builds and runs. The core has 66 unit tests, and the router matches a
 brute-force reference on 16,000 random trips. Trams and buses are new in build 12 and have
 not yet been checked against the real timetable.
 
@@ -128,8 +128,14 @@ follow the real track; trams and buses are drawn stop to stop.
   **To here** to plan with it.
 - **Pick a stop:** the **Map** button beside From and To opens the map at the stop already in
   the box, or at where you are, ready to tap one.
-- **Near me:** centres the map on you. Android asks for location permission the first time;
-  the location stays on the phone.
+- **You:** with location allowed, a blue dot shows where you are, with a pale circle for how
+  far off it may be, and follows you while the Map tab is open (it stops when you leave the
+  tab). The Map tab asks for location with a short card the first time; if it was turned off,
+  the card's **Open settings** goes to the app's page in Android's settings. The location
+  stays on the phone.
+- **Near me:** centres the map on you.
+- **Zoom:** in as close as about 0.2 m per pixel (street level); fitting a trip stops at
+  3 m per pixel.
 - **Search:** finds stops by name as you type (offline). With the street map on, **Search
   streets and places** asks OpenStreetMap's Nominatim, only when you tap it, at most once a
   second, and remembers answers.
