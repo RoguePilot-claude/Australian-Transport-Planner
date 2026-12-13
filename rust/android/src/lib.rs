@@ -1186,7 +1186,10 @@ fn show_pin(ui: &AppWindow, app: &Shared) {
             g.open_legs.insert((PIN.to_string(), i));
         }
     }
-    let next = now_on.map(|n| trainplanner_core::session::next_step(&v, n)).unwrap_or_default();
+    let next = match now_on {
+        Some(n) => trainplanner_core::session::next_step(&v, n),
+        None => trainplanner_core::session::first_board(&v),
+    };
     let row = option_row(&v, now_on, &g.open_legs, PIN, true);
     let status = match now_on {
         Some(n) if n >= v.arrive_at => "Arrived".to_string(),

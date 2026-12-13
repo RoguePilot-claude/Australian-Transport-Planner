@@ -495,6 +495,19 @@ pub fn next_step(v: &OptionView, now: Seconds) -> String {
     String::new()
 }
 
+/// Where and when trip `v` first boards, for a trip on another day: "Board at Westall,
+/// platform 1 at 08:00: Cranbourne train to …". Empty for a trip that's all walking.
+pub fn first_board(v: &OptionView) -> String {
+    v.legs
+        .iter()
+        .find(|l| l.kind != "walk")
+        .map(|l| {
+            let platform = if l.platform.is_empty() { String::new() } else { format!(", platform {}", l.platform) };
+            format!("Board at {}{} at {}: {}", l.from, platform, clock(l.start), l.what)
+        })
+        .unwrap_or_default()
+}
+
 /// The leg of trip `v` you're riding at `now`, if any (not a walk).
 pub fn riding_leg(v: &OptionView, now: Seconds) -> Option<usize> {
     v.legs.iter().position(|l| l.kind != "walk" && l.start <= now && now < l.end)
@@ -615,6 +628,8 @@ pub(crate) mod tests {
         assert_eq!(riding_leg(&top, first.start + 60), Some(0));
         assert_eq!(riding_leg(&top, top.depart_at - 1), None);
         assert_eq!(next_step(&top, top.arrive_at), "");
+        assert!(first_board(&top).starts_with("Board at Westall"), "{}", first_board(&top));
+        assert!(first_board(&top).contains(&format!(" at {}: ", clock(top.depart_at))), "{}", first_board(&top));
         // Earlier and later trains: the times the buttons step to.
         if let Some(t) = s.leave_for_earlier(d, "Westall", "Upfield", top.arrive_at) {
             let earlier = s.plan(d, "Westall", "Upfield", t).unwrap();

@@ -1,6 +1,7 @@
 #!/bin/bash
 # Installs the app on a running emulator and follows a steps file, one step a line:
-#   tap X Y            tap at X, Y in the app's own units (dp)
+#   tap X Y            tap at X, Y in dp, Y from the top of the app (below the status bar)
+#   tapabs X Y         tap at X, Y in dp from the top of the screen
 #   swipe X1 Y1 X2 Y2  drag (500 ms)
 #   text WORDS         type (spaces allowed)
 #   key NAME           a key, such as BACK or ENTER
@@ -24,6 +25,18 @@ echo "density $DENSITY"
 adb shell wm size > "$OUT/screen.txt"
 echo "density $DENSITY" >> "$OUT/screen.txt"
 px() { awk -v v="$1" -v d="$DENSITY" 'BEGIN { printf "%d", v * d / 160 + 0.5 }'; }
+# No emulated display cutout, so the status bar is the same height every run; then where the
+# app starts, from the status bar's height.
+for o in $(adb shell cmd overlay list | tr -d '\r' | grep -o 'com.android.internal.display.cutout.emulation[a-z_.]*'); do
+  adb shell cmd overlay disable "$o" < /dev/null
+done
+sleep 2
+TOP=$(adb shell dumpsys window | tr -d '\r' | grep -oE 'type=statusBars, frame=\[0,0\]\[[0-9]+,[0-9]+\]' | head -1 | grep -oE '[0-9]+\]$' | tr -d ']')
+TOP=${TOP:-63}
+echo "app top $TOP px"
+echo "app top $TOP px" >> "$OUT/screen.txt"
+adb shell dumpsys window | tr -d '\r' | grep -E 'statusBars|Cutout' | head -8 >> "$OUT/screen.txt"
+y() { awk -v v="$1" -v d="$DENSITY" -v t="$TOP" 'BEGIN { printf "%d", t + v * d / 160 + 0.5 }'; }
 n=0
 # Steps come in on descriptor 3, as adb reads standard input and would eat them.
 while IFS= read -r -u 3 line || [ -n "$line" ]; do
@@ -33,8 +46,9 @@ while IFS= read -r -u 3 line || [ -n "$line" ]; do
   cmd=$1; shift
   echo "> $cmd $*"
   case "$cmd" in
-    tap) adb shell input tap "$(px "$1")" "$(px "$2")" ;;
-    swipe) adb shell input swipe "$(px "$1")" "$(px "$2")" "$(px "$3")" "$(px "$4")" 500 ;;
+    tap) adb shell input tap "$(px "$1")" "$(y "$2")" ;;
+    tapabs) adb shell input tap "$(px "$1")" "$(px "$2")" ;;
+    swipe) adb shell input swipe "$(px "$1")" "$(y "$2")" "$(px "$3")" "$(y "$4")" 500 ;;
     text) adb shell input text "$(printf '%s' "$*" | sed 's/ /%s/g')" ;;
     key) adb shell input keyevent "KEYCODE_$1" ;;
     wait) sleep "$1" ;;
