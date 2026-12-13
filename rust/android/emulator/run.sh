@@ -49,7 +49,8 @@ while IFS= read -r -u 3 line || [ -n "$line" ]; do
     text) adb shell input text "$(printf '%s' "$*" | sed 's/ /%s/g')" ;;
     key) adb shell input keyevent "KEYCODE_$1" ;;
     wait) sleep "$1" ;;
-    shot) n=$((n + 1)); adb exec-out screencap -p > "$OUT/$(printf %02d "$n")-$1.png" < /dev/null ;;
+    shot) n=$((n + 1)); f="$OUT/$(printf %02d "$n")-$1.png"
+      for try in 1 2 3; do adb exec-out screencap -p > "$f" < /dev/null; [ -s "$f" ] && break; sleep 2; done ;;
     dump) adb shell uiautomator dump /sdcard/ui.xml > /dev/null 2>&1; adb pull /sdcard/ui.xml "$OUT/$1.xml" > /dev/null 2>&1 ;;
     file) name=$1; shift; printf "$*" | adb shell run-as "$PKG" sh -c "'mkdir -p files && cat > files/$name'"; adb shell run-as "$PKG" cat "files/$name" < /dev/null; echo ;;
     zip) adb shell mkdir -p "/sdcard/Android/data/$PKG/files"; adb push "$ZIP" "/sdcard/Android/data/$PKG/files/gtfs.zip" > /dev/null ;;

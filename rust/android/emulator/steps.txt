@@ -1,13 +1,12 @@
-# Run 8: plan tomorrow 08:00 Westall to Upfield, pin the top option, look at Current, restart
-# the app and look again, unpin there; then pin and unpin from the option's details.
+# Run 9: plan tomorrow 08:00 Westall to Upfield, pin the top option, look at the option and at
+# Current, restart and look again, unpin there; then pin and unpin from the option's details.
 # Taps in dp (1080 x 2400 at 420 dpi = 411 x 914 dp) from the top of the app, measured from
-# run 7's screenshots; tapabs is from the top of the screen.
+# runs 7 and 8; tapabs is from the top of the screen.
 cache
 file last_trip.txt Westall\tUpfield
 wait 20
 start
 wait 40
-shot start
 # Clear the time and type 08:00, pick tomorrow, hide the keyboard, plan.
 tap 270 449
 tap 137 449
@@ -15,24 +14,24 @@ text 0800
 tap 166 502
 key BACK
 wait 1
-shot ready
 tap 199 621
 wait 15
-shot planned
 # To the bottom: the top option's details end with Pin trip and Map.
 swipe 200 750 200 400
 wait 1
 swipe 200 750 200 400
 wait 1
 swipe 200 750 200 400
-wait 2
+wait 3
 shot bottom
 tapabs 78 442
-wait 2
-shot pinned
-tap 185 27
 wait 3
-shot current
+shot after-pin
+tap 34 27
+wait 3
+shot trip-after-pin
+tap 185 27
+wait 2
 stop
 wait 2
 start
@@ -40,11 +39,7 @@ wait 40
 tap 185 27
 wait 3
 shot current-after-restart
-# Unpin on the Current card (a guess from the desktop render).
-tap 70 251
-wait 2
-shot current-unpinned
-# Pin and unpin from the option's details.
+# Pin and unpin from the option's details (the trip pinned before the restart).
 tap 34 27
 wait 2
 tap 270 449
@@ -53,6 +48,7 @@ text 0800
 tap 166 502
 key BACK
 wait 1
+shot ready-again
 tap 199 621
 wait 15
 swipe 200 750 200 400
@@ -60,14 +56,24 @@ wait 1
 swipe 200 750 200 400
 wait 1
 swipe 200 750 200 400
-wait 2
+wait 3
+shot bottom-again
 tapabs 78 442
-wait 2
-shot pinned-again
-tapabs 78 442
-wait 2
-shot unpinned-in-details
+wait 3
+shot after-unpin-in-details
 tap 185 27
 wait 3
-shot current-at-end
+shot current-after-unpin
+# Pin again, then Unpin on the Current card.
+tap 34 27
+wait 3
+tapabs 78 442
+wait 3
+shot current-pinned-again
+tap 154 269
+wait 3
+shot current-unpinned
+tap 34 27
+wait 3
+shot trip-at-end
 log app

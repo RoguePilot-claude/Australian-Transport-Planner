@@ -656,6 +656,7 @@ pub fn run(data_dir: PathBuf, external_dir: Option<PathBuf>) -> Result<(), slint
     let a = app.clone();
     ui.on_unpin(move || {
         let ui = weak.unwrap();
+        log::info!("unpin");
         let was_on_map = {
             let mut g = a.lock().unwrap();
             g.current = None;
@@ -1077,6 +1078,7 @@ fn pin(ui: &AppWindow, app: &Shared, i: i32) {
             return;
         }
         let trip = CurrentTrip { from, to, time, date, label: v.label.clone(), depart_at: v.depart_at, arrive_at: v.arrive_at };
+        log::info!("pin: {} {} at {}, same as pinned: {}", trip.date, trip.label, clock(trip.depart_at), g.current.as_ref() == Some(&trip));
         let (today, now) = local_now();
         g.keep_pin = !trip.is_current(today, now);
         g.pin_auto_open = None;
@@ -2149,6 +2151,7 @@ fn refresh_rows(ui: &AppWindow, app: &Shared) {
         let today = g.plan_date == Some(now_date);
         g.views.iter().map(|v| option_row(v, if today { Some(now) } else { None }, &g.open_legs, &v.label, is_pinned(&g, v))).collect()
     };
+    log::info!("rows: {} shown, pinned {:?}", rows.len(), rows.iter().position(|r| r.pinned));
     let model = ui.get_results();
     if model.row_count() == rows.len() {
         for (i, r) in rows.into_iter().enumerate() {
