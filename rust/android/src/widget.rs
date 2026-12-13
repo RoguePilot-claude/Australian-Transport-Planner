@@ -1,10 +1,11 @@
-//! The home-screen widget's Rust side. The widget itself is a small Java class
+//! The home-screen widget's Rust side: the pinned trip while there is one, else the next
+//! trains for a saved trip. The widget itself is a small Java class
 //! (java/au/trainplanner/rust/TripWidget.java) that build-apk.sh adds to the APK; it calls
 //! [Java_au_trainplanner_rust_TripWidget_nativeView] for the lines to show, and the app calls
 //! [refresh] so the widget redraws when saved trips, settings or the timetable change.
 //! [call_static] is also how the app reaches the timetable job (see update.rs).
 
-use super::{download_live, local_now, CACHE_FILE, FAVOURITES_FILE, LIVE_KEY_FILE, SETTINGS_FILE, WIDGET_TRIP_FILE};
+use super::{download_live, local_now, CACHE_FILE, CURRENT_FILE, FAVOURITES_FILE, LIVE_KEY_FILE, SETTINGS_FILE, WIDGET_TRIP_FILE};
 use jni::objects::{JClass, JObject, JString, JValue};
 use jni::sys::{jboolean, jstring};
 use jni::JNIEnv;
@@ -12,19 +13,39 @@ use std::ffi::c_void;
 use std::path::Path;
 use std::sync::atomic::{AtomicPtr, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::SystemTime;
+use std::time::{Instant, SystemTime};
+use trainplanner_core::current::CurrentTrip;
+use trainplanner_core::live::LiveFeed;
 use trainplanner_core::{favourites, freshness};
 use trainplanner_core::session::Session;
 use trainplanner_core::settings::Settings;
-use trainplanner_core::widget::{widget_view, LiveState};
+use trainplanner_core::widget::{pinned_view, widget_view, LiveState};
 use trainplanner_core::Feed;
 
 /// The timetable loaded for the widget, kept while the app's process lives, with the time
 /// the saved timetable file was written so a new download is picked up.
 static LOADED: Mutex<Option<(SystemTime, Session)>> = Mutex::new(None);
 
-/// The widget's lines for the saved trip it shows (the way back when `reverse`), encoded as
-/// [trainplanner_core::widget::WidgetView::encode] describes.
+/// The last live info the widget downloaded, kept briefly: a pinned trip redraws the widget
+/// every minute, and the feeds don't need fetching that often.
+static LIVE: Mutex<Option<(Instant, LiveFeed)>> = Mutex::new(None);
+const LIVE_KEEP_SECS: u64 = 110;
+
+fn live_info(key: &str) -> Result<LiveFeed, ()> {
+    let mut kept = LIVE.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((at, feed)) = kept.as_ref() {
+        if at.elapsed().as_secs() < LIVE_KEEP_SECS {
+            return Ok(feed.clone());
+        }
+    }
+    let feed = download_live(key).map_err(|e| log::warn!("widget: live info: {e}"))?;
+    *kept = Some((Instant::now(), feed.clone()));
+    Ok(feed)
+}
+
+/// The widget's lines for the pinned trip while there is one, else for the saved trip it shows
+/// (the way back when `reverse`), encoded as [trainplanner_core::widget::WidgetView::encode]
+/// describes.
 pub fn widget_text(dir: &Path, reverse: bool) -> String {
     let read = |name: &str| std::fs::read_to_string(dir.join(name)).unwrap_or_default();
     let favs = favourites::decode(&read(FAVOURITES_FILE));
@@ -32,11 +53,13 @@ pub fn widget_text(dir: &Path, reverse: bool) -> String {
     let settings = Settings::decode(&read(SETTINGS_FILE));
     let key = read(LIVE_KEY_FILE).trim().to_string();
     let (date, now) = local_now();
+    let pinned = CurrentTrip::decode(&read(CURRENT_FILE)).filter(|c| c.is_current(date, now));
+    let wanted = !favs.is_empty() || pinned.is_some();
 
     let mut loaded = LOADED.lock().unwrap_or_else(|e| e.into_inner());
     let cache = dir.join(CACHE_FILE);
     let stamp = std::fs::metadata(&cache).and_then(|m| m.modified()).ok();
-    if !favs.is_empty() && stamp.is_some() && loaded.as_ref().map(|l| l.0) != stamp {
+    if wanted && stamp.is_some() && loaded.as_ref().map(|l| l.0) != stamp {
         *loaded = None;
         match Feed::load_cache(&cache) {
             Ok(feed) => {
@@ -53,17 +76,21 @@ pub fn widget_text(dir: &Path, reverse: bool) -> String {
         _ => &mut empty,
     };
     session.set_settings(settings);
-    let live = if key.is_empty() || favs.is_empty() || !session.has_feed() {
-        None
-    } else {
-        Some(download_live(&key).map_err(|e| log::warn!("widget: live info: {e}")))
+    // Live info is only for today's trains (or a pinned trip from yesterday past midnight).
+    let live_wanted = match &pinned {
+        Some(c) => (0..=1).contains(&(date.0 - c.date.0)),
+        None => !favs.is_empty(),
     };
+    let live = if key.is_empty() || !live_wanted || !session.has_feed() { None } else { Some(live_info(&key)) };
     let state = match &live {
         None => LiveState::Off,
         Some(Err(())) => LiveState::Failed,
         Some(Ok(f)) => LiveState::Loaded(f),
     };
-    let mut view = widget_view(session, &favs, choice, reverse, date, now, state);
+    let mut view = match &pinned {
+        Some(c) => pinned_view(session, c, date, now, state),
+        None => widget_view(session, &favs, choice, reverse, date, now, state),
+    };
     let info = super::update::read_info(dir);
     view.warning = freshness::warning(info.as_ref(), date, super::update::now_unix(), "in the app's Settings").unwrap_or_default();
     view.encode()
@@ -82,7 +109,7 @@ pub extern "system" fn Java_au_trainplanner_rust_TripWidget_nativeView<'l>(
         Err(_) => return std::ptr::null_mut(),
     };
     let text = std::panic::catch_unwind(|| widget_text(Path::new(&dir), reverse != 0))
-        .unwrap_or_else(|_| "Trains (Rust)\u{1e}\u{1e}0\u{1e}\u{1e}Something went wrong working out the trains.".into());
+        .unwrap_or_else(|_| "Trains (Rust)\u{1e}\u{1e}0\u{1e}\u{1e}0\u{1e}Something went wrong working out the trains.".into());
     env.new_string(text).map(|s| s.into_raw()).unwrap_or(std::ptr::null_mut())
 }
 

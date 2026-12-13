@@ -667,6 +667,7 @@ pub fn run(data_dir: PathBuf, external_dir: Option<PathBuf>) -> Result<(), slint
             let _ = std::fs::remove_file(g.data_dir.join(CURRENT_FILE));
             std::mem::take(&mut g.map_pinned)
         };
+        widget::refresh();
         ui.set_map_pinned(false);
         if was_on_map {
             a.lock().unwrap().fit_pending = true;
@@ -1084,6 +1085,7 @@ fn pin(ui: &AppWindow, app: &Shared, i: i32) {
         g.pin_auto_open = None;
         if g.current.as_ref() != Some(&trip) {
             let _ = std::fs::write(g.data_dir.join(CURRENT_FILE), trip.encode());
+            widget::refresh();
             g.current = Some(trip);
             g.open_legs.retain(|(k, _)| k != PIN);
             g.pinned = Some(v);
@@ -1150,6 +1152,7 @@ fn show_pin(ui: &AppWindow, app: &Shared) {
     };
     // The trip is over: take the pin off the options too, and off the map.
     if let Some(was_on_map) = dropped {
+        widget::refresh();
         ui.set_map_pinned(false);
         if was_on_map {
             app.lock().unwrap().fit_pending = true;

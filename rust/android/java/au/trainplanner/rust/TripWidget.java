@@ -1,5 +1,6 @@
 package au.trainplanner.rust;
 
+import android.app.AlarmManager;
 import android.app.PendingIntent;
 import android.appwidget.AppWidgetManager;
 import android.appwidget.AppWidgetProvider;
@@ -7,17 +8,22 @@ import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.os.SystemClock;
 import android.view.View;
 import android.widget.RemoteViews;
 
 /**
- * Home-screen widget for the Rust app: the next trains for a saved trip (chosen in Settings,
- * the first by default), worked out by the app's Rust code with its planning choices and live
- * delays when an API key is set. ⇄ flips it to the way back, ↻ refreshes, a tap opens the app.
- * Android refreshes it every 30 minutes at most, so the footer says when it was worked out.
+ * Home-screen widget for the Rust app: the trip you've pinned, step by step, while there is
+ * one; otherwise the next trains for a saved trip (chosen in Settings, the first by default).
+ * Worked out by the app's Rust code with its planning choices and live delays when an API key
+ * is set. ⇄ flips a saved trip to the way back, ↻ refreshes, a tap opens the app. Android
+ * refreshes it every 30 minutes at most, so while a pinned trip is close or under way the Rust
+ * side asks for a redraw sooner and an alarm (not an exact one) sets it off.
  */
 public class TripWidget extends AppWidgetProvider {
     private static final String ACTION_REFRESH = "au.trainplanner.rust.widget.REFRESH";
+    /** The alarm's redraw, which doesn't show "Updating…" every minute. */
+    private static final String ACTION_TICK = "au.trainplanner.rust.widget.TICK";
     private static final String ACTION_FLIP = "au.trainplanner.rust.widget.FLIP";
     private static final String PREFS = "widget";
     private static final String REVERSE = "reverse";
@@ -38,7 +44,8 @@ public class TripWidget extends AppWidgetProvider {
     }
 
     /** Lines from the Rust side: title, footer, "1"/"0" for ⇄, a warning that the timetable is
-     *  out of date (or ""), then the rows, split by U+001E. */
+     *  out of date (or ""), the seconds until the next redraw ("0": none), then the rows,
+     *  split by U+001E. */
     private static native String nativeView(String dataDir, boolean reverse);
 
     @Override
@@ -51,6 +58,8 @@ public class TripWidget extends AppWidgetProvider {
         String action = intent.getAction();
         if (ACTION_REFRESH.equals(action)) {
             refresh(context, ids(context));
+        } else if (ACTION_TICK.equals(action)) {
+            refresh(context, ids(context), true);
         } else if (ACTION_FLIP.equals(action)) {
             SharedPreferences p = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
             p.edit().putBoolean(REVERSE, !p.getBoolean(REVERSE, false)).apply();
@@ -71,13 +80,19 @@ public class TripWidget extends AppWidgetProvider {
     }
 
     private void refresh(Context context, int[] ids) {
+        refresh(context, ids, false);
+    }
+
+    private void refresh(Context context, int[] ids, boolean quiet) {
         if (ids.length == 0) return;
         final Context app = context.getApplicationContext();
         final AppWidgetManager manager = AppWidgetManager.getInstance(app);
         // Show that it's working straight away; loading the timetable can take a few seconds.
-        RemoteViews busy = new RemoteViews(app.getPackageName(), R.layout.widget_trip);
-        busy.setTextViewText(R.id.widget_footer, "Updating…");
-        for (int id : ids) manager.partiallyUpdateAppWidget(id, busy);
+        if (!quiet) {
+            RemoteViews busy = new RemoteViews(app.getPackageName(), R.layout.widget_trip);
+            busy.setTextViewText(R.id.widget_footer, "Updating…");
+            for (int id : ids) manager.partiallyUpdateAppWidget(id, busy);
+        }
         final PendingResult pending = goAsync();
         new Thread(() -> {
             try {
@@ -114,7 +129,7 @@ public class TripWidget extends AppWidgetProvider {
             }
         }
         if (text == null) {
-            text = "Trains (Rust)\u001e\u001e0\u001e\u001eCouldn't work out the trains: " + loadError;
+            text = "Trains (Rust)\u001e\u001e0\u001e\u001e0\u001eCouldn't work out the trains: " + loadError;
         }
         String[] parts = text.split("\u001e", -1);
         views.setTextViewText(R.id.widget_title, parts.length > 0 ? parts[0] : "Trains (Rust)");
@@ -123,9 +138,15 @@ public class TripWidget extends AppWidgetProvider {
         String warning = parts.length > 3 ? parts[3] : "";
         views.setTextViewText(R.id.widget_warning, warning);
         views.setViewVisibility(R.id.widget_warning, warning.isEmpty() ? View.GONE : View.VISIBLE);
+        long refreshIn = 0;
+        try {
+            refreshIn = parts.length > 4 ? Long.parseLong(parts[4]) : 0;
+        } catch (NumberFormatException ignored) {
+        }
+        scheduleRefresh(context, refreshIn);
         int[] rows = {R.id.widget_row1, R.id.widget_row2, R.id.widget_row3};
         for (int i = 0; i < rows.length; i++) {
-            int p = 4 + i;
+            int p = 5 + i;
             if (p < parts.length) {
                 views.setTextViewText(rows[i], parts[p]);
                 views.setViewVisibility(rows[i], View.VISIBLE);
@@ -134,5 +155,16 @@ public class TripWidget extends AppWidgetProvider {
             }
         }
         return views;
+    }
+
+    /** Redraws the widget in about `seconds` (none when 0), replacing any earlier alarm. */
+    private static void scheduleRefresh(Context context, long seconds) {
+        AlarmManager alarms = (AlarmManager) context.getSystemService(Context.ALARM_SERVICE);
+        if (alarms == null) return;
+        PendingIntent pi = broadcast(context, ACTION_TICK, 3);
+        alarms.cancel(pi);
+        if (seconds > 0) {
+            alarms.setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME, SystemClock.elapsedRealtime() + seconds * 1000L, pi);
+        }
     }
 }

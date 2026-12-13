@@ -12,6 +12,11 @@
 #   zip                put the timetable zip where Settings > Import zip looks
 #   cache              put the ready-made timetable (CACHE) in the app's storage, with a
 #                      note saying it's new and complete so the app doesn't update it
+#   find TEXT          tap the middle of the first thing on screen whose text or description
+#                      contains TEXT (from a uiautomator dump)
+#   hold X Y           press and hold at X, Y in dp from the top of the screen
+#   dragfind X Y TEXT  press and hold what `find` would tap, then drag it to X, Y (dp from the
+#                      top of the screen) and let go
 #   start / stop       start or stop the app
 #   log NAME           the app's log so far
 # Comments start with #.
@@ -34,6 +39,24 @@ echo "app top $TOP px"
 echo "app top $TOP px" >> "$OUT/screen.txt"
 adb shell dumpsys window | tr -d '\r' | grep -E 'type=(statusBars|displayCutout)' | head -6 >> "$OUT/screen.txt"
 y() { awk -v v="$1" -v d="$DENSITY" -v t="$TOP" 'BEGIN { printf "%d", t + v * d / 160 + 0.5 }'; }
+# The middle of the first node whose text or description contains $1, in px ("X Y").
+where() {
+  adb shell uiautomator dump /sdcard/ui.xml > /dev/null 2>&1 < /dev/null
+  adb pull /sdcard/ui.xml "$OUT/find.xml" > /dev/null 2>&1 < /dev/null
+  python3 - "$OUT/find.xml" "$1" <<'PY'
+import re, sys, xml.etree.ElementTree as ET
+want = sys.argv[2].lower()
+try:
+    root = ET.parse(sys.argv[1]).getroot()
+except Exception:
+    sys.exit(0)
+for n in root.iter("node"):
+    if want in (n.get("text", "") + " " + n.get("content-desc", "")).lower():
+        x1, y1, x2, y2 = map(int, re.findall(r"\d+", n.get("bounds", "")))
+        print((x1 + x2) // 2, (y1 + y2) // 2)
+        break
+PY
+}
 n=0
 # Steps come in on descriptor 3, as adb reads standard input and would eat them.
 while IFS= read -r -u 3 line || [ -n "$line" ]; do
@@ -59,6 +82,10 @@ while IFS= read -r -u 3 line || [ -n "$line" ]; do
       printf 'saved=%s\nfirst=2026-01-01\nlast=2027-12-31\nformat=2\ntrams_and_buses=true\n' "$(date +%s)" \
         | adb shell run-as "$PKG" sh -c "'cat > files/timetable_info.txt'"
       adb shell run-as "$PKG" ls -l files < /dev/null ;;
+    find) at=$(where "$*"); echo "  at $at"; [ -n "$at" ] && adb shell input tap $at ;;
+    hold) adb shell input swipe "$(px "$1")" "$(px "$2")" "$(px "$1")" "$(px "$2")" 1500 ;;
+    dragfind) tx=$(px "$1"); ty=$(px "$2"); shift 2; at=$(where "$*"); echo "  at $at"
+      [ -n "$at" ] && adb shell input draganddrop $at "$tx" "$ty" 2500 ;;
     start) adb shell monkey -p "$PKG" -c android.intent.category.LAUNCHER 1 > /dev/null 2>&1 ;;
     stop) adb shell am force-stop "$PKG" ;;
     log) adb logcat -d > "$OUT/$1.log" ;;

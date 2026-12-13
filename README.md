@@ -166,6 +166,12 @@ onto the screen. It shows the next three trips for a saved trip, with live delay
 is set, and the timetable warning when it's out of date. Tap ⇄ to flip the direction and ↻
 to update it; it also updates itself about every 30 minutes.
 
+While you have a trip pinned, the widget follows that trip instead: what to do next (where
+and when to board, or where to get off and the next stop), when it leaves or gets in, and
+where you change after that. From half an hour before it leaves until it arrives, it updates
+about every minute (Android may hold these back a little to save battery). Once the trip is
+over, or you unpin it, the widget goes back to the saved trip.
+
 ## 4. Build it yourself
 
 Desktop check (needs [rustup](https://rustup.rs)):

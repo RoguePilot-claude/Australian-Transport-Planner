@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="widget_description">Next trains for a saved trip</string>
+    <string name="widget_description">Your pinned trip step by step, or the next trains for a saved trip</string>
 
     <style name="WidgetRow">
         <item name="android:layout_width">match_parent</item>
