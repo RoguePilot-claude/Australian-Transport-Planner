@@ -9,7 +9,7 @@ on:
     paths: ["rust/android/emulator/**", ".github/workflows/emulator-test.yml"]
 
 permissions:
-  contents: read
+  contents: write
 
 concurrency:
   group: emulator-test
@@ -87,9 +87,16 @@ jobs:
           OUT=shots APK=rust/target/release/apk/MelbourneTrainPlannerRust.apk ZIP="$RUNNER_TEMP/gtfs.zip" \
             bash rust/android/emulator/run.sh rust/android/emulator/steps.txt
 
+      # Kept on the emulator-shots branch (replaced each run), smaller, so they can be read
+      # through GitHub's API.
       - name: Keep the screenshots and log
         if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: emulator-shots
-          path: shots
+        run: |
+          [ -d shots ] || exit 0
+          cd shots
+          for f in *.png; do [ -f "$f" ] && convert "$f" -resize 50% -quality 80 "${f%.png}.jpg" && rm "$f"; done
+          for f in *.log *.txt; do [ -f "$f" ] && grep -E "trainplanner|AndroidRuntime|FATAL|DEBUG|libc" "$f" | tail -3000 > "$f.tmp" && mv "$f.tmp" "$f"; done
+          git init -q -b emulator-shots
+          git -c user.name="github-actions" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" add -A
+          git -c user.name="github-actions" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" commit -q -m "Emulator screenshots for ${GITHUB_SHA::7}"
+          git push -q -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" emulator-shots

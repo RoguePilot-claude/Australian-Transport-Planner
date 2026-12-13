@@ -1103,6 +1103,12 @@ fn rebuild_pin(app: &Shared) {
     use_live_times(&mut g, c.date);
     let feed = if c.date == local_now().0 { g.live.clone() } else { None };
     let found = g.session.trip(c.date, &c.from, &c.to, c.depart_at, &c.label, feed.as_ref());
+    // The session keeps one day's timetable: put back the plan's day (and its live times),
+    // which the options on screen, their live news and the map's live trains rely on.
+    if let Some(d) = g.plan_date.filter(|d| *d != c.date) {
+        g.session.ensure(d);
+        use_live_times(&mut g, d);
+    }
     // Keep what was found before if the timetable no longer has it (say, a cancelled train).
     if found.is_some() || g.pinned.is_none() {
         g.pinned = found;
