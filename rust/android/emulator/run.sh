@@ -15,6 +15,7 @@
 #   find TEXT          tap the middle of the first thing on screen whose text or description
 #                      contains TEXT (from a uiautomator dump)
 #   hold X Y           press and hold at X, Y in dp from the top of the screen
+#   holdfind X Y TEXT  hold at X, Y (as hold), then tap TEXT (as find); up to 3 tries
 #   drag X1 Y1 X2 Y2   press and hold at X1, Y1, drag to X2, Y2 and let go (dp from the top
 #                      of the screen)
 #   start / stop       start or stop the app
@@ -90,6 +91,10 @@ while IFS= read -r -u 3 line || [ -n "$line" ]; do
       adb shell run-as "$PKG" ls -l files < /dev/null ;;
     find) at=$(where "$*"); echo "  at $at"; [ -n "$at" ] && adb shell input tap $at ;;
     hold) adb shell input swipe "$(px "$1")" "$(px "$2")" "$(px "$1")" "$(px "$2")" 1500 ;;
+    holdfind) hx=$(px "$1"); hy=$(px "$2"); shift 2
+      for try in 1 2 3; do adb shell input swipe "$hx" "$hy" "$hx" "$hy" 1500 < /dev/null; sleep 2
+        at=$(where "$*"); echo "  try $try at $at"; [ -n "$at" ] && { adb shell input tap $at < /dev/null; break; }
+        adb shell input keyevent KEYCODE_BACK < /dev/null; sleep 3; done ;;
     drag) adb shell input draganddrop "$(px "$1")" "$(px "$2")" "$(px "$3")" "$(px "$4")" 2500 ;;
     start) adb shell monkey -p "$PKG" -c android.intent.category.LAUNCHER 1 > /dev/null 2>&1 ;;
     stop) adb shell am force-stop "$PKG" ;;
