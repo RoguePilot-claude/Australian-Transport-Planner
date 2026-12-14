@@ -1,32 +1,13 @@
-# Run 16: tapping the widget while a trip is pinned opens the app on the Current tab, even
-# when another tab was open last. With a saved trip (Westall to Upfield), put the widget on
-# the home screen, pin 08:00 tomorrow in the app, switch to the Trip tab, go home and tap the
-# widget. (Pin notifications need the live API key, so they aren't tried here.)
+# Run 17: the pinned trip's Way back button, and Settings' How to find your API key.
 # Taps in dp (1080 x 2400 at 420 dpi = 411 x 914 dp) from the top of the app, measured from
-# runs 7 to 10; tapabs, hold and drag are from the top of the screen.
+# runs 7 to 16; tapabs is from the top of the screen.
 cache
 file last_trip.txt Westall\tUpfield
 file favourites.txt Westall\tUpfield
 wait 20
-# The widget, from the launcher's widget list.
-key HOME
-wait 10
-holdfind 205 450 Widgets
-wait 3
-find Search
-wait 2
-text Trains
-wait 3
-key BACK
-wait 2
-find Trains (Rust)
-wait 2
-drag 205 449 205 300
-wait 15
-shot widget-trains
-# Pin 08:00 tomorrow in the app.
 start
 wait 40
+# Pin 08:00 tomorrow.
 tap 270 449
 tap 137 449
 text 0800
@@ -43,28 +24,15 @@ swipe 200 750 200 400
 wait 3
 tapabs 78 442
 wait 3
-shot pinned
-# Back to the Trip tab, then home.
-tap 34 27
+# The Current tab, then Way back (between Map and Unpin).
+tap 184 27
 wait 3
-shot trip-tab
-key HOME
-wait 10
-shot widget-pinned
-dump widget-pinned
-# Tap the widget: the app should open on the Current tab.
-find PINNED
-wait 8
-shot opened-from-widget
-dump opened-from-widget
-# Unpin, so the widget's tap opens the app as before.
-tap 154 269
+shot current
+tap 161 269
+wait 15
+shot way-back
+# Settings.
+tap 362 27
 wait 3
-tap 34 27
-wait 2
-key HOME
-wait 10
-find Westall
-wait 8
-shot opened-unpinned
+shot settings
 log app

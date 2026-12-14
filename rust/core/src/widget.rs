@@ -399,8 +399,11 @@ pub fn pinned_news(session: &mut Session, trip: &CurrentTrip, today: Date, now: 
     const DAY: Seconds = 24 * 3600;
     // Seconds after midnight of the trip's day; negative for a day ahead.
     let now_on = now + (today.0 - trip.date.0) * DAY;
+    // Arrived: no news, but look once more when the pin is due to come off, so it's cleared
+    // even with the app closed.
     if now_on >= trip.arrive_at {
-        return PinNews::default();
+        let off = trip.arrive_at + KEEP_AFTER_ARRIVAL - now_on;
+        return PinNews { refresh_in: if off >= 0 { off + 60 } else { 0 }, ..Default::default() };
     }
     let watch_from = trip.depart_at - WATCH_BEFORE;
     if now_on < watch_from {
@@ -641,6 +644,8 @@ mod tests {
         assert_eq!(pinned_news(&mut s, &trip, d.add_days(-1), 23 * 3600, None).refresh_in, 8 * 3600);
         // Over: stop looking.
         assert_eq!(pinned_news(&mut s, &trip, d, 10 * 3600, None), PinNews::default());
+        // Arrived: quiet, and back when the pin comes off half an hour later.
+        assert_eq!(pinned_news(&mut s, &trip, d, 9 * 3600 + 30 * 60, None).refresh_in, 26 * 60 + 60);
         // Watching, nothing to tell without live info or when on time.
         let mut feed = LiveFeed::default();
         let n = pinned_news(&mut s, &trip, d, 7 * 3600 + 30 * 60, Some(&feed));

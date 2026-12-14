@@ -42,6 +42,8 @@ mod widget;
 use location::{Fix, Permission};
 use tiles_store::TileStore;
 
+/// Where to make a free account for the live API key (Settings, How to find your API key).
+const KEY_SITE: &str = "https://opendata.transport.vic.gov.au";
 const GTFS_URL: &str = "https://opendata.transport.vic.gov.au/dataset/3f4e292e-7f8a-4ffe-831f-1953be0fe448/\
 resource/8af7737c-5c9e-4022-aa98-911aa04370a7/download/gtfs.zip";
 const CACHE_FILE: &str = "feed.cache";
@@ -83,8 +85,12 @@ fn android_main(app: slint::android::AndroidApp) {
 
 /// Local date and time from the phone's time zone (bionic's localtime reads it).
 fn local_now() -> (Day, i32) {
+    local_at(unsafe { libc::time(std::ptr::null_mut()) })
+}
+
+/// The local day and seconds after midnight (to the minute) at unix time `t`.
+fn local_at(t: libc::time_t) -> (Day, i32) {
     unsafe {
-        let t = libc::time(std::ptr::null_mut());
         let mut tm: libc::tm = std::mem::zeroed();
         libc::localtime_r(&t, &mut tm);
         let date = Day::from_ymd(tm.tm_year + 1900, (tm.tm_mon + 1) as u32, tm.tm_mday as u32);
@@ -523,6 +529,24 @@ pub fn run(data_dir: PathBuf, external_dir: Option<PathBuf>) -> Result<(), slint
         show_favourites(&ui, &a);
     });
 
+    // The pinned trip's way back: plan it the other way round, as Saved's Way back does.
+    let weak = ui.as_weak();
+    let a = app.clone();
+    ui.on_pin_way_back(move || {
+        let ui = weak.unwrap();
+        let Some(c) = a.lock().unwrap().current.clone() else { return };
+        ui.set_from_text(c.to.into());
+        ui.set_to_text(c.from.into());
+        ui.set_tab(0);
+        ui.set_arrive_by(false);
+        plan(&ui, &a);
+        show_favourites(&ui, &a);
+    });
+    ui.on_open_key_site(|| {
+        if let Err(e) = widget::open_url(KEY_SITE) {
+            log::warn!("open key site: {e}");
+        }
+    });
     let weak = ui.as_weak();
     let a = app.clone();
     ui.on_refresh_live(move || {
@@ -677,7 +701,7 @@ pub fn run(data_dir: PathBuf, external_dir: Option<PathBuf>) -> Result<(), slint
             std::mem::take(&mut g.map_pinned)
         };
         widget::refresh();
-        widget::pin_alerts(false);
+        widget::pin_alerts(false, false);
         ui.set_map_pinned(false);
         if was_on_map {
             a.lock().unwrap().fit_pending = true;
@@ -1098,7 +1122,7 @@ fn pin(ui: &AppWindow, app: &Shared, i: i32) {
         if g.current.as_ref() != Some(&trip) {
             let _ = std::fs::write(g.data_dir.join(CURRENT_FILE), trip.encode());
             widget::refresh();
-            widget::pin_alerts(true);
+            widget::pin_alerts(true, !g.live_key.is_empty());
             g.current = Some(trip);
             g.open_legs.retain(|(k, _)| k != PIN);
             g.pinned = Some(v);
@@ -1166,7 +1190,7 @@ fn show_pin(ui: &AppWindow, app: &Shared) {
     // The trip is over: take the pin off the options too, and off the map.
     if let Some(was_on_map) = dropped {
         widget::refresh();
-        widget::pin_alerts(false);
+        widget::pin_alerts(false, false);
         ui.set_map_pinned(false);
         if was_on_map {
             app.lock().unwrap().fit_pending = true;

@@ -22,7 +22,8 @@ import android.os.SystemClock;
  * (PinNews in the core crate) with the live info, so it only runs when an API key is set.
  * One notification is kept up to date: it makes a sound when the news changes in kind (a new
  * delay, a cancellation, a new alert), not when a delay goes up by a minute, and goes away
- * when the news clears. Tapping it opens the app on the pinned trip.
+ * when the news clears. Tapping it opens the app on the pinned trip. Without an API key it
+ * only wakes once, half an hour after the trip arrives, to take the pin off.
  */
 public class PinAlerts extends BroadcastReceiver {
     private static final String ACTION = "au.trainplanner.rust.PIN_ALERTS";
@@ -82,7 +83,10 @@ public class PinAlerts extends BroadcastReceiver {
         String key = f.length > 1 ? f[1] : "";
         schedule(context, next);
         if (next == 0) {
+            // Nothing more to watch: the trip is over (and its pin may just have come off), so
+            // let the widget go back to the saved trip.
             clear(context);
+            TripWidget.refreshAll(context);
             return;
         }
         if (key.equals("keep")) return;

@@ -5,7 +5,7 @@
 //! [refresh] so the widget redraws when saved trips, settings or the timetable change.
 //! [call_static] is also how the app reaches the timetable job (see update.rs).
 
-use super::{download_live, local_now, CACHE_FILE, CURRENT_FILE, FAVOURITES_FILE, LIVE_KEY_FILE, SETTINGS_FILE, WIDGET_TRIP_FILE};
+use super::{download_live, local_at, local_now, CACHE_FILE, CURRENT_FILE, FAVOURITES_FILE, LIVE_KEY_FILE, SETTINGS_FILE, WIDGET_TRIP_FILE};
 use jni::objects::{JClass, JObject, JString, JValue};
 use jni::sys::{jboolean, jstring};
 use jni::JNIEnv;
@@ -74,10 +74,15 @@ pub fn alerts_text(dir: &Path) -> String {
     let Some(trip) = CurrentTrip::decode(&read(CURRENT_FILE)) else {
         return PinNews::default().encode();
     };
-    if key.is_empty() {
+    let (date, now) = local_now();
+    if drop_ended_pin(dir, &trip, date, now) {
         return PinNews::default().encode();
     }
-    let (date, now) = local_now();
+    if key.is_empty() {
+        // No live news without a key: only come back to take the pin off once it's over.
+        let refresh_in = till_unpin(&trip, date, now);
+        return PinNews { refresh_in, ..Default::default() }.encode();
+    }
     let mut loaded = loaded_session(dir, true);
     let mut empty = Session::default();
     let session = loaded.as_mut().map(|l| &mut l.1).unwrap_or(&mut empty);
@@ -92,6 +97,33 @@ pub fn alerts_text(dir: &Path) -> String {
     };
     log::info!("pin alerts: {:?} {}", news.key, news.title);
     news.encode()
+}
+
+/// Seconds until the pinned `trip` comes off, half an hour after it arrives, plus a minute.
+fn till_unpin(trip: &CurrentTrip, today: trainplanner_core::Date, now: i32) -> i32 {
+    let now_on = now + (today.0 - trip.date.0) * 24 * 3600;
+    (trip.arrive_at + trainplanner_core::current::KEEP_AFTER_ARRIVAL - now_on).max(0) + 60
+}
+
+/// Takes the pin off (deletes its file) once the trip is over, half an hour after it arrives,
+/// so the app and the widget go back to the saved trip even when the app isn't open. A trip
+/// pinned after it was already over is left for the app, which keeps it on purpose.
+fn drop_ended_pin(dir: &Path, trip: &CurrentTrip, today: trainplanner_core::Date, now: i32) -> bool {
+    if trip.is_current(today, now) {
+        return false;
+    }
+    let path = dir.join(CURRENT_FILE);
+    let pinned_at = std::fs::metadata(&path)
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| local_at(d.as_secs() as libc::time_t));
+    let Some((day, secs)) = pinned_at else { return false };
+    if !trip.is_current(day, secs) {
+        return false;
+    }
+    log::info!("pin over, taking it off: {}", trip.summary());
+    std::fs::remove_file(&path).is_ok()
 }
 
 /// Called by PinAlerts.nativeCheck(String dataDir).
@@ -115,7 +147,7 @@ pub fn widget_text(dir: &Path, reverse: bool) -> String {
     let settings = Settings::decode(&read(SETTINGS_FILE));
     let key = read(LIVE_KEY_FILE).trim().to_string();
     let (date, now) = local_now();
-    let pinned = CurrentTrip::decode(&read(CURRENT_FILE)).filter(|c| c.is_current(date, now));
+    let pinned = CurrentTrip::decode(&read(CURRENT_FILE)).filter(|c| !drop_ended_pin(dir, c, date, now) && c.is_current(date, now));
     let wanted = !favs.is_empty() || pinned.is_some();
 
     let mut loaded = loaded_session(dir, wanted);
@@ -179,9 +211,10 @@ pub fn refresh() {
 
 /// Starts watching the pinned trip for delays and alerts (asking to show notifications the
 /// first time, on Android 13 and later), or stops and clears its notification.
-pub fn pin_alerts(on: bool) {
+pub fn pin_alerts(on: bool, ask: bool) {
     let result = if on {
-        call_static("au.trainplanner.rust.PinAlerts", "ask", None).and(call_static("au.trainplanner.rust.PinAlerts", "start", None))
+        let asked = if ask { call_static("au.trainplanner.rust.PinAlerts", "ask", None) } else { Ok(()) };
+        asked.and(call_static("au.trainplanner.rust.PinAlerts", "start", None))
     } else {
         call_static("au.trainplanner.rust.PinAlerts", "stop", None)
     };
@@ -224,6 +257,38 @@ pub fn call_static(class: &str, method: &str, flag: Option<bool>) -> Result<(), 
     result.map_err(|e| e.to_string())
 }
 
+/// Opens `url` in the phone's browser. Does nothing off Android.
+pub fn open_url(url: &str) -> Result<(), String> {
+    let (vm, activity) = (VM.load(Ordering::Relaxed), ACTIVITY.load(Ordering::Relaxed));
+    if vm.is_null() || activity.is_null() {
+        return Ok(());
+    }
+    // SAFETY: both pointers come from the running NativeActivity and live as long as it.
+    let vm = unsafe { jni::JavaVM::from_raw(vm as *mut jni::sys::JavaVM) }.map_err(|e| e.to_string())?;
+    let mut env = vm.attach_current_thread().map_err(|e| e.to_string())?;
+    let activity = unsafe { JObject::from_raw(activity as jni::sys::jobject) };
+    let result = (|| -> jni::errors::Result<()> {
+        let text = env.new_string(url)?;
+        let uri = env
+            .call_static_method("android/net/Uri", "parse", "(Ljava/lang/String;)Landroid/net/Uri;", &[JValue::Object(&text)])?
+            .l()?;
+        let action = env.new_string("android.intent.action.VIEW")?;
+        let intent = env.new_object(
+            "android/content/Intent",
+            "(Ljava/lang/String;Landroid/net/Uri;)V",
+            &[JValue::Object(&action), JValue::Object(&uri)],
+        )?;
+        // FLAG_ACTIVITY_NEW_TASK, since this may run off the UI thread.
+        env.call_method(&intent, "addFlags", "(I)Landroid/content/Intent;", &[JValue::Int(0x1000_0000)])?;
+        env.call_method(&activity, "startActivity", "(Landroid/content/Intent;)V", &[JValue::Object(&intent)])?;
+        Ok(())
+    })();
+    if result.is_err() {
+        let _ = env.exception_clear();
+    }
+    result.map_err(|e| e.to_string())
+}
+
 /// Calls `class.method(Context)` that returns a String, on one of the app's own Java
 /// classes. Empty off Android.
 pub fn call_static_string(class: &str, method: &str) -> Result<String, String> {
@@ -251,4 +316,42 @@ pub fn call_static_string(class: &str, method: &str) -> Result<String, String> {
         let _ = env.exception_clear();
     }
     result.map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    #[test]
+    fn an_ended_pin_comes_off_unless_it_was_pinned_after_it_ended() {
+        let dir = std::env::temp_dir().join(format!("pin-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (today, now) = local_now();
+        // Two days ago, getting in after midnight; pinned two days ago, so then still current.
+        let trip = CurrentTrip {
+            from: "Westall".into(),
+            to: "Upfield".into(),
+            time: 0,
+            date: today.add_days(-2),
+            label: "direct".into(),
+            depart_at: 24 * 3600,
+            arrive_at: 25 * 3600,
+        };
+        let path = dir.join(CURRENT_FILE);
+        let pin = |age: Duration| {
+            std::fs::write(&path, trip.encode()).unwrap();
+            let f = std::fs::File::options().write(true).open(&path).unwrap();
+            f.set_modified(SystemTime::now() - age).unwrap();
+        };
+        pin(Duration::from_secs(2 * 24 * 3600));
+        assert!(drop_ended_pin(&dir, &trip, today, now));
+        assert!(!path.exists());
+        // Pinned just now, after it was over: the app keeps it on purpose.
+        pin(Duration::ZERO);
+        assert!(!drop_ended_pin(&dir, &trip, today, now));
+        assert!(path.exists());
+        assert_eq!(till_unpin(&trip, today.add_days(-2), 23 * 3600), 2 * 3600 + 30 * 60 + 60);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

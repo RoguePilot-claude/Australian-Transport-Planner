@@ -875,6 +875,8 @@ export component AppWindow inherits Window {
     in property <bool> live-key-set;
     in property <bool> live-busy;
     in-out property <bool> key-editing;
+    // Settings: the steps for finding a Transport Victoria API key, shown on a tap.
+    in-out property <bool> key-help;
     in-out property <string> key-text;
     // Settings tab: what each planning setting is set to, in words.
     // The Settings tab's choices, in the order of the core's choice lists, and the chosen one.
@@ -940,6 +942,8 @@ export component AppWindow inherits Window {
     callback refresh-live();
     callback save-key(string);
     callback clear-key();
+    callback open-key-site();
+    callback pin-way-back();
     // Steps a setting to its next choice: 0 change options, 1 change time, 2 walking pace,
     // 3 live updates on or off.
     callback setting-choose(int, int);
@@ -1544,9 +1548,30 @@ export component AppWindow inherits Window {
                         }
                         if !root.key-editing: HorizontalLayout {
                             alignment: start;
+                            spacing: 8px;
                             Button {
                                 text: root.live-key-set ? "Change API key" : "Add API key";
                                 clicked => { root.key-editing = true; }
+                            }
+                            Button {
+                                text: root.key-help ? "Hide help" : "How to find your API key";
+                                clicked => { root.key-help = !root.key-help; }
+                            }
+                        }
+                        if root.key-help: Rectangle {
+                            border-radius: 8px;
+                            background: Palette.alternate-background;
+                            VerticalLayout {
+                                padding: 10px;
+                                spacing: 6px;
+                                Text { text: "The key is free and gives you live delays, cancellations and alerts."; wrap: word-wrap; font-size: 13px; color: Palette.foreground; }
+                                Text { text: "1. Make a free account on Transport Victoria's Open Data site and log in."; wrap: word-wrap; font-size: 13px; color: Palette.foreground; }
+                                Text { text: "2. Open My Account, then Profile, then API tokens, and copy your key."; wrap: word-wrap; font-size: 13px; color: Palette.foreground; }
+                                Text { text: "3. Come back here, tap Add API key and paste it. It's kept on this phone only."; wrap: word-wrap; font-size: 13px; color: Palette.foreground; }
+                                HorizontalLayout {
+                                    alignment: start;
+                                    Button { text: "Open the Open Data site"; clicked => { root.open-key-site(); } }
+                                }
                             }
                         }
                         if root.key-editing: VerticalLayout {
@@ -1652,6 +1677,7 @@ export component AppWindow inherits Window {
                             alignment: start;
                             padding-top: 4px;
                             Button { text: "Map"; clicked => { root.pin-map(); } }
+                            Button { text: "Way back"; enabled: root.ready && root.busy == ""; clicked => { root.pin-way-back(); } }
                             Button { text: "Unpin"; clicked => { root.unpin(); } }
                         }
                     }
