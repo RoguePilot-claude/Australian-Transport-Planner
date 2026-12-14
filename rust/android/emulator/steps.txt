@@ -1,6 +1,7 @@
-# Run 15: the widget's new look, one row per train. With a saved trip (Westall to Upfield), put the widget on the
-# home screen and look at its trains; pin 08:00 tomorrow in the app and look again; flip and
-# unpin.
+# Run 16: tapping the widget while a trip is pinned opens the app on the Current tab, even
+# when another tab was open last. With a saved trip (Westall to Upfield), put the widget on
+# the home screen, pin 08:00 tomorrow in the app, switch to the Trip tab, go home and tap the
+# widget. (Pin notifications need the live API key, so they aren't tried here.)
 # Taps in dp (1080 x 2400 at 420 dpi = 411 x 914 dp) from the top of the app, measured from
 # runs 7 to 10; tapabs, hold and drag are from the top of the screen.
 cache
@@ -20,11 +21,9 @@ key BACK
 wait 2
 find Trains (Rust)
 wait 2
-# The widget's preview, measured from run 11, dragged onto the home screen.
 drag 205 449 205 300
 wait 15
 shot widget-trains
-dump widget-trains
 # Pin 08:00 tomorrow in the app.
 start
 wait 40
@@ -45,20 +44,27 @@ wait 3
 tapabs 78 442
 wait 3
 shot pinned
+# Back to the Trip tab, then home.
+tap 34 27
+wait 3
+shot trip-tab
 key HOME
 wait 10
 shot widget-pinned
 dump widget-pinned
-# Unpin on the Current card, then the widget again, and its way back.
-start
-wait 5
+# Tap the widget: the app should open on the Current tab.
+find PINNED
+wait 8
+shot opened-from-widget
+dump opened-from-widget
+# Unpin, so the widget's tap opens the app as before.
 tap 154 269
 wait 3
+tap 34 27
+wait 2
 key HOME
 wait 10
-shot widget-unpinned
-find Way back
-wait 10
-shot widget-way-back
-dump widget-way-back
+find Westall
+wait 8
+shot opened-unpinned
 log app

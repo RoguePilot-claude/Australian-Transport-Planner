@@ -16,7 +16,8 @@ import android.widget.RemoteViews;
  * Home-screen widget for the Rust app: the trip you've pinned, step by step, while there is
  * one; otherwise the next trains for a saved trip (chosen in Settings, the first by default).
  * Worked out by the app's Rust code with its planning choices and live delays when an API key
- * is set. ⇄ flips a saved trip to the way back, ↻ refreshes, a tap opens the app. Android
+ * is set. ⇄ flips a saved trip to the way back, ↻ refreshes, a tap opens the app (on the
+ * Current tab while a trip is pinned, through OpenPinned). Android
  * refreshes it every 30 minutes at most, so while a pinned trip is close or under way the Rust
  * side asks for a redraw sooner and an alarm (not an exact one) sets it off.
  */
@@ -147,6 +148,12 @@ public class TripWidget extends AppWidgetProvider {
         scheduleRefresh(context, refreshIn);
 
         String kind = part(parts, 5, "message");
+        // A tap opens the app on the pinned trip while there is one.
+        if (kind.equals("pinned")) {
+            Intent pinned = new Intent(context, OpenPinned.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            views.setOnClickPendingIntent(R.id.widget_root,
+                    PendingIntent.getActivity(context, 4, pinned, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE));
+        }
         views.setViewVisibility(R.id.widget_message, kind.equals("message") ? View.VISIBLE : View.GONE);
         views.setViewVisibility(R.id.widget_trains, kind.equals("trains") ? View.VISIBLE : View.GONE);
         views.setViewVisibility(R.id.widget_pinned, kind.equals("pinned") ? View.VISIBLE : View.GONE);

@@ -173,6 +173,19 @@ and when to board, or where to get off and the next stop), when it leaves or get
 where you change after that. From half an hour before it leaves until it arrives, it updates
 about every minute (Android may hold these back a little to save battery). Once the trip is
 over, or you unpin it, the widget goes back to the saved trip.
+Tapping the widget while a trip is pinned opens the app on the **Current** tab, whichever
+tab you had open last.
+
+### Alerts on the pinned trip
+
+With a live API key set, pinning a trip also turns on notifications for it (Android asks
+once whether the app may send them). From an hour before the trip leaves until it arrives,
+the app looks at the live info about every two minutes and sends a notification only when
+something affects your trip: one of its trains running 3 or more minutes late, a train
+cancelled, a change you may miss, or a service alert on its lines or stations. Alerts on
+other lines are left out. The notification is updated as the news changes; it only makes a
+sound when something new happens, not each time a delay grows by a minute, and it goes away
+when the news clears, the trip ends or you unpin it. Tap it to open the trip.
 
 ## 4. Build it yourself
 

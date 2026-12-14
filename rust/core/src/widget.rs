@@ -287,7 +287,9 @@ pub fn pinned_view(session: &mut Session, trip: &CurrentTrip, today: Date, now: 
         LiveState::Loaded(f) if now_on.is_some() => Some(f),
         _ => None,
     };
-    session.set_live(trip.date, live);
+    // The trip as timetabled with the live news laid over it, so a cancelled train shows as
+    // cancelled rather than the trip going missing.
+    session.set_live(trip.date, None);
     let Some(v) = session.trip(trip.date, &trip.from, &trip.to, trip.depart_at, &trip.label, live) else {
         let mut w = WidgetView::message(
             title,
@@ -367,6 +369,112 @@ pub fn pinned_view(session: &mut Session, trip: &CurrentTrip, today: Date, now: 
         can_flip: false,
         warning: String::new(),
         refresh_in,
+    }
+}
+
+/// What a notification about the pinned trip should say: live news on its own trains and
+/// lines only.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct PinNews {
+    /// What the news is about, so a notification makes a sound only when this changes (not
+    /// when a delay goes from 6 to 7 minutes). Empty when there's nothing to tell.
+    pub key: String,
+    pub title: String,
+    pub text: String,
+    /// Seconds until it's worth looking again, 0 once the trip is over.
+    pub refresh_in: Seconds,
+}
+
+/// Delays shorter than this aren't worth a notification.
+pub const NOTIFY_LATE_MIN: i32 = 3;
+/// Live news is watched from this long before the trip leaves until it arrives.
+pub const WATCH_BEFORE: Seconds = 60 * 60;
+/// How often to look while watching.
+pub const WATCH_EVERY: Seconds = 2 * 60;
+
+/// Live news on the pinned `trip` at `now` on `today`, with `feed`: cancelled trains,
+/// changes you may miss, delays of [NOTIFY_LATE_MIN] minutes or more and service alerts on
+/// its lines and stations. Nothing outside the hour before it leaves until it arrives.
+pub fn pinned_news(session: &mut Session, trip: &CurrentTrip, today: Date, now: Seconds, feed: Option<&LiveFeed>) -> PinNews {
+    const DAY: Seconds = 24 * 3600;
+    // Seconds after midnight of the trip's day; negative for a day ahead.
+    let now_on = now + (today.0 - trip.date.0) * DAY;
+    if now_on >= trip.arrive_at {
+        return PinNews::default();
+    }
+    let watch_from = trip.depart_at - WATCH_BEFORE;
+    if now_on < watch_from {
+        return PinNews { refresh_in: watch_from - now_on, ..Default::default() };
+    }
+    let mut news = PinNews { refresh_in: WATCH_EVERY, ..Default::default() };
+    let Some(feed) = feed else { return news };
+    if !session.has_feed() || !(0..=1).contains(&(today.0 - trip.date.0)) {
+        return news;
+    }
+    // The trip as timetabled, with the live news laid over it: planning on live times would
+    // leave out a cancelled train, and the trip with it.
+    session.set_live(trip.date, None);
+    let Some(v) = session.trip(trip.date, &trip.from, &trip.to, trip.depart_at, &trip.label, Some(feed)) else {
+        return news;
+    };
+    // Each train still to come or under way, with its news.
+    let mut lines = Vec::new();
+    let mut key = Vec::new();
+    let mut worst = "";
+    for (i, l) in v.legs.iter().enumerate() {
+        if l.kind == "walk" || now_on >= l.end {
+            continue;
+        }
+        let late_min: i32 = l.live.split_whitespace().find_map(|w| w.parse().ok()).unwrap_or(0);
+        let tell = match l.live_level {
+            LiveLevel::Problem => {
+                worst = if l.live == "Cancelled" { "train cancelled" } else { "you may miss a change" };
+                true
+            }
+            LiveLevel::Late if late_min >= NOTIFY_LATE_MIN => {
+                if worst.is_empty() {
+                    worst = "running late";
+                }
+                key.push(format!("{i}:late{}", late_min / 5));
+                true
+            }
+            _ => false,
+        };
+        if tell {
+            if l.live_level == LiveLevel::Problem {
+                key.push(format!("{i}:{}", l.live));
+            }
+            lines.push(format!("{} from {} at {}: {}", l.what, l.from, clock(l.start), first_sentence(&l.live)));
+        }
+    }
+    if !lines.is_empty() {
+        if let Some(a) = v.live_summary.split(". ").find(|p| p.starts_with("Arrives about")) {
+            lines.push(format!("{a}."));
+        }
+    }
+    for (header, _) in &v.alerts {
+        key.push(format!("alert:{header}"));
+        lines.push(format!("Alert: {header}"));
+        if worst.is_empty() {
+            worst = "service alert";
+        }
+    }
+    if lines.is_empty() {
+        return news;
+    }
+    news.key = key.join("|");
+    news.title = format!("{} → {}: {worst}", trip.from, trip.to);
+    news.text = lines.join("\n");
+    news
+}
+
+impl PinNews {
+    /// As one string for the notification's Java code, split by U+001E: the seconds until the
+    /// next look, the key, the title and the text.
+    pub fn encode(&self) -> String {
+        [self.refresh_in.max(0).to_string(), self.key.clone(), self.title.clone(), self.text.clone()]
+            .map(|s| s.replace('\u{1e}', " "))
+            .join("\u{1e}")
     }
 }
 
@@ -511,5 +619,46 @@ mod tests {
         let gone = CurrentTrip { label: "Nope".into(), ..trip.clone() };
         let w = pinned_view(&mut s, &gone, d, 7 * 3600, LiveState::Off);
         assert!(message(&w).contains("isn't in the timetable"), "{w:?}");
+    }
+
+    #[test]
+    fn pinned_news_only_for_the_trip_and_only_when_worth_it() {
+        let d = Date::from_ymd(2026, 12, 14);
+        let mut s = Session::default();
+        s.set_feed(Arc::new(crate::session::tests::feed()));
+        let trip = CurrentTrip {
+            from: "Westall".into(),
+            to: "Upfield".into(),
+            time: 7 * 3600 + 55 * 60,
+            date: d,
+            label: "Change at Arden, walk to North Melbourne".into(),
+            depart_at: 8 * 3600,
+            arrive_at: 9 * 3600 + 26 * 60,
+        };
+        // Too early: look again an hour before it leaves. The day before too.
+        let n = pinned_news(&mut s, &trip, d, 6 * 3600, None);
+        assert_eq!((n.key.as_str(), n.refresh_in), ("", 3600));
+        assert_eq!(pinned_news(&mut s, &trip, d.add_days(-1), 23 * 3600, None).refresh_in, 8 * 3600);
+        // Over: stop looking.
+        assert_eq!(pinned_news(&mut s, &trip, d, 10 * 3600, None), PinNews::default());
+        // Watching, nothing to tell without live info or when on time.
+        let mut feed = LiveFeed::default();
+        let n = pinned_news(&mut s, &trip, d, 7 * 3600 + 30 * 60, Some(&feed));
+        assert_eq!((n.key.as_str(), n.refresh_in), ("", WATCH_EVERY), "{n:?}");
+        // A small delay isn't worth it; a bigger one is.
+        feed.delays.insert("u1".into(), crate::live::TripDelay { next: Some(120), ..Default::default() });
+        assert_eq!(pinned_news(&mut s, &trip, d, 7 * 3600 + 30 * 60, Some(&feed)).key, "");
+        feed.delays.insert("u1".into(), crate::live::TripDelay { next: Some(6 * 60), ..Default::default() });
+        let late = pinned_news(&mut s, &trip, d, 7 * 3600 + 30 * 60, Some(&feed));
+        println!("{late:#?}");
+        assert!(!late.key.is_empty() && late.title == "Westall → Upfield: running late", "{late:?}");
+        assert!(late.text.contains("6 min late"), "{late:?}");
+        // A minute more is the same news (no new sound); cancelled is new.
+        feed.delays.insert("u1".into(), crate::live::TripDelay { next: Some(7 * 60), ..Default::default() });
+        assert_eq!(pinned_news(&mut s, &trip, d, 7 * 3600 + 30 * 60, Some(&feed)).key, late.key);
+        feed.cancelled.insert("u1".into());
+        let gone = pinned_news(&mut s, &trip, d, 7 * 3600 + 30 * 60, Some(&feed));
+        assert!(gone.key != late.key && gone.title.ends_with("train cancelled"), "{gone:?}");
+        assert_eq!(gone.encode().split('\u{1e}').count(), 4);
     }
 }

@@ -19,7 +19,7 @@ use trainplanner_core::live::LiveFeed;
 use trainplanner_core::{favourites, freshness};
 use trainplanner_core::session::Session;
 use trainplanner_core::settings::Settings;
-use trainplanner_core::widget::{pinned_view, widget_view, LiveState};
+use trainplanner_core::widget::{pinned_news, pinned_view, widget_view, LiveState, PinNews, WATCH_EVERY};
 use trainplanner_core::Feed;
 
 /// The timetable loaded for the widget, kept while the app's process lives, with the time
@@ -43,6 +43,68 @@ fn live_info(key: &str) -> Result<LiveFeed, ()> {
     Ok(feed)
 }
 
+/// The timetable for the widget and the pinned trip's alerts, loaded when `wanted` and the
+/// saved timetable is newer than the one kept. None when there's no timetable.
+fn loaded_session(dir: &Path, wanted: bool) -> std::sync::MutexGuard<'static, Option<(SystemTime, Session)>> {
+    let mut loaded = LOADED.lock().unwrap_or_else(|e| e.into_inner());
+    let cache = dir.join(CACHE_FILE);
+    let stamp = std::fs::metadata(&cache).and_then(|m| m.modified()).ok();
+    if stamp.is_none() {
+        *loaded = None;
+    } else if wanted && loaded.as_ref().map(|l| l.0) != stamp {
+        *loaded = None;
+        match Feed::load_cache(&cache) {
+            Ok(feed) => {
+                let mut s = Session::default();
+                s.set_feed(Arc::new(feed));
+                *loaded = stamp.map(|t| (t, s));
+            }
+            Err(e) => log::warn!("widget: couldn't load the timetable: {e}"),
+        }
+    }
+    loaded
+}
+
+/// What a notification about the pinned trip should say now, encoded as
+/// [trainplanner_core::widget::PinNews::encode] describes. The key is "keep" when the live
+/// info didn't load, so a notification already showing stays as it is.
+pub fn alerts_text(dir: &Path) -> String {
+    let read = |name: &str| std::fs::read_to_string(dir.join(name)).unwrap_or_default();
+    let key = read(LIVE_KEY_FILE).trim().to_string();
+    let Some(trip) = CurrentTrip::decode(&read(CURRENT_FILE)) else {
+        return PinNews::default().encode();
+    };
+    if key.is_empty() {
+        return PinNews::default().encode();
+    }
+    let (date, now) = local_now();
+    let mut loaded = loaded_session(dir, true);
+    let mut empty = Session::default();
+    let session = loaded.as_mut().map(|l| &mut l.1).unwrap_or(&mut empty);
+    session.set_settings(Settings::decode(&read(SETTINGS_FILE)));
+    let when = pinned_news(session, &trip, date, now, None);
+    if when.refresh_in != WATCH_EVERY {
+        return when.encode();
+    }
+    let news = match live_info(&key) {
+        Ok(feed) => pinned_news(session, &trip, date, now, Some(&feed)),
+        Err(()) => PinNews { key: "keep".into(), ..when },
+    };
+    log::info!("pin alerts: {:?} {}", news.key, news.title);
+    news.encode()
+}
+
+/// Called by PinAlerts.nativeCheck(String dataDir).
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_au_trainplanner_rust_PinAlerts_nativeCheck<'l>(mut env: JNIEnv<'l>, _class: JClass<'l>, dir: JString<'l>) -> jstring {
+    let dir: String = match env.get_string(&dir) {
+        Ok(s) => s.into(),
+        Err(_) => return std::ptr::null_mut(),
+    };
+    let text = std::panic::catch_unwind(|| alerts_text(Path::new(&dir))).unwrap_or_else(|_| PinNews::default().encode());
+    env.new_string(text).map(|s| s.into_raw()).unwrap_or(std::ptr::null_mut())
+}
+
 /// The widget's lines for the pinned trip while there is one, else for the saved trip it shows
 /// (the way back when `reverse`), encoded as [trainplanner_core::widget::WidgetView::encode]
 /// describes.
@@ -56,25 +118,9 @@ pub fn widget_text(dir: &Path, reverse: bool) -> String {
     let pinned = CurrentTrip::decode(&read(CURRENT_FILE)).filter(|c| c.is_current(date, now));
     let wanted = !favs.is_empty() || pinned.is_some();
 
-    let mut loaded = LOADED.lock().unwrap_or_else(|e| e.into_inner());
-    let cache = dir.join(CACHE_FILE);
-    let stamp = std::fs::metadata(&cache).and_then(|m| m.modified()).ok();
-    if wanted && stamp.is_some() && loaded.as_ref().map(|l| l.0) != stamp {
-        *loaded = None;
-        match Feed::load_cache(&cache) {
-            Ok(feed) => {
-                let mut s = Session::default();
-                s.set_feed(Arc::new(feed));
-                *loaded = stamp.map(|t| (t, s));
-            }
-            Err(e) => log::warn!("widget: couldn't load the timetable: {e}"),
-        }
-    }
+    let mut loaded = loaded_session(dir, wanted);
     let mut empty = Session::default();
-    let session = match loaded.as_mut() {
-        Some(l) if stamp.is_some() => &mut l.1,
-        _ => &mut empty,
-    };
+    let session = loaded.as_mut().map(|l| &mut l.1).unwrap_or(&mut empty);
     session.set_settings(settings);
     // Live info is only for today's trains (or a pinned trip from yesterday past midnight).
     let live_wanted = match &pinned {
@@ -128,6 +174,19 @@ pub fn set_java(vm: *mut c_void, activity: *mut c_void) {
 pub fn refresh() {
     if let Err(e) = call_static("au.trainplanner.rust.TripWidget", "refreshAll", None) {
         log::warn!("widget refresh: {e}");
+    }
+}
+
+/// Starts watching the pinned trip for delays and alerts (asking to show notifications the
+/// first time, on Android 13 and later), or stops and clears its notification.
+pub fn pin_alerts(on: bool) {
+    let result = if on {
+        call_static("au.trainplanner.rust.PinAlerts", "ask", None).and(call_static("au.trainplanner.rust.PinAlerts", "start", None))
+    } else {
+        call_static("au.trainplanner.rust.PinAlerts", "stop", None)
+    };
+    if let Err(e) = result {
+        log::warn!("pin alerts: {e}");
     }
 }
 

@@ -1,7 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- The Rust app's manifest. build-apk.sh fills in the version from the APK cargo-apk built,
      so the app still updates in place. The activity matches what cargo-apk writes; the
-     receiver is the home-screen widget (java/au/trainplanner/rust/TripWidget.java) and the
+     receiver is the home-screen widget (java/au/trainplanner/rust/TripWidget.java), PinAlerts
+     sends notifications about the pinned trip, OpenPinned opens the app on it, and the
      service updates the timetable about weekly (TimetableJob.java). -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="au.trainplanner.rust"
@@ -16,6 +17,8 @@
     <!-- "Near me" and "Pick on map": asked for the first time either is used, never in the background. -->
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <!-- Delays and alerts on the pinned trip (PinAlerts.java): asked when you first pin a trip. -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
     <application
         android:hasCode="true"
@@ -42,6 +45,19 @@
                 android:name="android.appwidget.provider"
                 android:resource="@xml/trip_widget_info" />
         </receiver>
+
+        <!-- Opens the app on the pinned trip, from the widget or a notification. -->
+        <activity
+            android:name=".OpenPinned"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:noHistory="true"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+
+        <receiver
+            android:name=".PinAlerts"
+            android:exported="false" />
 
         <service
             android:name=".TimetableJob"

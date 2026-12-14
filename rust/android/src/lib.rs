@@ -53,6 +53,8 @@ const SETTINGS_FILE: &str = "settings.txt";
 const RECENT_FILE: &str = "recent_stations.txt";
 /// The trip pinned on the Current tab, to follow it after the app closes.
 const CURRENT_FILE: &str = "current_trip.txt";
+/// Left by OpenPinned.java when the widget or a notification was tapped for the pinned trip.
+const OPEN_PINNED_FILE: &str = "open_pinned";
 /// Stands for the pinned trip where open legs are keyed by option name.
 const PIN: &str = "\u{1}pinned";
 /// Whether the app has asked for location ("asked") and whether "Not now" was tapped ("later").
@@ -298,6 +300,13 @@ pub fn run(data_dir: PathBuf, external_dir: Option<PathBuf>) -> Result<(), slint
     }
     show_timetable(&ui, &app);
     show_pin(&ui, &app);
+    // Keep watching a pinned trip for delays and alerts (the watch stops when the phone
+    // restarts or the trip is over).
+    if app.lock().unwrap().current.is_some() {
+        if let Err(e) = widget::call_static("au.trainplanner.rust.PinAlerts", "start", None) {
+            log::warn!("pin alerts: {e}");
+        }
+    }
 
     let weak = ui.as_weak();
     let a = app.clone();
@@ -668,6 +677,7 @@ pub fn run(data_dir: PathBuf, external_dir: Option<PathBuf>) -> Result<(), slint
             std::mem::take(&mut g.map_pinned)
         };
         widget::refresh();
+        widget::pin_alerts(false);
         ui.set_map_pinned(false);
         if was_on_map {
             a.lock().unwrap().fit_pending = true;
@@ -946,7 +956,8 @@ pub fn run(data_dir: PathBuf, external_dir: Option<PathBuf>) -> Result<(), slint
         ui.set_tab(0);
     });
 
-    // Every second: the blue dot follows you while the Map tab is open, and the card asking
+    // Every second: the Current tab opens when the widget or a notification was tapped for
+    // the pinned trip, the blue dot follows you while the Map tab is open, and the card asking
     // for location shows when it should.
     let loc_timer = slint::Timer::default();
     {
@@ -954,6 +965,7 @@ pub fn run(data_dir: PathBuf, external_dir: Option<PathBuf>) -> Result<(), slint
         let a = app.clone();
         loc_timer.start(slint::TimerMode::Repeated, Duration::from_secs(1), move || {
             if let Some(ui) = weak.upgrade() {
+                open_pinned_if_asked(&ui, &a);
                 location_tick(&ui, &a);
             }
         });
@@ -1086,6 +1098,7 @@ fn pin(ui: &AppWindow, app: &Shared, i: i32) {
         if g.current.as_ref() != Some(&trip) {
             let _ = std::fs::write(g.data_dir.join(CURRENT_FILE), trip.encode());
             widget::refresh();
+            widget::pin_alerts(true);
             g.current = Some(trip);
             g.open_legs.retain(|(k, _)| k != PIN);
             g.pinned = Some(v);
@@ -1153,6 +1166,7 @@ fn show_pin(ui: &AppWindow, app: &Shared) {
     // The trip is over: take the pin off the options too, and off the map.
     if let Some(was_on_map) = dropped {
         widget::refresh();
+        widget::pin_alerts(false);
         ui.set_map_pinned(false);
         if was_on_map {
             app.lock().unwrap().fit_pending = true;
@@ -2037,6 +2051,20 @@ fn set_me(ui: &AppWindow, me: Option<(LatLon, f64)>, view: &View) {
 /// Called every second and when the tab changes. While the Map tab is open: once location
 /// is allowed, keeps the position fresh and moves the blue dot when it changes; otherwise
 /// shows the card asking for it (unless "Not now" was tapped). Stops following elsewhere.
+/// Opens the Current tab when OpenPinned.java left word that the widget or a notification
+/// about the pinned trip was tapped.
+fn open_pinned_if_asked(ui: &AppWindow, app: &Shared) {
+    let flag = app.lock().unwrap().data_dir.join(OPEN_PINNED_FILE);
+    if std::fs::remove_file(&flag).is_err() {
+        return;
+    }
+    log::info!("open pinned: {}", app.lock().unwrap().current.is_some());
+    if app.lock().unwrap().current.is_some() {
+        show_pin(ui, app);
+        ui.set_tab(4);
+    }
+}
+
 fn location_tick(ui: &AppWindow, app: &Shared) {
     let on_map = ui.get_tab() == 1;
     let mut g = app.lock().unwrap();
