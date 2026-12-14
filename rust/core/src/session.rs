@@ -272,6 +272,31 @@ impl Session {
         Some(v)
     }
 
+    /// The pinned trip, with `feed`'s news laid over it: its trains as timetabled first, so a
+    /// cancelled one shows as cancelled; else as planned on live times, for a trip pinned
+    /// from a plan on live times (its first train running late, or a way round a cancelled
+    /// one); else, without live info, a train with its name that was timetabled a little
+    /// earlier. The session is left without live times.
+    pub fn find_pinned(&mut self, date: Date, from: &str, to: &str, depart_at: Seconds, label: &str, feed: Option<&LiveFeed>) -> Option<OptionView> {
+        const SAME: Seconds = 60;
+        self.set_live(date, None);
+        let timetabled = self.trip(date, from, to, depart_at, label, feed);
+        if timetabled.as_ref().is_some_and(|v| (v.depart_at - depart_at).abs() <= SAME) {
+            return timetabled;
+        }
+        if let Some(f) = feed {
+            self.set_live(date, Some(f));
+            let live = self.trip(date, from, to, depart_at, label, feed);
+            self.set_live(date, None);
+            if live.as_ref().is_some_and(|v| (v.depart_at - depart_at).abs() <= SAME) {
+                return live;
+            }
+        }
+        // Up to 20 minutes late: the train timetabled before the time it was pinned at.
+        let earlier = self.trip(date, from, to, depart_at - 20 * 60, label, feed).filter(|v| v.depart_at <= depart_at);
+        [earlier, timetabled].into_iter().flatten().min_by_key(|v| (v.depart_at - depart_at).abs())
+    }
+
     #[allow(clippy::type_complexity)]
     fn build(
         &mut self,

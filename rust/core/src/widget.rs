@@ -324,8 +324,7 @@ pub fn pinned_view(session: &mut Session, trip: &CurrentTrip, today: Date, now: 
     };
     // The trip as timetabled with the live news laid over it, so a cancelled train shows as
     // cancelled rather than the trip going missing.
-    session.set_live(trip.date, None);
-    let Some(v) = session.trip(trip.date, &trip.from, &trip.to, trip.depart_at, &trip.label, live) else {
+    let Some(v) = session.find_pinned(trip.date, &trip.from, &trip.to, trip.depart_at, &trip.label, live) else {
         let mut w = WidgetView::message(
             title,
             &format!("{} isn't in the timetable any more. Open the app to plan it again.", trip.summary()),
@@ -452,8 +451,7 @@ pub fn pinned_news(session: &mut Session, trip: &CurrentTrip, today: Date, now: 
     }
     // The trip as timetabled, with the live news laid over it: planning on live times would
     // leave out a cancelled train, and the trip with it.
-    session.set_live(trip.date, None);
-    let Some(v) = session.trip(trip.date, &trip.from, &trip.to, trip.depart_at, &trip.label, Some(feed)) else {
+    let Some(v) = session.find_pinned(trip.date, &trip.from, &trip.to, trip.depart_at, &trip.label, Some(feed)) else {
         return news;
     };
     // Each train still to come or under way, with its news.
@@ -659,6 +657,11 @@ mod tests {
         assert!(c.step.starts_with("Board at Westall"), "{w:?}");
         assert_eq!(c.badge, "Tomorrow");
         assert_eq!(w.refresh_in, 0);
+        // Pinned from a plan on live times, its first train running 4 minutes late: the
+        // widget still finds that train, not the next one or none.
+        let late = CurrentTrip { depart_at: 8 * 3600 + 4 * 60, ..trip.clone() };
+        let w = pinned_view(&mut s, &late, d, 7 * 3600, LiveState::Off);
+        assert!(card(&w).times.starts_with("08:00 → 09:26 · "), "{w:?}");
         // A trip the timetable no longer has.
         let gone = CurrentTrip { label: "Nope".into(), ..trip.clone() };
         let w = pinned_view(&mut s, &gone, d, 7 * 3600, LiveState::Off);

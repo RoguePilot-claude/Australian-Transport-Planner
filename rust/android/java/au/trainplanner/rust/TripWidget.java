@@ -85,6 +85,9 @@ public class TripWidget extends AppWidgetProvider {
         refresh(context, ids, false);
     }
 
+    /** Counts redraws, so one that finishes late doesn't cover a newer one. */
+    private static final java.util.concurrent.atomic.AtomicInteger DRAWS = new java.util.concurrent.atomic.AtomicInteger();
+
     private void refresh(Context context, int[] ids, boolean quiet) {
         if (ids.length == 0) return;
         final Context app = context.getApplicationContext();
@@ -96,10 +99,15 @@ public class TripWidget extends AppWidgetProvider {
             for (int id : ids) manager.partiallyUpdateAppWidget(id, busy);
         }
         final PendingResult pending = goAsync();
+        final int mine = DRAWS.incrementAndGet();
         new Thread(() -> {
             try {
                 RemoteViews views = build(app);
-                for (int id : ids) manager.updateAppWidget(id, views);
+                // A newer redraw (say, a trip just pinned) started meanwhile: let it win.
+                synchronized (DRAWS) {
+                    if (mine != DRAWS.get()) return;
+                    for (int id : ids) manager.updateAppWidget(id, views);
+                }
             } finally {
                 pending.finish();
             }
