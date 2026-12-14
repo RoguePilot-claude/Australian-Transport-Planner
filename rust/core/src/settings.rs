@@ -65,23 +65,44 @@ pub struct Settings {
     pub street_map: bool,
     /// Show service alerts that are only about car parks.
     pub car_park_alerts: bool,
+    /// From this hour (0 = never) the widget and the trip the app opens with go the way
+    /// back: a saved Westall to Upfield shows Upfield to Westall in the afternoon.
+    pub way_back_from: i32,
 }
+
+/// Hours [Settings::way_back_from] can take (0 = never).
+pub const WAY_BACK_CHOICES: [i32; 6] = [0, 11, 12, 13, 14, 15];
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { cutoff_minutes: 30, extra_change_minutes: 0, walk_percent: 100, live_auto: true, modes: Modes::All, auto_update: true, street_map: true, car_park_alerts: true }
+        Settings { cutoff_minutes: 30, extra_change_minutes: 0, walk_percent: 100, live_auto: true, modes: Modes::All, auto_update: true, street_map: true, car_park_alerts: true, way_back_from: 0 }
     }
 }
 
 impl Settings {
     /// Whether planning needs a changed copy of the timetable.
+    /// Whether saved trips go the way back at `now` (seconds after midnight).
+    pub fn way_back_at(&self, now: Seconds) -> bool {
+        self.way_back_from > 0 && now.rem_euclid(24 * 3600) >= self.way_back_from * 3600
+    }
+
+    /// When the way the saved trips go last switched (seconds after midnight): midnight, or
+    /// [Settings::way_back_from] once it's past.
+    pub fn way_switched_at(&self, now: Seconds) -> Seconds {
+        if self.way_back_at(now) {
+            self.way_back_from * 3600
+        } else {
+            0
+        }
+    }
+
     pub fn changes_timetable(&self) -> bool {
         self.extra_change_minutes != 0 || self.walk_percent != 100
     }
 
     pub fn encode(&self) -> String {
         format!(
-            "cutoff_minutes={}\nextra_change_minutes={}\nwalk_percent={}\nlive_auto={}\nmodes={}\nauto_update={}\nstreet_map={}\ncar_park_alerts={}\n",
+            "cutoff_minutes={}\nextra_change_minutes={}\nwalk_percent={}\nlive_auto={}\nmodes={}\nauto_update={}\nstreet_map={}\ncar_park_alerts={}\nway_back_from={}\n",
             self.cutoff_minutes,
             self.extra_change_minutes,
             self.walk_percent,
@@ -89,7 +110,8 @@ impl Settings {
             self.modes.key(),
             self.auto_update,
             self.street_map,
-            self.car_park_alerts
+            self.car_park_alerts,
+            self.way_back_from
         )
     }
 
@@ -108,6 +130,7 @@ impl Settings {
                 ("live_auto", _) if v == "true" || v == "false" => s.live_auto = v == "true",
                 ("auto_update", _) if v == "true" || v == "false" => s.auto_update = v == "true",
                 ("street_map", _) if v == "true" || v == "false" => s.street_map = v == "true",
+                ("way_back_from", Some(n)) if WAY_BACK_CHOICES.contains(&n) => s.way_back_from = n,
                 ("car_park_alerts", _) if v == "true" || v == "false" => s.car_park_alerts = v == "true",
                 ("modes", _) => {
                     if let Some(m) = Modes::CHOICES.into_iter().find(|m| m.key() == v) {
@@ -171,8 +194,12 @@ mod tests {
             auto_update: false,
             street_map: false,
             car_park_alerts: false,
+            way_back_from: 12,
         };
         assert_eq!(Settings::decode(&s.encode()), s);
+        assert!(!s.way_back_at(11 * 3600 + 59 * 60) && s.way_back_at(12 * 3600) && s.way_back_at(23 * 3600));
+        assert_eq!((s.way_switched_at(9 * 3600), s.way_switched_at(15 * 3600)), (0, 12 * 3600));
+        assert!(!Settings::default().way_back_at(20 * 3600));
         assert_eq!(Settings::decode(""), Settings::default());
         let odd = Settings::decode("cutoff_minutes=7\nwalk_percent=abc\nlive_auto=maybe\nother=1\nextra_change_minutes=2\nmodes=boats");
         assert_eq!(odd, Settings { extra_change_minutes: 2, ..Settings::default() });

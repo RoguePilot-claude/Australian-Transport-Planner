@@ -1,81 +1,30 @@
-# Run 20 (as run 19, with the rows' heights fixed and the chips' taps lower): the three layouts to try. Pin 08:00 tomorrow in the classic layout (coordinates
-# from runs 7 to 18), then restart in each layout from layout.txt and look around. tap is in
-# dp from the top of the app, tapabs from the top of the screen (411 x 914 dp).
+# Run 21: the clock dial for the time, the map's Me, Train and Trip buttons, and the new
+# settings. Layout 0 (tabs on top). tap is in dp from the top of the app, tapabs from the top
+# of the screen (411 x 914 dp).
 cache
 file last_trip.txt Westall\tUpfield
 file favourites.txt Westall\tUpfield
+file layout.txt 0
 wait 10
 start
 wait 40
-tap 362 27
-wait 3
-shot l0-settings
-tap 34 27
-wait 2
-tap 270 449
 tap 137 449
-text 0800
-tap 166 502
+wait 3
+shot dial
+tap 205 560
+wait 2
+shot dial-tapped
 key BACK
-wait 1
+wait 2
 tap 199 621
 wait 15
-swipe 200 750 200 400
+tap 123 27
+wait 6
+shot map
+tap 362 27
+wait 2
+swipe 200 750 200 250
 wait 1
-swipe 200 750 200 400
-wait 1
-swipe 200 750 200 400
-wait 3
-tapabs 78 442
-wait 3
-shot l0-pinned
-stop
-# Layout 1: tabs at the bottom.
-file layout.txt 1
+swipe 200 750 200 250
 wait 2
-start
-wait 40
-shot l1-trip
-tap 199 565
-wait 15
-shot l1-results
-tapabs 123 846
-wait 3
-shot l1-now
-tapabs 205 846
-wait 5
-shot l1-map
-stop
-# Layout 2: map first, chips under it.
-file layout.txt 2
-wait 2
-start
-wait 40
-shot l2-start
-tapabs 126 463
-wait 3
-shot l2-now
-tapabs 284 463
-wait 5
-shot l2-map-up
-tapabs 284 870
-wait 3
-shot l2-map-down
-log l2
-stop
-# Layout 3: one home screen.
-file layout.txt 3
-wait 2
-start
-wait 45
-shot l3-home
-swipe 200 700 200 400
-wait 2
-shot l3-home-scrolled
-tapabs 370 50
-wait 3
-shot l3-settings
-key BACK
-wait 3
-shot l3-back
-log app
+shot settings

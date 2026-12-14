@@ -101,6 +101,9 @@ impl Default for Session {
     }
 }
 
+/// A live train: lat, lon, and whether it's one of the trip's own.
+pub type LiveTrain = (f64, f64, bool);
+
 impl Session {
     pub fn set_feed(&mut self, feed: Arc<Feed>) {
         self.shapes = Some(Arc::new(TrackShapes::new(&feed.shapes)));
@@ -261,16 +264,24 @@ impl Session {
     /// before, such as the one pinned), with live news laid over it when `feed` is given.
     /// Leaves the last plan alone.
     pub fn trip(&mut self, date: Date, from: &str, to: &str, depart_at: Seconds, label: &str, feed: Option<&LiveFeed>) -> Option<OptionView> {
+        self.trip_and_trains(date, from, to, depart_at, label, feed).map(|t| t.0)
+    }
+
+    /// [Session::trip], with where the feed's trains on its lines are now (lat, lon, and
+    /// whether it's one of the trip's own), as [Session::live_trains] gives them.
+    pub fn trip_and_trains(&mut self, date: Date, from: &str, to: &str, depart_at: Seconds, label: &str, feed: Option<&LiveFeed>) -> Option<(OptionView, Vec<LiveTrain>)> {
         // Every option, however slow, so the one wanted isn't cut.
         let (views, journeys, times_live) = self.build(date, from, to, depart_at, false, 24 * 60).ok()?;
         let i = views.iter().position(|v| v.has_journey && v.label == label)?;
         let mut v = views.into_iter().nth(i)?;
+        let mut trains = Vec::new();
         if let (Some(feed), Some(j)) = (feed, journeys.get(i).cloned().flatten()) {
             let car_parks = self.settings.car_park_alerts;
             let (tt, _) = self.plan_tt(date)?;
             lay_live(&mut v, &j, tt, feed, times_live, car_parks);
+            trains = trains_for(&j, tt, feed).into_iter().map(|(t, own)| (t.lat, t.lon, own)).collect();
         }
-        Some(v)
+        Some((v, trains))
     }
 
     /// The pinned trip, with `feed`'s news laid over it: its trains as timetabled first, so a
@@ -279,23 +290,30 @@ impl Session {
     /// one); else, without live info, a train with its name that was timetabled a little
     /// earlier. The session is left without live times.
     pub fn find_pinned(&mut self, date: Date, from: &str, to: &str, depart_at: Seconds, label: &str, feed: Option<&LiveFeed>) -> Option<OptionView> {
+        self.find_pinned_with_trains(date, from, to, depart_at, label, feed).map(|t| t.0)
+    }
+
+    /// [Session::find_pinned], with the live trains on its lines as [Session::trip_and_trains]
+    /// gives them.
+    pub fn find_pinned_with_trains(&mut self, date: Date, from: &str, to: &str, depart_at: Seconds, label: &str, feed: Option<&LiveFeed>) -> Option<(OptionView, Vec<LiveTrain>)> {
         const SAME: Seconds = 60;
+        let near = |t: &Option<(OptionView, Vec<LiveTrain>)>| t.as_ref().is_some_and(|t| (t.0.depart_at - depart_at).abs() <= SAME);
         self.set_live(date, None);
-        let timetabled = self.trip(date, from, to, depart_at, label, feed);
-        if timetabled.as_ref().is_some_and(|v| (v.depart_at - depart_at).abs() <= SAME) {
+        let timetabled = self.trip_and_trains(date, from, to, depart_at, label, feed);
+        if near(&timetabled) {
             return timetabled;
         }
         if let Some(f) = feed {
             self.set_live(date, Some(f));
-            let live = self.trip(date, from, to, depart_at, label, feed);
+            let live = self.trip_and_trains(date, from, to, depart_at, label, feed);
             self.set_live(date, None);
-            if live.as_ref().is_some_and(|v| (v.depart_at - depart_at).abs() <= SAME) {
+            if near(&live) {
                 return live;
             }
         }
         // Up to 20 minutes late: the train timetabled before the time it was pinned at.
-        let earlier = self.trip(date, from, to, depart_at - 20 * 60, label, feed).filter(|v| v.depart_at <= depart_at);
-        [earlier, timetabled].into_iter().flatten().min_by_key(|v| (v.depart_at - depart_at).abs())
+        let earlier = self.trip_and_trains(date, from, to, depart_at - 20 * 60, label, feed).filter(|t| t.0.depart_at <= depart_at);
+        [earlier, timetabled].into_iter().flatten().min_by_key(|t| (t.0.depart_at - depart_at).abs())
     }
 
     #[allow(clippy::type_complexity)]

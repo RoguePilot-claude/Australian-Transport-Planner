@@ -27,9 +27,9 @@ use trainplanner_core::tiles::{self, TileKey};
 use trainplanner_core::current::CurrentTrip;
 use trainplanner_core::freshness::{self, TimetableInfo};
 use trainplanner_core::recent;
-use trainplanner_core::settings::{Modes, Settings, CUTOFF_CHOICES, EXTRA_CHANGE_CHOICES, WALK_CHOICES};
+use trainplanner_core::settings::{Modes, Settings, CUTOFF_CHOICES, EXTRA_CHANGE_CHOICES, WALK_CHOICES, WAY_BACK_CHOICES};
 use trainplanner_core::session::{OptionView, Session};
-use trainplanner_core::{clock, entered_time, time_entry, Date as Day, Feed};
+use trainplanner_core::{clock, entered_time, parse_clock, time_entry, Date as Day, Feed};
 use std::collections::HashSet;
 
 slint::include_modules!();
@@ -134,6 +134,9 @@ struct App {
     /// when today), and whether the Map tab shows it rather than the selected option.
     current: Option<CurrentTrip>,
     pinned: Option<OptionView>,
+    /// Live trains on the pinned trip's lines (lat, lon, whether it's the trip's own), from
+    /// the last live info.
+    pin_trains: Vec<(f64, f64, bool)>,
     map_pinned: bool,
     /// The legs whose stops are opened: (option name, or PIN for the pinned trip; leg).
     open_legs: HashSet<(String, usize)>,
@@ -217,6 +220,19 @@ pub fn run(data_dir: PathBuf, external_dir: Option<PathBuf>) -> Result<(), slint
         ui.set_tab(5);
     }
     if let Some((f, t)) = read(LAST_TRIP_FILE).trim().split_once('\t') {
+        // The widget's saved trip opens the way it goes at this time of day, when set.
+        let choice = read(WIDGET_TRIP_FILE).trim().parse::<usize>().unwrap_or(0);
+        let saved = favs.get(choice).filter(|v| (v.from == f && v.to == t) || (v.from == t && v.to == f));
+        let (f, t) = match saved {
+            Some(v) if settings.way_back_from > 0 => {
+                if settings.way_back_at(local_now().1) {
+                    (v.to.as_str(), v.from.as_str())
+                } else {
+                    (v.from.as_str(), v.to.as_str())
+                }
+            }
+            _ => (f, t),
+        };
         ui.set_from_text(f.into());
         ui.set_to_text(t.into());
     }
@@ -242,6 +258,7 @@ pub fn run(data_dir: PathBuf, external_dir: Option<PathBuf>) -> Result<(), slint
         fit_pending: false,
         drawn: None,
         drawn_trains: Vec::new(),
+        pin_trains: Vec::new(),
         views: Vec::new(),
         plan_date: None,
         planned_at: None,
@@ -434,6 +451,23 @@ pub fn run(data_dir: PathBuf, external_dir: Option<PathBuf>) -> Result<(), slint
         let ui = weak.unwrap();
         ui.set_day_offset(d);
         refresh_date_label(&ui);
+    });
+    let weak = ui.as_weak();
+    let a = app.clone();
+    ui.on_open_time_picker(move || {
+        let ui = weak.unwrap();
+        // The time in the box, or now when it's empty or half typed.
+        let t = parse_clock(&a.lock().unwrap().time_text).unwrap_or(local_now().1).rem_euclid(24 * 3600);
+        ui.set_picker_hour(t / 3600);
+        ui.set_picker_minute(t % 3600 / 60);
+    });
+    let weak = ui.as_weak();
+    let a = app.clone();
+    ui.on_time_picked(move |h, m| {
+        let ui = weak.unwrap();
+        let text = format!("{:02}:{:02}", h.clamp(0, 23), m.clamp(0, 59));
+        a.lock().unwrap().time_text = text.clone();
+        ui.set_time_text(text.into());
     });
     let weak = ui.as_weak();
     ui.on_open_date_picker(move || {
@@ -664,6 +698,7 @@ pub fn run(data_dir: PathBuf, external_dir: Option<PathBuf>) -> Result<(), slint
                 5 => s.modes = Modes::CHOICES.get(index.max(0) as usize).copied().unwrap_or_default(),
                 7 => s.street_map = index == 0,
                 8 => s.car_park_alerts = index == 0,
+                9 => s.way_back_from = WAY_BACK_CHOICES.get(index.max(0) as usize).copied().unwrap_or(0),
                 _ => s.auto_update = index == 0,
             }
             g.session.set_settings(s);
@@ -679,6 +714,9 @@ pub fn run(data_dir: PathBuf, external_dir: Option<PathBuf>) -> Result<(), slint
         show_settings(&ui, &s);
         if which == 7 {
             draw_map(&ui, &a);
+        }
+        if which == 9 {
+            show_home(&ui, &a);
         }
         if which == 8 {
             apply_live(&ui, &a);
@@ -873,6 +911,28 @@ pub fn run(data_dir: PathBuf, external_dir: Option<PathBuf>) -> Result<(), slint
         }
         a.lock().unwrap().view.zoom(f as f64, x as f64, y as f64);
         move_map(&ui, &a, &s);
+    });
+    let weak = ui.as_weak();
+    let a = app.clone();
+    ui.on_map_me(move || {
+        let ui = weak.unwrap();
+        {
+            let mut g = a.lock().unwrap();
+            let Some(p) = g.me else { return };
+            g.centre_pending = Some((p, 2.0));
+        }
+        draw_map(&ui, &a);
+    });
+    let weak = ui.as_weak();
+    let a = app.clone();
+    ui.on_map_train(move || {
+        let ui = weak.unwrap();
+        {
+            let mut g = a.lock().unwrap();
+            let Some(&(lat, lon, _)) = g.drawn_trains.iter().find(|t| t.2) else { return };
+            g.centre_pending = Some((LatLon::new(lat, lon), 3.0));
+        }
+        draw_map(&ui, &a);
     });
     let weak = ui.as_weak();
     let a = app.clone();
@@ -1087,6 +1147,7 @@ fn show_settings(ui: &AppWindow, s: &Settings) {
     ui.set_auto_update_index(if s.auto_update { 0 } else { 1 });
     ui.set_street_map_index(if s.street_map { 0 } else { 1 });
     ui.set_car_park_index(if s.car_park_alerts { 0 } else { 1 });
+    ui.set_way_back_index(WAY_BACK_CHOICES.iter().position(|&h| h == s.way_back_from).unwrap_or(0) as i32);
     ui.set_options_note(
         format!(
             "Plan lists every place to change that gets you there within {} minutes of the fastest trip, quickest first.",
@@ -1209,7 +1270,12 @@ fn rebuild_pin(app: &Shared) {
     }
     let feed = if c.date == local_now().0 { g.live.clone() } else { None };
     // Found the same way the widget and the alerts find it, so all three follow one trip.
-    let found = g.session.find_pinned(c.date, &c.from, &c.to, c.depart_at, &c.label, feed.as_ref());
+    let found = g.session.find_pinned_with_trains(c.date, &c.from, &c.to, c.depart_at, &c.label, feed.as_ref());
+    let (found, trains) = match found {
+        Some((v, t)) => (Some(v), t),
+        None => (None, Vec::new()),
+    };
+    g.pin_trains = trains;
     // The session keeps one day's timetable: put back the plan's day (and its live times),
     // which the options on screen, their live news and the map's live trains rely on.
     let d = g.plan_date.unwrap_or(c.date);
@@ -1565,6 +1631,8 @@ fn draw_map(ui: &AppWindow, app: &Shared) {
     let (today, now) = local_now();
     let trains = match (&g.live, &map) {
         (Some(feed), Some(_)) if g.plan_date == Some(today) && !g.map_pinned => g.session.live_trains(g.selected, feed),
+        // The pinned trip's trains, as found when the live info came in.
+        (Some(_), Some(_)) if g.map_pinned && g.current.as_ref().is_some_and(|c| c.date == today) => g.pin_trains.clone(),
         _ => Vec::new(),
     };
     let live_note = if trains.is_empty() {
@@ -1591,11 +1659,13 @@ fn draw_map(ui: &AppWindow, app: &Shared) {
     let mut trains = trains;
     trains.sort_by_key(|t| t.2);
     add_trains(&mut markers, &trains, &view);
+    ui.set_map_has_train(trains.iter().any(|t| t.2));
     {
         let mut g = app.lock().unwrap();
         g.drawn = Some(view);
         g.drawn_trains = trains;
     }
+    ui.set_map_has_me(me.is_some());
     ui.set_map_vb_w(0.0);
     ui.set_map_network(network.into());
     ui.set_map_lines(ModelRc::new(VecModel::from(lines)));
@@ -2307,7 +2377,8 @@ fn show_home(ui: &AppWindow, app: &Shared) {
         Some(f) if fresh => trainplanner_core::widget::LiveState::Loaded(f),
         _ => trainplanner_core::widget::LiveState::Off,
     };
-    let view = trainplanner_core::widget::widget_view(&mut g.session, &g.favourites, choice, false, today, now, state);
+    let back = g.session.settings().way_back_at(now);
+    let view = trainplanner_core::widget::widget_view(&mut g.session, &g.favourites, choice, back, today, now, state);
     // widget_view set the session's live times for today; put back the ones for the plan.
     let date = g.plan_date.unwrap_or(today);
     use_live_times(g, date);

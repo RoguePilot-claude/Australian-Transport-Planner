@@ -69,7 +69,8 @@ trams, or trains only.
 
 Tap From or To and the last six stations you planned with are offered before you type; type
 to search stations and tram and bus stops (stations come first). Choose **Leave after** or
-**Arrive by**, type the time (digits only: 0830 becomes 08:30), choose Today, Tomorrow or any
+**Arrive by**, tap the time to pick it on a clock dial (hours, then minutes; its keyboard
+button lets you type it instead), choose Today, Tomorrow or any
 day the timetable covers with **Pick a date**, and press **Plan**. It lists every place to change that gets you there
 within 30 minutes of the fastest trip (Caulfield onto a Frankston train, the Metro Tunnel
 walks, Flinders Street and so on), quickest first, with the top one marked Fastest. The table
@@ -136,6 +137,10 @@ live times (a late train is moved, a cancelled one left out) and the map shows l
 - **Timetable**: what's saved and until when, **Update now**, **Import zip**, **Update the
   timetable** (weekly by itself, or only when you tap) and **Plan with**.
 - **Live delays**: the API key.
+- **Saved trip goes the way back from**: never, or from 11:00 to 15:00. From that hour the
+  widget's saved trip, and the Trip tab when it opens on it, go the other way (Westall to
+  Upfield in the morning, Upfield to Westall after). The widget's flip button still turns it
+  round until the next switch.
 - **Alerts about car parks**: show them, or hide alerts whose headline is about a car park
   or parking (in the app, the widget and the pinned trip's notifications).
 - **Show change options up to** 15, 30, 45 or 60 minutes slower than the fastest.
@@ -147,7 +152,8 @@ live times (a late train is moved, a cancelled one left out) and the map shows l
 
 ### Map
 
-Drag to move and pinch (or double-tap) to zoom, or use the +, − and Fit buttons. Only a
+Drag to move and pinch (or double-tap) to zoom, or use the +, − and Trip buttons (Trip fits the whole trip in). **Train** centres on your
+train while live info shows it, and **Me** on where you are. Only a
 single quick tap picks a stop: drags, pinches and double-taps never do, and opening a stop's
 card keeps the map where it was. Trains
 follow the real track; trams and buses are drawn stop to stop.

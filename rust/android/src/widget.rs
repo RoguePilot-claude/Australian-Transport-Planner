@@ -14,6 +14,8 @@ use std::path::Path;
 use std::sync::atomic::{AtomicPtr, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Instant, SystemTime};
+use trainplanner_core::date::Date;
+use trainplanner_core::Seconds;
 use trainplanner_core::current::CurrentTrip;
 use trainplanner_core::live::LiveFeed;
 use trainplanner_core::{favourites, freshness};
@@ -165,6 +167,7 @@ pub fn widget_text(dir: &Path, reverse: bool) -> String {
         Some(Err(())) => LiveState::Failed,
         Some(Ok(f)) => LiveState::Loaded(f),
     };
+    let reverse = widget_reverse(dir, &settings, reverse, date, now);
     let mut view = match &pinned {
         Some(c) => pinned_view(session, c, date, now, state),
         None => widget_view(session, &favs, choice, reverse, date, now, state),
@@ -354,4 +357,29 @@ mod tests {
         assert_eq!(till_unpin(&trip, today.add_days(-2), 23 * 3600), 2 * 3600 + 30 * 60 + 60);
         let _ = std::fs::remove_dir_all(&dir);
     }
+}
+
+/// Which way the widget shows its saved trip. The flip button turns it round; with
+/// "Way back from" set, it goes the way back from that hour, and a flip lasts only until the
+/// next switch (midnight or that hour). `flipped` is the flip button's state, which
+/// widget_flip.txt remembers as "unflipped" at each switch.
+fn widget_reverse(dir: &Path, settings: &Settings, flipped: bool, date: Date, now: Seconds) -> bool {
+    if settings.way_back_from == 0 {
+        return flipped;
+    }
+    let file = dir.join("widget_flip.txt");
+    let text = std::fs::read_to_string(&file).unwrap_or_default();
+    let mut parts = text.split_whitespace();
+    let base = parts.next().map(|b| b == "1");
+    let since = parts.next().and_then(|t| t.parse::<i64>().ok()).unwrap_or(i64::MIN);
+    let switched = date.0 as i64 * 86_400 + settings.way_switched_at(now) as i64;
+    let base = match base {
+        Some(b) if since >= switched => b,
+        _ => {
+            let at = date.0 as i64 * 86_400 + now as i64;
+            let _ = std::fs::write(&file, format!("{} {at}", if flipped { 1 } else { 0 }));
+            flipped
+        }
+    };
+    settings.way_back_at(now) ^ (flipped != base)
 }

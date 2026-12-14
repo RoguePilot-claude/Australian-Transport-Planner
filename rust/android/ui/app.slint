@@ -3,7 +3,7 @@
 // opening under its row), Map, Current (the pinned trip, stop by stop), Saved and Settings
 // (timetable, live key, planning choices, widget).
 
-import { Button, ComboBox, LineEdit, ScrollView, ProgressIndicator, Palette, DatePickerPopup } from "std-widgets.slint";
+import { Button, ComboBox, LineEdit, ScrollView, ProgressIndicator, Palette, DatePickerPopup, TimePickerPopup } from "std-widgets.slint";
 
 export struct StopRow {
     time: string,
@@ -320,6 +320,9 @@ component JourneyMap inherits Rectangle {
     in property <length> me-r;
     in property <bool> me-shown;
     in property <bool> can-fit: true;
+    // Buttons to centre on you and on your train, when there's one to show.
+    in property <bool> has-me;
+    in property <bool> has-train;
     in property <string> scale-text;
     // While a finger moves the map, the paths drawn before are moved and scaled with this
     // view box (in their own pixels) until the map is drawn again; width 0 means as drawn.
@@ -333,6 +336,8 @@ component JourneyMap inherits Rectangle {
     // Zoom by a factor keeping the point (x, y) still: for pinching.
     callback zoom-at(float, length, length);
     callback fit();
+    callback me();
+    callback train();
     // A tap that didn't move the map, at (x, y).
     callback tapped(length, length);
     property <length> down-x;
@@ -539,7 +544,9 @@ component JourneyMap inherits Rectangle {
         alignment: start;
         Button { text: "+"; clicked => { root.zoom(2.0); } }
         Button { text: "−"; clicked => { root.zoom(0.5); } }
-        if root.can-fit: Button { text: "Fit"; clicked => { root.fit(); } }
+        if root.can-fit: Button { text: "Trip"; clicked => { root.fit(); } }
+        if root.has-train: Button { text: "Train"; clicked => { root.train(); } }
+        if root.has-me: Button { text: "Me"; clicked => { root.me(); } }
     }
     Rectangle {
         x: 4px;
@@ -933,6 +940,8 @@ export component AppWindow inherits Window {
     in property <int> picker-year;
     in property <int> picker-month;
     in property <int> picker-day;
+    in property <int> picker-hour;
+    in property <int> picker-minute;
 
     in property <string> options-note;
     in property <[OptionRow]> results;
@@ -968,6 +977,8 @@ export component AppWindow inherits Window {
     in property <length> map-me-y;
     in property <length> map-me-r;
     in property <bool> map-me-shown;
+    in property <bool> map-has-me;
+    in property <bool> map-has-train;
     // The stop tapped on the map, shown in a card under it.
     in property <string> stop-name;
     in property <string> stop-detail;
@@ -975,6 +986,7 @@ export component AppWindow inherits Window {
     in-out property <int> pick-target;
     in-out property <int> street-map-index;
     in-out property <int> car-park-index;
+    in-out property <int> way-back-index;
     // 0 = Trip (plan and options), 1 = Map, 2 = Saved trips, 3 = Settings, 4 = Current trip,
     // 5 = the home screen (layout 3).
     in-out property <int> tab;
@@ -1025,6 +1037,8 @@ export component AppWindow inherits Window {
     callback time-edited(string);
     callback open-date-picker();
     callback date-picked(int, int, int);
+    callback open-time-picker();
+    callback time-picked(int, int);
     callback plan();
     callback later();
     callback earlier();
@@ -1034,6 +1048,8 @@ export component AppWindow inherits Window {
     callback map-zoom(float);
     callback map-zoom-at(float, length, length);
     callback map-fit();
+    callback map-me();
+    callback map-train();
     callback map-tapped(length, length);
     callback map-search-edited(string);
     callback map-search-go(string);
@@ -1120,6 +1136,7 @@ export component AppWindow inherits Window {
     public function go-back() -> bool {
         if root.popup-open {
             date-popup.close();
+            time-popup.close();
             root.popup-open = false;
             return true;
         }
@@ -1337,17 +1354,18 @@ export component AppWindow inherits Window {
                     }
                     HorizontalLayout {
                         spacing: 8px;
-                        time-field := LineEdit {
-                            text <=> root.time-text;
-                            placeholder-text: "HH:MM";
-                            input-type: InputType.number;
+                        // Tapping the time opens a clock dial; its keyboard button types it instead.
+                        Rectangle {
                             horizontal-stretch: 1;
-                            changed has-focus => { root.typing-time = self.has-focus; }
-                            edited(t) => {
-                                root.time-edited(t);
-                                // The text may have been tidied (colon added), so keep typing at the end.
-                                self.set-selection-offsets(root.time-text.character-count, root.time-text.character-count);
+                            time-field := LineEdit {
+                                width: 100%;
+                                text <=> root.time-text;
+                                placeholder-text: "HH:MM";
+                                input-type: InputType.number;
+                                read-only: true;
+                                changed has-focus => { root.typing-time = self.has-focus; }
                             }
+                            TouchArea { clicked => { time-field.clear-focus(); root.pick-time(); } }
                         }
                         Button { text: "Now"; clicked => { root.now(); } }
                     }
@@ -1670,6 +1688,8 @@ export component AppWindow inherits Window {
                 me-y: root.map-me-y;
                 me-r: root.map-me-r;
                 me-shown: root.map-me-shown;
+                has-me: root.map-has-me;
+                has-train: root.map-has-train;
                 can-fit: root.route-shown && !root.map-empty;
                 scale-text: root.map-scale;
                 vb-x: root.map-vb-x;
@@ -1681,6 +1701,8 @@ export component AppWindow inherits Window {
                 zoom(f) => { root.map-zoom(f); }
                 zoom-at(f, x, y) => { root.map-zoom-at(f, x, y); }
                 fit => { root.map-fit(); }
+                me => { root.map-me(); }
+                train => { root.map-train(); }
                 tapped(x, y) => { root.map-tapped(x, y); }
             }
             if root.stop-name != "": Card {
@@ -1780,6 +1802,12 @@ export component AppWindow inherits Window {
                     choices: ["Show", "Hide"];
                     index <=> root.car-park-index;
                     chosen(i) => { root.setting-choose(8, i); }
+                }
+                SettingChoice {
+                    title: "Saved trip goes the way back from";
+                    choices: ["Never", "11:00", "12:00", "13:00", "14:00", "15:00"];
+                    index <=> root.way-back-index;
+                    chosen(i) => { root.setting-choose(9, i); }
                 }
 
                 // Live delays: needs the user's own Transport Victoria API key.
@@ -2068,16 +2096,17 @@ export component AppWindow inherits Window {
                     Text { text: "Leave after"; font-size: 13px; color: Palette.foreground.with-alpha(0.7); }
                     HorizontalLayout {
                         spacing: 8px;
-                        LineEdit {
-                            text <=> root.time-text;
-                            placeholder-text: "HH:MM";
-                            input-type: InputType.number;
+                        Rectangle {
                             horizontal-stretch: 1;
-                            changed has-focus => { root.typing-fav = self.has-focus; }
-                            edited(t) => {
-                                root.time-edited(t);
-                                self.set-selection-offsets(root.time-text.character-count, root.time-text.character-count);
+                            fav-time := LineEdit {
+                                width: 100%;
+                                text <=> root.time-text;
+                                placeholder-text: "HH:MM";
+                                input-type: InputType.number;
+                                read-only: true;
+                                changed has-focus => { root.typing-fav = self.has-focus; }
                             }
+                            TouchArea { clicked => { fav-time.clear-focus(); root.pick-time(); } }
                         }
                         Button { text: "Now"; clicked => { root.now(); } }
                     }
@@ -2134,6 +2163,27 @@ export component AppWindow inherits Window {
         root.open-date-picker();
         root.popup-open = true;
         date-popup.show();
+    }
+
+    public function pick-time() {
+        root.open-time-picker();
+        root.popup-open = true;
+        time-popup.show();
+    }
+
+    time-popup := TimePickerPopup {
+        x: (root.width - self.width) / 2;
+        y: max(root.top-inset, (root.height - self.height) / 2);
+        title: root.arrive-by ? "Arrive by" : "Leave after";
+        use-24-hour-format: true;
+        time: { hour: root.picker-hour, minute: root.picker-minute, second: 0 };
+        accepted(t) => {
+            root.time-picked(t.hour, t.minute);
+            root.popup-open = false;
+        }
+        canceled => {
+            root.popup-open = false;
+        }
     }
 
     date-popup := DatePickerPopup {
