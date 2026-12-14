@@ -139,7 +139,7 @@ live times (a late train is moved, a cancelled one left out) and the map shows l
   The widget looks the same in all of them.
 - **Home and work**: the two stations or stops you travel between most, picked from the
   list as you type, then **Save**. The widget and the home screen then show home to work,
-  the Trip tab gets a **⌂ Home trip** button (home to work, or the way back; tap again for
+  the Trip tab gets a **Home trip** button (home to work, or the way back; tap again for
   the other way), and the app opens on that trip. **Clear** takes them off.
 - **Timetable**: what's saved and until when, **Update now**, **Import zip**, **Update the
   timetable** (weekly by itself, or only when you tap) and **Plan with**.

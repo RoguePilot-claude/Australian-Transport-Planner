@@ -1344,7 +1344,7 @@ export component AppWindow inherits Window {
                     alignment: start;
                     spacing: 8px;
                     Button { text: "⇅ Swap"; clicked => { root.swap(); } }
-                    if root.home-set: Button { text: "⌂ Home trip"; clicked => { root.home-trip(); } }
+                    if root.home-set: Button { text: "Home trip"; clicked => { root.home-trip(); } }
                     Button {
                         text: root.is-favourite ? "★ Saved" : "☆ Save trip";
                         enabled: root.from-text != "" && root.to-text != "";
