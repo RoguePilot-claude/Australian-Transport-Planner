@@ -44,8 +44,9 @@ public class TripWidget extends AppWidgetProvider {
     }
 
     /** Lines from the Rust side: title, footer, "1"/"0" for ⇄, a warning that the timetable is
-     *  out of date (or ""), the seconds until the next redraw ("0": none), then the rows,
-     *  split by U+001E. */
+     *  out of date (or ""), the seconds until the next redraw ("0": none), the kind
+     *  ("message", "trains" or "pinned"), then its items, split by U+001E; an item's fields are
+     *  split by U+001F (see trainplanner_core::widget::WidgetView::encode). */
     private static native String nativeView(String dataDir, boolean reverse);
 
     @Override
@@ -129,32 +130,97 @@ public class TripWidget extends AppWidgetProvider {
             }
         }
         if (text == null) {
-            text = "Trains (Rust)\u001e\u001e0\u001e\u001e0\u001eCouldn't work out the trains: " + loadError;
+            text = "Trains (Rust)\u001e\u001e0\u001e\u001e0\u001emessage\u001eCouldn't work out the trains: " + loadError;
         }
         String[] parts = text.split("\u001e", -1);
-        views.setTextViewText(R.id.widget_title, parts.length > 0 ? parts[0] : "Trains (Rust)");
-        views.setTextViewText(R.id.widget_footer, parts.length > 1 ? parts[1] : "");
-        views.setViewVisibility(R.id.widget_flip, parts.length > 2 && parts[2].equals("1") ? View.VISIBLE : View.GONE);
-        String warning = parts.length > 3 ? parts[3] : "";
+        views.setTextViewText(R.id.widget_title, part(parts, 0, "Trains (Rust)"));
+        views.setTextViewText(R.id.widget_footer, part(parts, 1, ""));
+        views.setViewVisibility(R.id.widget_flip, part(parts, 2, "0").equals("1") ? View.VISIBLE : View.GONE);
+        String warning = part(parts, 3, "");
         views.setTextViewText(R.id.widget_warning, warning);
         views.setViewVisibility(R.id.widget_warning, warning.isEmpty() ? View.GONE : View.VISIBLE);
         long refreshIn = 0;
         try {
-            refreshIn = parts.length > 4 ? Long.parseLong(parts[4]) : 0;
+            refreshIn = Long.parseLong(part(parts, 4, "0"));
         } catch (NumberFormatException ignored) {
         }
         scheduleRefresh(context, refreshIn);
-        int[] rows = {R.id.widget_row1, R.id.widget_row2, R.id.widget_row3};
-        for (int i = 0; i < rows.length; i++) {
-            int p = 5 + i;
-            if (p < parts.length) {
-                views.setTextViewText(rows[i], parts[p]);
-                views.setViewVisibility(rows[i], View.VISIBLE);
-            } else {
-                views.setViewVisibility(rows[i], View.GONE);
+
+        String kind = part(parts, 5, "message");
+        views.setViewVisibility(R.id.widget_message, kind.equals("message") ? View.VISIBLE : View.GONE);
+        views.setViewVisibility(R.id.widget_trains, kind.equals("trains") ? View.VISIBLE : View.GONE);
+        views.setViewVisibility(R.id.widget_pinned, kind.equals("pinned") ? View.VISIBLE : View.GONE);
+        views.setViewVisibility(R.id.widget_pinned_tag, kind.equals("pinned") ? View.VISIBLE : View.GONE);
+        if (kind.equals("trains")) {
+            int[][] rows = {
+                {R.id.widget_row1, R.id.widget_row1_time, R.id.widget_row1_arrive, R.id.widget_row1_badge, R.id.widget_row1_label, R.id.widget_row1_detail},
+                {R.id.widget_row2, R.id.widget_row2_time, R.id.widget_row2_arrive, R.id.widget_row2_badge, R.id.widget_row2_label, R.id.widget_row2_detail},
+                {R.id.widget_row3, R.id.widget_row3_time, R.id.widget_row3_arrive, R.id.widget_row3_badge, R.id.widget_row3_label, R.id.widget_row3_detail},
+            };
+            for (int i = 0; i < rows.length; i++) {
+                int[] r = rows[i];
+                if (6 + i >= parts.length) {
+                    views.setViewVisibility(r[0], View.GONE);
+                    continue;
+                }
+                // depart, arrive, badge, label, detail, tone
+                String[] f = parts[6 + i].split("\u001f", -1);
+                views.setViewVisibility(r[0], View.VISIBLE);
+                views.setTextViewText(r[1], part(f, 0, ""));
+                views.setTextViewText(r[2], "→ " + part(f, 1, ""));
+                views.setTextViewText(r[3], part(f, 2, ""));
+                views.setTextViewText(r[4], part(f, 3, ""));
+                views.setTextViewText(r[5], part(f, 4, ""));
+                String tone = part(f, 5, "");
+                tint(views, r[3], tone);
+                views.setTextColor(r[5], tone.isEmpty() ? 0xA6FFFFFF : toneColour(tone));
             }
+        } else if (kind.equals("pinned")) {
+            // badge, times, step, then, label, tone
+            String[] f = part(parts, 6, "").split("\u001f", -1);
+            String tone = part(f, 5, "");
+            views.setTextViewText(R.id.widget_pin_badge, part(f, 0, ""));
+            tint(views, R.id.widget_pin_badge, tone);
+            views.setTextViewText(R.id.widget_pin_times, part(f, 1, ""));
+            String step = part(f, 2, "");
+            views.setTextViewText(R.id.widget_pin_step, step);
+            views.setViewVisibility(R.id.widget_pin_step, step.isEmpty() ? View.GONE : View.VISIBLE);
+            String then = part(f, 3, "");
+            views.setTextViewText(R.id.widget_pin_then, then);
+            views.setViewVisibility(R.id.widget_pin_then, then.isEmpty() ? View.GONE : View.VISIBLE);
+            views.setTextViewText(R.id.widget_pin_label, part(f, 4, ""));
+            views.setTextColor(R.id.widget_pin_label, tone.isEmpty() ? 0xA6FFFFFF : toneColour(tone));
+        } else {
+            views.setTextViewText(R.id.widget_message, part(parts, 6, ""));
         }
         return views;
+    }
+
+    private static String part(String[] parts, int i, String otherwise) {
+        return i < parts.length ? parts[i] : otherwise;
+    }
+
+    /** The colour for a tone from the Rust side: "good", "late" or "bad"; blue otherwise. */
+    private static int toneColour(String tone) {
+        switch (tone) {
+            case "good": return 0xFF81C784;
+            case "late": return 0xFFFFB74D;
+            case "bad": return 0xFFEF9A9A;
+            default: return 0xFF64B5F6;
+        }
+    }
+
+    /** Colours a badge, its text and outline, for a tone. */
+    private static void tint(RemoteViews views, int id, String tone) {
+        int bg;
+        switch (tone) {
+            case "good": bg = R.drawable.widget_pill_green; break;
+            case "late": bg = R.drawable.widget_pill_amber; break;
+            case "bad": bg = R.drawable.widget_pill_red; break;
+            default: bg = R.drawable.widget_pill_blue;
+        }
+        views.setInt(id, "setBackgroundResource", bg);
+        views.setTextColor(id, toneColour(tone));
     }
 
     /** Redraws the widget in about `seconds` (none when 0), replacing any earlier alarm. */

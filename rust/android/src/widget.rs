@@ -109,7 +109,7 @@ pub extern "system" fn Java_au_trainplanner_rust_TripWidget_nativeView<'l>(
         Err(_) => return std::ptr::null_mut(),
     };
     let text = std::panic::catch_unwind(|| widget_text(Path::new(&dir), reverse != 0))
-        .unwrap_or_else(|_| "Trains (Rust)\u{1e}\u{1e}0\u{1e}\u{1e}0\u{1e}Something went wrong working out the trains.".into());
+        .unwrap_or_else(|_| "Trains (Rust)\u{1e}\u{1e}0\u{1e}\u{1e}0\u{1e}message\u{1e}Something went wrong working out the trains.".into());
     env.new_string(text).map(|s| s.into_raw()).unwrap_or(std::ptr::null_mut())
 }
 

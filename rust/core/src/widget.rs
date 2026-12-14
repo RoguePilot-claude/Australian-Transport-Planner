@@ -1,21 +1,88 @@
 //! The home-screen widget: the trip you've pinned, step by step, or else the next trains for
-//! one saved trip, as plain lines. The Android crate fills these into the widget's views.
+//! one saved trip, as plain fields. The Android crate fills these into the widget's views.
 
 use crate::current::{CurrentTrip, KEEP_AFTER_ARRIVAL};
 use crate::favourites::Favourite;
 use crate::live::{LiveFeed, LiveLevel};
-use crate::session::Session;
+use crate::session::{OptionView, Session};
 use crate::{clock, Date, Seconds};
 
 /// Trains shown at most.
 pub const ROWS: usize = 3;
 
+/// How a badge or line is coloured.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Tone {
+    #[default]
+    Plain,
+    /// On time, per the live feed.
+    Good,
+    /// Running late.
+    Late,
+    /// Cancelled, or another problem.
+    Bad,
+}
+
+impl Tone {
+    fn code(self) -> &'static str {
+        match self {
+            Tone::Plain => "",
+            Tone::Good => "good",
+            Tone::Late => "late",
+            Tone::Bad => "bad",
+        }
+    }
+}
+
+/// One train on a saved trip.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct TrainRow {
+    /// "08:00" and "09:26".
+    pub depart: String,
+    pub arrive: String,
+    /// When it leaves: "5 min", "now", "1 h 5 min".
+    pub badge: String,
+    /// The option's name ("Change at Arden, walk to North Melbourne").
+    pub label: String,
+    /// "Platform 1 · 1 change · on time".
+    pub detail: String,
+    pub tone: Tone,
+}
+
+/// The pinned trip.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct PinnedCard {
+    /// "Leaves in 5 min", "Arrives in 20 min", "Arrived", "Tomorrow".
+    pub badge: String,
+    /// "08:00 → 09:10 · 70 min · 1 change".
+    pub times: String,
+    /// What to do next.
+    pub step: String,
+    /// "Then change at Flinders Street at 08:34, platform 5", or empty.
+    pub then: String,
+    /// The option's name, with live news when there is some.
+    pub label: String,
+    pub tone: Tone,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Body {
+    /// One line of text, such as how to get started.
+    Message(String),
+    Trains(Vec<TrainRow>),
+    Pinned(PinnedCard),
+}
+
+impl Default for Body {
+    fn default() -> Self {
+        Body::Message(String::new())
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct WidgetView {
     pub title: String,
-    /// One entry per train ("08:00 → 09:26  in 5 min · platform 1 · on time" and the
-    /// option's name on a second line), or a single message when there are no trains to show.
-    pub rows: Vec<String>,
+    pub body: Body,
     pub footer: String,
     /// Whether the way-back button makes sense (a saved trip is shown).
     pub can_flip: bool,
@@ -28,22 +95,71 @@ pub struct WidgetView {
 
 impl WidgetView {
     fn message(title: String, text: &str, can_flip: bool) -> WidgetView {
-        WidgetView { title, rows: vec![text.to_string()], can_flip, ..Default::default() }
+        WidgetView { title, body: Body::Message(text.to_string()), can_flip, ..Default::default() }
     }
 
-    /// The view as one string for the trip across to the widget's Java code: title, footer,
-    /// "1" or "0" for the way-back button, the warning, the seconds until the next redraw,
-    /// then the rows, split by U+001E.
+    /// The view as one string for the trip across to the widget's Java code, split by
+    /// U+001E: title, footer, "1" or "0" for the way-back button, the warning, the seconds
+    /// until the next redraw, the kind ("message", "trains" or "pinned"), then one part per
+    /// item: the message; each train as depart, arrive, badge, label, detail, tone; or the
+    /// pinned trip as badge, times, step, then, label, tone. An item's fields are split by
+    /// U+001F, and tones are "", "good", "late" or "bad".
     pub fn encode(&self) -> String {
+        let clean = |s: &str| s.replace(['\u{1e}', '\u{1f}'], " ");
         let mut parts = vec![
-            self.title.clone(),
-            self.footer.clone(),
+            clean(&self.title),
+            clean(&self.footer),
             if self.can_flip { "1" } else { "0" }.to_string(),
-            self.warning.clone(),
+            clean(&self.warning),
             self.refresh_in.max(0).to_string(),
         ];
-        parts.extend(self.rows.iter().cloned());
+        let fields = |f: &[&str]| f.iter().map(|x| clean(x)).collect::<Vec<_>>().join("\u{1f}");
+        match &self.body {
+            Body::Message(m) => {
+                parts.push("message".into());
+                parts.push(clean(m));
+            }
+            Body::Trains(rows) => {
+                parts.push("trains".into());
+                for r in rows {
+                    parts.push(fields(&[&r.depart, &r.arrive, &r.badge, &r.label, &r.detail, r.tone.code()]));
+                }
+            }
+            Body::Pinned(c) => {
+                parts.push("pinned".into());
+                parts.push(fields(&[&c.badge, &c.times, &c.step, &c.then, &c.label, c.tone.code()]));
+            }
+        }
         parts.join("\u{1e}")
+    }
+}
+
+/// The live news on option `v` in a few words ("on time", "3 min late", "cancelled"), and
+/// its tone.
+fn news(v: &OptionView) -> (String, Tone) {
+    match v.live_level {
+        LiveLevel::None => (String::new(), Tone::Plain),
+        _ if v.live_summary.contains("cancelled") => ("cancelled".into(), Tone::Bad),
+        LiveLevel::OnTime => ("on time".into(), Tone::Good),
+        LiveLevel::Late => (first_sentence(&v.live_summary), Tone::Late),
+        LiveLevel::Problem => (first_sentence(&v.live_summary), Tone::Bad),
+    }
+}
+
+fn first_sentence(s: &str) -> String {
+    let first = s.split(". ").next().unwrap_or_default().trim_end_matches('.');
+    let mut c = first.chars();
+    match c.next() {
+        Some(f) => f.to_lowercase().chain(c).collect(),
+        None => String::new(),
+    }
+}
+
+fn changes(v: &OptionView) -> String {
+    match v.changes.as_str() {
+        "0" => "direct".to_string(),
+        "1" => "1 change".to_string(),
+        n => format!("{n} changes"),
     }
 }
 
@@ -100,20 +216,23 @@ pub fn widget_view(
     let rows = trains
         .iter()
         .map(|v| {
-            let mins = (v.depart_at - now) / 60;
-            let leaves = match mins {
-                m if m <= 0 => "leaves now".to_string(),
-                m if m < 60 => format!("in {m} min"),
-                m => format!("in {} h {} min", m / 60, m % 60),
-            };
-            let news = match v.live_level {
-                LiveLevel::None => String::new(),
-                _ if v.live_summary.contains("cancelled") => " · cancelled".into(),
-                LiveLevel::OnTime => " · on time".into(),
-                _ => format!(" · {}", v.live_summary.split(". ").next().unwrap_or_default()),
-            };
-            let platform = if v.platform.is_empty() { String::new() } else { format!(" · platform {}", v.platform) };
-            format!("{} → {}  {leaves}{platform}{news}\n{}", clock(v.depart_at), v.arrive, v.label)
+            let (news, tone) = news(v);
+            let mut detail = Vec::new();
+            if !v.platform.is_empty() {
+                detail.push(format!("Platform {}", v.platform));
+            }
+            detail.push(changes(v));
+            if !news.is_empty() {
+                detail.push(news);
+            }
+            TrainRow {
+                depart: clock(v.depart_at),
+                arrive: v.arrive.clone(),
+                badge: if v.depart_at <= now { "now".into() } else { minutes(v.depart_at - now) },
+                label: v.label.clone(),
+                detail: detail.join(" · "),
+                tone,
+            }
         })
         .collect();
     let live_text = match live_state {
@@ -122,13 +241,19 @@ pub fn widget_view(
         LiveState::Loaded(_) if times_live => ", with live times",
         LiveState::Loaded(_) => ", live",
     };
-    WidgetView { title, rows, footer: format!("Worked out at {}{live_text}", clock(now)), can_flip: true, ..Default::default() }
+    WidgetView {
+        title,
+        body: Body::Trains(rows),
+        footer: format!("Worked out at {}{live_text}", clock(now)),
+        can_flip: true,
+        ..Default::default()
+    }
 }
 
 /// The trip you've pinned, `trip`, at `now` on `today`: what to do next, when it leaves or
 /// gets in, and where you change after that. `session` must already have the timetable.
 pub fn pinned_view(session: &mut Session, trip: &CurrentTrip, today: Date, now: Seconds, live_state: LiveState) -> WidgetView {
-    let title = format!("Pinned: {} → {}", trip.from, trip.to);
+    let title = format!("{} → {}", trip.from, trip.to);
     if !session.has_feed() {
         return WidgetView::message(title, "Open Trains (Rust) and download the timetable first.", false);
     }
@@ -184,16 +309,7 @@ pub fn pinned_view(session: &mut Session, trip: &CurrentTrip, today: Date, now: 
         Some(n) if n >= v.depart_at => format!("Arrives in {}", minutes(v.arrive_at - n)),
         Some(n) => format!("Leaves in {}", minutes(v.depart_at - n)),
     };
-    let news = match v.live_level {
-        LiveLevel::None => String::new(),
-        LiveLevel::OnTime => " · on time".into(),
-        _ => format!(" · {}", v.live_summary.split(". ").next().unwrap_or_default()),
-    };
-    let mut rows = Vec::new();
-    if !step.is_empty() {
-        rows.push(step);
-    }
-    rows.push(format!("{status} · {} → {}{news}\n{}", clock(v.depart_at), clock(v.arrive_at), v.label));
+    let (news, tone) = news(&v);
     // The trains, trams and buses after the one you're on or waiting for.
     let later: Vec<String> = v
         .legs
@@ -203,9 +319,14 @@ pub fn pinned_view(session: &mut Session, trip: &CurrentTrip, today: Date, now: 
         .skip(usize::from(current.is_some_and(|i| v.legs[i].kind == "walk")))
         .map(|l| format!("{} at {}{}", l.from, clock(l.start), platform(&l.platform)))
         .collect();
-    if !later.is_empty() {
-        rows.push(format!("Then change at {}", later.join(", then ")));
-    }
+    let card = PinnedCard {
+        badge: status,
+        times: format!("{} → {} · {} min · {}", clock(v.depart_at), clock(v.arrive_at), v.minutes, changes(&v)),
+        step,
+        then: if later.is_empty() { String::new() } else { format!("Then change at {}", later.join(", then ")) },
+        label: if news.is_empty() { v.label.clone() } else { format!("{} · {news}", v.label) },
+        tone,
+    };
 
     let refresh_in = match now_on {
         None => 0,
@@ -219,7 +340,14 @@ pub fn pinned_view(session: &mut Session, trip: &CurrentTrip, today: Date, now: 
         LiveState::Failed => ", live info didn't load",
         LiveState::Loaded(_) => ", live",
     };
-    WidgetView { title, rows, footer: format!("Worked out at {}{live_text}", clock(now)), can_flip: false, warning: String::new(), refresh_in }
+    WidgetView {
+        title,
+        body: Body::Pinned(card),
+        footer: format!("Worked out at {}{live_text}", clock(now)),
+        can_flip: false,
+        warning: String::new(),
+        refresh_in,
+    }
 }
 
 /// "5 min" or "1 h 5 min", rounded up to the minute.
@@ -237,39 +365,70 @@ mod tests {
     use super::*;
     use std::sync::Arc;
 
+    fn message(w: &WidgetView) -> &str {
+        match &w.body {
+            Body::Message(m) => m,
+            b => panic!("not a message: {b:?}"),
+        }
+    }
+
+    fn trains(w: &WidgetView) -> &[TrainRow] {
+        match &w.body {
+            Body::Trains(r) => r,
+            b => panic!("not trains: {b:?}"),
+        }
+    }
+
+    fn card(w: &WidgetView) -> &PinnedCard {
+        match &w.body {
+            Body::Pinned(c) => c,
+            b => panic!("not a pinned trip: {b:?}"),
+        }
+    }
+
     #[test]
     fn widget_lists_next_trains_and_flips() {
         let favs = vec![Favourite::new("Westall", "Upfield")];
         let d = Date::from_ymd(2026, 12, 14);
         let mut s = Session::default();
         let empty = widget_view(&mut s, &[], 0, false, d, 0, LiveState::Off);
-        assert!(!empty.can_flip && empty.rows[0].starts_with("Save a trip"));
+        assert!(!empty.can_flip && message(&empty).starts_with("Save a trip"));
+        assert_eq!(empty.encode().split('\u{1e}').nth(5), Some("message"));
         let no_feed = widget_view(&mut s, &favs, 0, false, d, 0, LiveState::Off);
         assert_eq!(no_feed.title, "Westall → Upfield");
-        assert!(no_feed.rows[0].contains("download the timetable"));
+        assert!(message(&no_feed).contains("download the timetable"));
 
         s.set_feed(Arc::new(crate::session::tests::feed()));
         let w = widget_view(&mut s, &favs, 5, false, d, 7 * 3600 + 55 * 60, LiveState::Off);
-        assert_eq!(w.rows[0], "08:00 → 09:26  in 5 min\nChange at Arden, walk to North Melbourne", "{w:?}");
+        let r = &trains(&w)[0];
+        assert_eq!((r.depart.as_str(), r.arrive.as_str(), r.badge.as_str()), ("08:00", "09:26", "5 min"), "{w:?}");
+        assert_eq!(r.label, "Change at Arden, walk to North Melbourne");
+        assert_eq!(r.tone, Tone::Plain);
+        assert!(r.detail.contains("change"), "{r:?}");
         assert_eq!(w.footer, "Worked out at 07:55");
         assert!(w.can_flip);
-        assert_eq!(w.encode().split('\u{1e}').count(), 5 + w.rows.len());
+        let enc = w.encode();
+        let parts: Vec<&str> = enc.split('\u{1e}').collect();
+        assert_eq!(parts[5], "trains");
+        assert_eq!(parts.len(), 6 + trains(&w).len());
+        assert_eq!(parts[6].split('\u{1f}').count(), 6);
 
         // Live news: the Upfield train is 3 min late.
         let mut feed = LiveFeed::default();
         feed.delays.insert("u1".into(), crate::live::TripDelay { next: Some(180), ..Default::default() });
         let w = widget_view(&mut s, &favs, 0, false, d, 7 * 3600 + 55 * 60, LiveState::Loaded(&feed));
-        assert!(w.rows[0].starts_with("08:00 → ") && w.rows[0].contains(" · "), "{w:?}");
+        let r = &trains(&w)[0];
+        assert!(r.depart == "08:00" && r.tone != Tone::Plain, "{w:?}");
         assert!(w.footer.starts_with("Worked out at 07:55, "), "{w:?}");
         // A cancelled train is left out of live plans.
         feed.cancelled.insert("u1".into());
         let w = widget_view(&mut s, &favs, 0, false, d, 7 * 3600 + 55 * 60, LiveState::Loaded(&feed));
-        assert_eq!(w.rows, vec!["No more trains today in the timetable."]);
+        assert_eq!(message(&w), "No more trains today in the timetable.");
 
         // The way back has no trains in this tiny timetable.
         let back = widget_view(&mut s, &favs, 0, true, d, 7 * 3600, LiveState::Failed);
         assert_eq!(back.title, "Upfield → Westall");
-        assert_eq!(back.rows.len(), 1);
+        message(&back);
     }
 
     #[test]
@@ -286,8 +445,8 @@ mod tests {
             arrive_at: 9 * 3600 + 26 * 60,
         };
         let no_feed = pinned_view(&mut s, &trip, d, 0, LiveState::Off);
-        assert_eq!(no_feed.title, "Pinned: Westall → Upfield");
-        assert!(!no_feed.can_flip && no_feed.rows[0].contains("download the timetable"));
+        assert_eq!(no_feed.title, "Westall → Upfield");
+        assert!(!no_feed.can_flip && message(&no_feed).contains("download the timetable"));
 
         s.set_feed(Arc::new(crate::session::tests::feed()));
         let show = |s: &mut Session, today: Date, now: Seconds| {
@@ -297,29 +456,40 @@ mod tests {
         };
         // Before it leaves: where to board, and a redraw half an hour before.
         let w = show(&mut s, d, 7 * 3600);
-        assert!(w.rows[0].starts_with("Board at Westall") && w.rows[0].contains("at 08:00"), "{w:?}");
-        assert!(w.rows[1].starts_with("Leaves in 1 h 0 min · 08:00 → 09:26\nChange at Arden"), "{w:?}");
+        let c = card(&w);
+        assert!(c.step.starts_with("Board at Westall") && c.step.contains("at 08:00"), "{w:?}");
+        assert_eq!(c.badge, "Leaves in 1 h 0 min");
+        assert!(c.times.starts_with("08:00 → 09:26 · "), "{w:?}");
+        assert_eq!(c.label, "Change at Arden, walk to North Melbourne");
+        assert!(c.then.starts_with("Then change at North Melbourne"), "{w:?}");
         assert_eq!(w.refresh_in, 30 * 60);
         assert!(!w.can_flip);
-        assert_eq!(w.encode().split('\u{1e}').count(), 5 + w.rows.len());
+        let enc = w.encode();
+        let parts: Vec<&str> = enc.split('\u{1e}').collect();
+        assert_eq!((parts[5], parts.len()), ("pinned", 7));
+        assert_eq!(parts[6].split('\u{1f}').count(), 6);
         // On the train: where to get off and the next stop, redrawn every minute.
         let w = show(&mut s, d, 8 * 3600 + 60);
-        assert!(w.rows[0].starts_with("Get off at ") && w.rows[0].contains("Next stop"), "{w:?}");
-        assert!(w.rows[1].starts_with("Arrives in "), "{w:?}");
+        let c = card(&w);
+        assert!(c.step.starts_with("Get off at ") && c.step.contains("Next stop"), "{w:?}");
+        assert!(c.badge.starts_with("Arrives in "), "{w:?}");
         assert_eq!(w.refresh_in, 60);
         // Arrived, then dropped half an hour later.
         let w = show(&mut s, d, 9 * 3600 + 30 * 60);
-        assert_eq!(w.rows[0], "You've arrived at Upfield.");
-        assert!(w.rows[1].starts_with("Arrived"));
+        let c = card(&w);
+        assert_eq!(c.step, "You've arrived at Upfield.");
+        assert_eq!(c.badge, "Arrived");
+        assert!(c.then.is_empty());
         assert!(w.refresh_in > 25 * 60 && w.refresh_in < 30 * 60, "{w:?}");
         // The day before: the date, and where to board first.
         let w = show(&mut s, d.add_days(-1), 20 * 3600);
-        assert!(w.rows[0].starts_with("Board at Westall"), "{w:?}");
-        assert!(w.rows[1].starts_with("Tomorrow · 08:00 → 09:26"), "{w:?}");
+        let c = card(&w);
+        assert!(c.step.starts_with("Board at Westall"), "{w:?}");
+        assert_eq!(c.badge, "Tomorrow");
         assert_eq!(w.refresh_in, 0);
         // A trip the timetable no longer has.
         let gone = CurrentTrip { label: "Nope".into(), ..trip.clone() };
         let w = pinned_view(&mut s, &gone, d, 7 * 3600, LiveState::Off);
-        assert!(w.rows[0].contains("isn't in the timetable"), "{w:?}");
+        assert!(message(&w).contains("isn't in the timetable"), "{w:?}");
     }
 }

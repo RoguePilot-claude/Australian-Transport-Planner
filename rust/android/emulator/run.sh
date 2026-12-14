@@ -74,8 +74,11 @@ while IFS= read -r -u 3 line || [ -n "$line" ]; do
     wait) sleep "$1" ;;
     shot) n=$((n + 1)); f="$OUT/$(printf %02d "$n")-$1.png"
       for try in 1 2 3; do adb exec-out screencap -p > "$f" < /dev/null; [ -s "$f" ] && break; sleep 2; done
-      # Through a file on the device when that came out empty (it does on the home screen).
+      # Through a file on the device, or the emulator's own screenshot, when that came out
+      # empty (it does on the home screen).
       if [ ! -s "$f" ]; then adb shell screencap -p /sdcard/shot.png < /dev/null; adb pull /sdcard/shot.png "$f" > /dev/null 2>&1 < /dev/null; fi
+      if [ ! -s "$f" ]; then d=$(mktemp -d); adb emu screenrecord screenshot "$d" < /dev/null; ls -l "$d"
+        g=$(ls "$d"/*.png 2>/dev/null | head -1); [ -n "$g" ] && mv "$g" "$f"; rm -rf "$d"; fi
       ls -l "$f" ;;
     dump) adb shell uiautomator dump /sdcard/ui.xml > /dev/null 2>&1; adb pull /sdcard/ui.xml "$OUT/$1.xml" > /dev/null 2>&1 ;;
     file) name=$1; shift; printf "$*" | adb shell run-as "$PKG" sh -c "'mkdir -p files && cat > files/$name'"; adb shell run-as "$PKG" cat "files/$name" < /dev/null; echo ;;
