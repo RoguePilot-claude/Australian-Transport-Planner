@@ -1041,7 +1041,7 @@ export component AppWindow inherits Window {
     // screen while the Map chip is on.
     in-out property <length> split: root.height * 0.42;
     property <length> chips-height: 54px;
-    property <length> map-height: root.tab == 1 ? root.height - root.top-inset - root.chips-height : root.split;
+    property <length> map-height: root.tab == 1 ? root.height - root.top-inset - root.chips-height - root.bottom-inset : root.split;
     property <length> head-height: root.layout == 0 ? root.tabs-height : root.layout == 2 ? root.map-height + root.chips-height : root.layout == 3 ? 52px : 0px;
     property <length> content-top: root.top-inset + root.head-height;
     property <length> content-height: root.height - root.content-top - root.nav-height;
@@ -1180,7 +1180,7 @@ export component AppWindow inherits Window {
                 Chip { text: "Now"; active: root.tab == 4; clicked => { root.tab = 4; } }
                 Chip { text: "Saved"; active: root.tab == 2; clicked => { root.tab = 2; } }
                 Chip { text: root.tab == 1 ? "Map ↓" : "Map ↑"; active: root.tab == 1; clicked => { root.tab = root.tab == 1 ? 0 : 1; } }
-                Chip { text: "⚙"; active: root.tab == 3; clicked => { root.tab = 3; } }
+                Chip { text: "Settings"; active: root.tab == 3; clicked => { root.tab = 3; } }
             }
         }
         // Layout 3: the home screen's name and Settings, or Back to it.
@@ -1199,7 +1199,7 @@ export component AppWindow inherits Window {
                 font-weight: 700;
                 color: Palette.foreground;
             }
-            if root.tab == 5: Button { text: "⚙ Settings"; clicked => { root.tab = 3; } }
+            if root.tab == 5: Button { text: "Settings"; clicked => { root.tab = 3; } }
         }
 
         if root.tab == 0: ScrollView {
@@ -1377,6 +1377,8 @@ export component AppWindow inherits Window {
                             VerticalLayout {
                                 Rectangle {
                                     // The new layouts: one row each, times first, the legs as a bar.
+                                    // A layout around both, so the row takes the height of the one shown.
+                                    VerticalLayout {
                                     if root.layout != 0: VerticalLayout {
                                         padding: 6px;
                                         spacing: 5px;
@@ -1428,6 +1430,7 @@ export component AppWindow inherits Window {
                                         Text { text: r.changes; width: 30px; font-size: 12px; color: Palette.foreground; }
                                         Text { text: r.wait; width: 34px; font-size: 12px; color: Palette.foreground; }
                                         Text { text: r.walk; width: 34px; font-size: 12px; color: Palette.foreground; }
+                                    }
                                     }
                                     TouchArea {
                                         clicked => {
@@ -1499,7 +1502,7 @@ export component AppWindow inherits Window {
             y: root.layout == 2 ? root.top-inset : root.content-top;
             height: root.layout == 2 ? root.map-height : root.content-height;
             padding: 8px;
-            padding-bottom: 56px; // clear of the gesture bar
+            padding-bottom: root.layout == 0 || root.layout == 3 ? 56px : 8px; // clear of the gesture bar, or of the tabs or chips under it
             spacing: 6px;
             HorizontalLayout {
                 spacing: 6px;

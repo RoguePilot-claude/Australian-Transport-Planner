@@ -124,7 +124,7 @@ live times (a late train is moved, a cancelled one left out) and the map shows l
   - **Tabs on top (as before)**: the five tabs across the top.
   - **Tabs at the bottom**: Plan, Now, Map, Saved and Settings along the bottom, and each
     option as one card with its times first and its legs as a coloured bar.
-  - **Map first**: the map fills the top of the screen with Plan, Now, Saved, Map and ⚙ under
+  - **Map first**: the map fills the top of the screen with Plan, Now, Saved, Map and Settings under
     it; drag the handle above them to make the map taller or shorter, and Map ↑ fills the
     screen with it.
   - **One home screen**: the pinned trip, Where to?, the saved trips and the next trains on
