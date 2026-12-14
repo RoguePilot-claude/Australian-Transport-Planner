@@ -1,4 +1,4 @@
-# Run 13: the widget's new look. With a saved trip (Westall to Upfield), put the widget on the
+# Run 14: the widget's new look, one row per train. With a saved trip (Westall to Upfield), put the widget on the
 # home screen and look at its trains; pin 08:00 tomorrow in the app and look again; flip and
 # unpin.
 # Taps in dp (1080 x 2400 at 420 dpi = 411 x 914 dp) from the top of the app, measured from

@@ -201,14 +201,34 @@ pub fn widget_view(
         return WidgetView::message(title, "Open Trains (Rust) and download the timetable first.", true);
     }
     session.set_live(date, live);
-    let mut views = match session.plan(date, from, to, now) {
-        Ok(v) => v,
-        Err(e) => return WidgetView::message(title, &format!("{e} in today's timetable."), true),
-    };
-    session.apply_live(&mut views, live);
-    let times_live = session.planned_live();
-    let mut trains: Vec<_> = views.into_iter().filter(|v| v.has_journey).collect();
-    trains.sort_by_key(|v| v.depart_at);
+    // One row per departure, with its quickest way there; planning again from just after the
+    // last one found until there are enough.
+    let mut trains: Vec<OptionView> = Vec::new();
+    let mut times_live = false;
+    let mut from_time = now;
+    for round in 0..ROWS + 1 {
+        let mut views = match session.plan(date, from, to, from_time) {
+            Ok(v) => v,
+            Err(e) if round == 0 => return WidgetView::message(title, &format!("{e} in today's timetable."), true),
+            Err(_) => break,
+        };
+        session.apply_live(&mut views, live);
+        times_live |= session.planned_live();
+        let before = trains.len();
+        for v in views.into_iter().filter(|v| v.has_journey) {
+            match trains.iter_mut().find(|t| t.depart_at == v.depart_at) {
+                Some(t) if v.arrive_at < t.arrive_at => *t = v,
+                Some(_) => {}
+                None => trains.push(v),
+            }
+        }
+        trains.sort_by_key(|v| v.depart_at);
+        let Some(last) = trains.last() else { break };
+        if trains.len() >= ROWS || trains.len() == before {
+            break;
+        }
+        from_time = last.depart_at + 60;
+    }
     trains.truncate(ROWS);
     if trains.is_empty() {
         return WidgetView::message(title, "No more trains today in the timetable.", true);

@@ -162,8 +162,10 @@ follow the real track; trams and buses are drawn stop to stop.
 ### Home-screen widget
 
 Long-press the home screen, tap **Widgets**, find **Trains (Rust)** and drag **Next trains**
-onto the screen. It shows the next three trips for a saved trip, with live delays when a key
-is set, and the timetable warning when it's out of date. Tap ⇄ to flip the direction and ↻
+onto the screen. It shows the next three trains for a saved trip, one row each: when it
+leaves and gets in, the quickest way to change, the platform, and a badge with how long until
+it leaves (green, amber or red with live news when a key is set). It also shows the
+timetable warning when it's out of date. Tap ⇄ to flip the direction and ↻
 to update it; it also updates itself about every 30 minutes.
 
 While you have a trip pinned, the widget follows that trip instead: what to do next (where
