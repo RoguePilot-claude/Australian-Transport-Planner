@@ -794,6 +794,13 @@ pub fn build_with(feed: &Feed, date: Date, links: &[WalkingLink], modes: &[Mode]
     for (i, s) in stations.iter().enumerate() {
         by_name.entry(normalise_name(&s.name)).or_insert(i as u32);
     }
+    // A walking link replaces the feed's own walk between the same two stations, so its
+    // platform to platform time is the one used.
+    let linked: Vec<(u32, u32)> = links
+        .iter()
+        .filter_map(|l| Some((*by_name.get(&normalise_name(&l.station_a))?, *by_name.get(&normalise_name(&l.station_b))?)))
+        .collect();
+    footpaths.retain(|&(a, b, _)| !linked.iter().any(|&(x, y)| (a, b) == (x, y) || (a, b) == (y, x)));
     for link in links {
         let a = by_name.get(&normalise_name(&link.station_a));
         let b = by_name.get(&normalise_name(&link.station_b));

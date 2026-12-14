@@ -4,7 +4,10 @@ An Android app, written in Rust, that plans Melbourne trips by train, tram and b
 you choose where to change, comparing the options side by side. It knows the Metro Tunnel
 walking links (State Library to Melbourne Central, Town Hall to Flinders Street, Arden to
 North Melbourne) and line switches such as Caulfield onto a Frankston train into the City
-Loop.
+Loop. Those walks are timed platform to platform from how far you walk and how deep the
+escalators go: 8 minutes between Flinders Street and Town Hall (as PTV's journey planner
+says), 9 between Melbourne Central and State Library, and 8 between North Melbourne and
+Arden. See `rust/core/src/links.rs`.
 
 Status (13 Dec 2026): builds and runs. The core has 69 unit tests, and the router matches a
 brute-force reference on 16,000 random trips. Trams and buses are new in build 12 and have
