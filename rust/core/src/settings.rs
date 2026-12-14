@@ -63,11 +63,13 @@ pub struct Settings {
     pub auto_update: bool,
     /// Draw OpenStreetMap's street map under the Map tab and let its search find places.
     pub street_map: bool,
+    /// Show service alerts that are only about car parks.
+    pub car_park_alerts: bool,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { cutoff_minutes: 30, extra_change_minutes: 0, walk_percent: 100, live_auto: true, modes: Modes::All, auto_update: true, street_map: true }
+        Settings { cutoff_minutes: 30, extra_change_minutes: 0, walk_percent: 100, live_auto: true, modes: Modes::All, auto_update: true, street_map: true, car_park_alerts: true }
     }
 }
 
@@ -79,14 +81,15 @@ impl Settings {
 
     pub fn encode(&self) -> String {
         format!(
-            "cutoff_minutes={}\nextra_change_minutes={}\nwalk_percent={}\nlive_auto={}\nmodes={}\nauto_update={}\nstreet_map={}\n",
+            "cutoff_minutes={}\nextra_change_minutes={}\nwalk_percent={}\nlive_auto={}\nmodes={}\nauto_update={}\nstreet_map={}\ncar_park_alerts={}\n",
             self.cutoff_minutes,
             self.extra_change_minutes,
             self.walk_percent,
             self.live_auto,
             self.modes.key(),
             self.auto_update,
-            self.street_map
+            self.street_map,
+            self.car_park_alerts
         )
     }
 
@@ -105,6 +108,7 @@ impl Settings {
                 ("live_auto", _) if v == "true" || v == "false" => s.live_auto = v == "true",
                 ("auto_update", _) if v == "true" || v == "false" => s.auto_update = v == "true",
                 ("street_map", _) if v == "true" || v == "false" => s.street_map = v == "true",
+                ("car_park_alerts", _) if v == "true" || v == "false" => s.car_park_alerts = v == "true",
                 ("modes", _) => {
                     if let Some(m) = Modes::CHOICES.into_iter().find(|m| m.key() == v) {
                         s.modes = m;
@@ -166,6 +170,7 @@ mod tests {
             modes: Modes::TrainsAndTrams,
             auto_update: false,
             street_map: false,
+            car_park_alerts: false,
         };
         assert_eq!(Settings::decode(&s.encode()), s);
         assert_eq!(Settings::decode(""), Settings::default());

@@ -974,6 +974,7 @@ export component AppWindow inherits Window {
     // Picking a stop for From (1) or To (2) on the map, or 0.
     in-out property <int> pick-target;
     in-out property <int> street-map-index;
+    in-out property <int> car-park-index;
     // 0 = Trip (plan and options), 1 = Map, 2 = Saved trips, 3 = Settings, 4 = Current trip,
     // 5 = the home screen (layout 3).
     in-out property <int> tab;
@@ -1773,6 +1774,12 @@ export component AppWindow inherits Window {
                     choices: ["On, from OpenStreetMap", "Off"];
                     index <=> root.street-map-index;
                     chosen(i) => { root.setting-choose(7, i); }
+                }
+                SettingChoice {
+                    title: "Alerts about car parks";
+                    choices: ["Show", "Hide"];
+                    index <=> root.car-park-index;
+                    chosen(i) => { root.setting-choose(8, i); }
                 }
 
                 // Live delays: needs the user's own Transport Victoria API key.

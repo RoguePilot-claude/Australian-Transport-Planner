@@ -37,6 +37,13 @@ pub struct LiveAlert {
 }
 
 impl LiveAlert {
+    /// Whether the alert is about car parks (a car park closed or full, parking works),
+    /// going by its headline.
+    pub fn about_car_parks(&self) -> bool {
+        let h = self.header.to_lowercase();
+        ["car park", "carpark", "parking"].iter().any(|w| h.contains(w))
+    }
+
     pub fn active_at(&self, now: i64) -> bool {
         let now = now.max(0) as u64;
         (self.start == 0 || now >= self.start) && (self.end == 0 || now <= self.end)
@@ -188,6 +195,11 @@ pub fn journey_live(j: &Journey, tt: &Timetable, feed: &LiveFeed) -> OptionLive 
 /// already include the delays, so they aren't added again, and the planner has already left
 /// out changes that no longer work.
 pub fn journey_live_on(j: &Journey, tt: &Timetable, feed: &LiveFeed, times_are_live: bool) -> OptionLive {
+    journey_live_with(j, tt, feed, times_are_live, true)
+}
+
+/// [journey_live_on], leaving out alerts about car parks unless `car_park_alerts`.
+pub fn journey_live_with(j: &Journey, tt: &Timetable, feed: &LiveFeed, times_are_live: bool, car_park_alerts: bool) -> OptionLive {
     let mut legs = Vec::new();
     let (mut cancelled, mut missed, mut known) = (false, false, false);
     let mut ready_at: Option<Seconds> = None;
@@ -244,6 +256,7 @@ pub fn journey_live_on(j: &Journey, tt: &Timetable, feed: &LiveFeed, times_are_l
         feed.alerts
             .iter()
             .filter(|a| a.active_at(feed.fetched_at))
+            .filter(|a| car_park_alerts || !a.about_car_parks())
             .filter(|a| {
                 a.route_ids.iter().any(|r| tt.route_line.get(r).is_some_and(|l| lines.contains(l)))
                     || a.stop_ids.iter().any(|s| tt.stop_station.get(s).is_some_and(|st| stations.contains(st)))
@@ -726,6 +739,14 @@ pub(crate) mod tests {
             ["Buses replace Upfield trains", "Lift out of order at Town Hall"]
         );
         assert_eq!(realtime_trip_ids("a+b@prev"), ["a", "b"]);
+
+        // Car park alerts show unless the setting hides them.
+        f.alerts.push(a("Town Hall: Car park closed for works", &[], &["THL-P1"], 0, 0));
+        assert_eq!(journey_live(&j, &tt, &f).alerts.len(), 3);
+        let hidden = journey_live_with(&j, &tt, &f, false, false);
+        assert_eq!(hidden.alerts.len(), 2);
+        assert_eq!(hidden.summary, "A train on this trip is cancelled. 2 service alerts");
+        assert!(!f.alerts[0].about_car_parks() && f.alerts[4].about_car_parks());
     }
 
     #[test]

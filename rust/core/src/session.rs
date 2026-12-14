@@ -3,7 +3,7 @@
 //! onto Slint; tests drive them directly.
 
 use crate::links::WalkingLink;
-use crate::live::{journey_live_on, trains_for, with_live, LiveFeed, LiveLevel};
+use crate::live::{journey_live_with, trains_for, with_live, LiveFeed, LiveLevel};
 use crate::map::{journey_map, JourneyMap, TrackShapes};
 use crate::planner::Planner;
 use crate::settings::{self, Settings};
@@ -266,8 +266,9 @@ impl Session {
         let i = views.iter().position(|v| v.has_journey && v.label == label)?;
         let mut v = views.into_iter().nth(i)?;
         if let (Some(feed), Some(j)) = (feed, journeys.get(i).cloned().flatten()) {
+            let car_parks = self.settings.car_park_alerts;
             let (tt, _) = self.plan_tt(date)?;
-            lay_live(&mut v, &j, tt, feed, times_live);
+            lay_live(&mut v, &j, tt, feed, times_live, car_parks);
         }
         Some(v)
     }
@@ -382,6 +383,7 @@ impl Session {
         if self.ensure(date).is_none() {
             return;
         }
+        let car_parks = self.settings.car_park_alerts;
         let Some((tt, _)) = self.plan_tt(date) else { return };
         for (v, j) in views.iter_mut().zip(&journeys) {
             v.live_summary.clear();
@@ -392,14 +394,14 @@ impl Session {
                 l.live_level = LiveLevel::None;
             }
             let (Some(feed), Some(j)) = (feed, j) else { continue };
-            lay_live(v, j, tt, feed, times_live);
+            lay_live(v, j, tt, feed, times_live, car_parks);
         }
     }
 }
 
 /// Live news for one option's journey, on its view.
-fn lay_live(v: &mut OptionView, j: &Journey, tt: &Timetable, feed: &LiveFeed, times_live: bool) {
-    let live = journey_live_on(j, tt, feed, times_live);
+fn lay_live(v: &mut OptionView, j: &Journey, tt: &Timetable, feed: &LiveFeed, times_live: bool, car_parks: bool) {
+    let live = journey_live_with(j, tt, feed, times_live, car_parks);
     v.live_summary = live.summary;
     v.live_level = live.level;
     v.alerts = live.alerts.into_iter().map(|a| (a.header, a.description)).collect();

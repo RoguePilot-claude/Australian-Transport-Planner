@@ -663,6 +663,7 @@ pub fn run(data_dir: PathBuf, external_dir: Option<PathBuf>) -> Result<(), slint
                 3 => s.live_auto = index == 0,
                 5 => s.modes = Modes::CHOICES.get(index.max(0) as usize).copied().unwrap_or_default(),
                 7 => s.street_map = index == 0,
+                8 => s.car_park_alerts = index == 0,
                 _ => s.auto_update = index == 0,
             }
             g.session.set_settings(s);
@@ -678,6 +679,12 @@ pub fn run(data_dir: PathBuf, external_dir: Option<PathBuf>) -> Result<(), slint
         show_settings(&ui, &s);
         if which == 7 {
             draw_map(&ui, &a);
+        }
+        if which == 8 {
+            apply_live(&ui, &a);
+            rebuild_pin(&a);
+            show_pin(&ui, &a);
+            show_home(&ui, &a);
         }
         widget::refresh();
     });
@@ -1079,6 +1086,7 @@ fn show_settings(ui: &AppWindow, s: &Settings) {
     ui.set_modes_index(Modes::CHOICES.iter().position(|&m| m == s.modes).unwrap_or(0) as i32);
     ui.set_auto_update_index(if s.auto_update { 0 } else { 1 });
     ui.set_street_map_index(if s.street_map { 0 } else { 1 });
+    ui.set_car_park_index(if s.car_park_alerts { 0 } else { 1 });
     ui.set_options_note(
         format!(
             "Plan lists every place to change that gets you there within {} minutes of the fastest trip, quickest first.",
@@ -2392,7 +2400,8 @@ fn fetch_live(ui: &AppWindow, app: &Shared) {
             ui.set_live_busy(false);
             match result {
                 Ok(feed) => {
-                    let alerts = feed.alerts.iter().filter(|a| a.active_at(feed.fetched_at)).count();
+                    let car_parks = app.lock().unwrap().session.settings().car_park_alerts;
+                    let alerts = feed.alerts.iter().filter(|a| a.active_at(feed.fetched_at) && (car_parks || !a.about_car_parks())).count();
                     {
                         let mut g = app.lock().unwrap();
                         g.live = Some(feed);
