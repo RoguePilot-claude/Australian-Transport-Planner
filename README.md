@@ -141,8 +141,8 @@ live times (a late train is moved, a cancelled one left out) and the map shows l
   widget's saved trip, and the Trip tab when it opens on it, go the other way (Westall to
   Upfield in the morning, Upfield to Westall after). The widget's flip button still turns it
   round until the next switch.
-- **Alerts about car parks**: show them, or hide alerts whose headline is about a car park
-  or parking (in the app, the widget and the pinned trip's notifications).
+- **Alerts about car parks**: show them, or hide alerts about car parks, car spaces or
+  parking (by their headline, or by their text when the headline isn't about the services) (in the app, the widget and the pinned trip's notifications).
 - **Show change options up to** 15, 30, 45 or 60 minutes slower than the fastest.
 - **Time to change trains**: the timetable's minimum, or 2 or 5 minutes more.
 - **Walking pace**: normal, or walks taking 125% or 150% of the usual time.

@@ -37,11 +37,16 @@ pub struct LiveAlert {
 }
 
 impl LiveAlert {
-    /// Whether the alert is about car parks (a car park closed or full, parking works),
-    /// going by its headline.
+    /// Whether the alert is about car parks (a car park closed or full, fewer car spaces,
+    /// parking works): its headline says so, or its text does and the headline says nothing
+    /// about the trains, trams or buses themselves.
     pub fn about_car_parks(&self) -> bool {
-        let h = self.header.to_lowercase();
-        ["car park", "carpark", "parking"].iter().any(|w| h.contains(w))
+        const PARKING: [&str; 7] = ["car park", "carpark", "car-park", "car space", "parking", "car bay", "car spot"];
+        const SERVICE: [&str; 10] = ["train", "tram", "bus", "replace", "delay", "cancel", "disruption", "line", "platform", "station closed"];
+        let words = |t: &str| t.to_lowercase().split_whitespace().collect::<Vec<_>>().join(" ");
+        let (h, d) = (words(&self.header), words(&self.description));
+        let says = |t: &str| PARKING.iter().any(|w| t.contains(w));
+        says(&h) || (says(&d) && !SERVICE.iter().any(|w| h.contains(w)))
     }
 
     pub fn active_at(&self, now: i64) -> bool {
@@ -747,6 +752,12 @@ pub(crate) mod tests {
         assert_eq!(hidden.alerts.len(), 2);
         assert_eq!(hidden.summary, "A train on this trip is cancelled. 2 service alerts");
         assert!(!f.alerts[0].about_car_parks() && f.alerts[4].about_car_parks());
+        let says = |h: &str, d: &str| LiveAlert { header: h.into(), description: d.into(), ..Default::default() }.about_car_parks();
+        assert!(says("Reduced car spaces at Westall", ""));
+        assert!(says("Westall Station:  Car  Spaces unavailable", ""));
+        assert!(says("Works at Cheltenham Station", "About 40 car spaces will be closed."));
+        assert!(!says("Buses replace trains on the Upfield line", "Car spaces at Coburg stay open."));
+        assert!(!says("Lift out of order at Town Hall", ""));
     }
 
     #[test]
