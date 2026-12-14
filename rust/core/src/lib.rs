@@ -9,6 +9,7 @@ pub mod current;
 pub mod date;
 pub mod freshness;
 pub mod gtfs;
+pub mod home;
 pub mod favourites;
 pub mod links;
 pub mod live;

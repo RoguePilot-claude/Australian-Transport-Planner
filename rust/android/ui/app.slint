@@ -857,6 +857,8 @@ component StationField inherits VerticalLayout {
     in property <string> label;
     in-out property <string> text;
     in property <[string]> matches;
+    // Settings' home and work boxes have no Map button.
+    in property <bool> map-button: true;
     callback edited(string);
     callback picked(string);
     // Tapped into: the app offers the last few stations before anything is typed.
@@ -877,7 +879,7 @@ component StationField inherits VerticalLayout {
             edited(t) => { root.edited(t); }
             changed has-focus => { if self.has-focus { root.focused(); } }
         }
-        Button { text: "Map"; clicked => { root.map-pick(); } }
+        if root.map-button: Button { text: "Map"; clicked => { root.map-pick(); } }
     }
     for m in matches: Rectangle {
         height: 44px;
@@ -993,6 +995,21 @@ export component AppWindow inherits Window {
 
     in property <[FavRow]> favourites;
     in property <bool> is-favourite;
+    // Home and work, from Settings: the boxes, their suggestions, whether both are saved and
+    // a line on what they're used for.
+    in-out property <string> home-text;
+    in-out property <string> work-text;
+    in property <[string]> home-matches;
+    in property <[string]> work-matches;
+    in property <bool> home-set;
+    in property <string> home-note;
+    callback home-edited(int, string);
+    callback home-picked(int, string);
+    callback home-focused(int);
+    callback save-home();
+    callback clear-home();
+    // The Trip tab's button: home to work, or the way back, as the time of day says.
+    callback home-trip();
 
     in property <string> live-status: "Off";
     in property <bool> live-key-set;
@@ -1327,6 +1344,7 @@ export component AppWindow inherits Window {
                     alignment: start;
                     spacing: 8px;
                     Button { text: "⇅ Swap"; clicked => { root.swap(); } }
+                    if root.home-set: Button { text: "⌂ Home trip"; clicked => { root.home-trip(); } }
                     Button {
                         text: root.is-favourite ? "★ Saved" : "☆ Save trip";
                         enabled: root.from-text != "" && root.to-text != "";
@@ -1751,6 +1769,40 @@ export component AppWindow inherits Window {
                     chosen(i) => { root.layout-chosen(i); }
                 }
 
+                // Home and work: the trip the widget, the home screen and the Home trip button use.
+                Card {
+                    VerticalLayout {
+                        padding: 12px;
+                        spacing: 8px;
+                        Text { text: "Home and work"; font-weight: 600; color: Palette.foreground; }
+                        StationField {
+                            label: "Home";
+                            text <=> root.home-text;
+                            matches: root.home-matches;
+                            map-button: false;
+                            edited(t) => { root.home-edited(1, t); }
+                            focused => { root.home-focused(1); }
+                            picked(s) => { root.home-picked(1, s); }
+                        }
+                        StationField {
+                            label: "Work";
+                            text <=> root.work-text;
+                            matches: root.work-matches;
+                            map-button: false;
+                            edited(t) => { root.home-edited(2, t); }
+                            focused => { root.home-focused(2); }
+                            picked(s) => { root.home-picked(2, s); }
+                        }
+                        HorizontalLayout {
+                            spacing: 8px;
+                            alignment: start;
+                            Button { text: "Save"; primary: true; enabled: root.home-text != "" && root.work-text != ""; clicked => { root.save-home(); } }
+                            if root.home-set: Button { text: "Clear"; clicked => { root.clear-home(); } }
+                        }
+                        Text { text: root.home-note; font-size: 12px; wrap: word-wrap; color: Palette.foreground.with-alpha(0.75); }
+                    }
+                }
+
                 // The timetable: what's saved, getting a new one, and updating by itself.
                 Card {
                     VerticalLayout {
@@ -1804,7 +1856,7 @@ export component AppWindow inherits Window {
                     chosen(i) => { root.setting-choose(8, i); }
                 }
                 SettingChoice {
-                    title: "Saved trip goes the way back from";
+                    title: "Home trip and widget go the way back from";
                     choices: ["Never", "11:00", "12:00", "13:00", "14:00", "15:00"];
                     index <=> root.way-back-index;
                     chosen(i) => { root.setting-choose(9, i); }
@@ -1908,7 +1960,7 @@ export component AppWindow inherits Window {
                 }
                 Text { text: "Home-screen widget"; font-size: 16px; font-weight: 600; color: Palette.foreground; }
                 if root.widget-trip-choices.length == 0: Text {
-                    text: "Save a trip to choose which one the widget shows. Add the widget by holding the home screen and picking Widgets, then Trains (Rust).";
+                    text: "Set home and work above, or save a trip, to choose what the widget shows. Add the widget by holding the home screen and picking Widgets, then Trains (Rust).";
                     wrap: word-wrap;
                     font-size: 13px;
                     color: Palette.foreground.with-alpha(0.8);

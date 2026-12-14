@@ -26,6 +26,7 @@ use trainplanner_core::stops::{self, StopIndex};
 use trainplanner_core::tiles::{self, TileKey};
 use trainplanner_core::current::CurrentTrip;
 use trainplanner_core::freshness::{self, TimetableInfo};
+use trainplanner_core::home::{self, HomeWork};
 use trainplanner_core::recent;
 use trainplanner_core::settings::{Modes, Settings, CUTOFF_CHOICES, EXTRA_CHANGE_CHOICES, WALK_CHOICES, WAY_BACK_CHOICES};
 use trainplanner_core::session::{OptionView, Session};
@@ -63,6 +64,8 @@ const PIN: &str = "\u{1}pinned";
 const LOCATION_FILE: &str = "location.txt";
 /// Which saved trip the home-screen widget shows (its place in the list).
 const WIDGET_TRIP_FILE: &str = "widget_trip.txt";
+/// Home and work, as Settings has them ("home=…" and "work=…").
+const HOME_FILE: &str = "home_work.txt";
 /// Which layout to try: 0 tabs on top, 1 tabs at the bottom, 2 map first, 3 one home screen.
 const LAYOUT_FILE: &str = "layout.txt";
 /// Live info is refreshed this often while today's options are on screen...
@@ -223,10 +226,18 @@ pub fn run(data_dir: PathBuf, external_dir: Option<PathBuf>) -> Result<(), slint
     if layout == 3 {
         ui.set_tab(5);
     }
-    if let Some((f, t)) = read(LAST_TRIP_FILE).trim().split_once('\t') {
+    let home_work = HomeWork::decode(&read(HOME_FILE));
+    show_home_work(&ui, &home_work, "");
+    let last = read(LAST_TRIP_FILE).trim().split_once('\t').map(|(f, t)| (f.to_string(), t.to_string()));
+    if home_work.is_set() && last.as_ref().is_none_or(|(f, t)| home_work.matches(f, t)) {
+        // Home and work open the way they go at this time of day.
+        let (f, t) = home_work.way_at(&settings, local_now().1);
+        ui.set_from_text(f.into());
+        ui.set_to_text(t.into());
+    } else if let Some((f, t)) = &last {
         // The widget's saved trip opens the way it goes at this time of day, when set.
         let choice = read(WIDGET_TRIP_FILE).trim().parse::<usize>().unwrap_or(0);
-        let saved = favs.get(choice).filter(|v| (v.from == f && v.to == t) || (v.from == t && v.to == f));
+        let saved = favs.get(choice).filter(|v| (&v.from == f && &v.to == t) || (&v.from == t && &v.to == f));
         let (f, t) = match saved {
             Some(v) if settings.way_back_from > 0 => {
                 if settings.way_back_at(local_now().1) {
@@ -235,7 +246,7 @@ pub fn run(data_dir: PathBuf, external_dir: Option<PathBuf>) -> Result<(), slint
                     (v.from.as_str(), v.to.as_str())
                 }
             }
-            _ => (f, t),
+            _ => (f.as_str(), t.as_str()),
         };
         ui.set_from_text(f.into());
         ui.set_to_text(t.into());
@@ -431,6 +442,114 @@ pub fn run(data_dir: PathBuf, external_dir: Option<PathBuf>) -> Result<(), slint
         let ui = weak.unwrap();
         ui.set_to_text(name);
         ui.set_to_matches(strings(vec![]));
+        show_favourites(&ui, &a);
+    });
+    // Home and work on the Settings tab.
+    let weak = ui.as_weak();
+    let a = app.clone();
+    ui.on_home_edited(move |which, text| {
+        let ui = weak.unwrap();
+        let m = strings(matches(&a, selected_date(&ui), &text));
+        if which == 1 {
+            ui.set_home_matches(m);
+        } else {
+            ui.set_work_matches(m);
+        }
+    });
+    let weak = ui.as_weak();
+    let a = app.clone();
+    ui.on_home_focused(move |which| {
+        let ui = weak.unwrap();
+        let text = if which == 1 { ui.get_home_text() } else { ui.get_work_text() };
+        let list = strings(recent::suggestions(&a.lock().unwrap().recent, &text));
+        if which == 1 {
+            ui.set_home_matches(list);
+            ui.set_work_matches(strings(vec![]));
+        } else {
+            ui.set_work_matches(list);
+            ui.set_home_matches(strings(vec![]));
+        }
+    });
+    let weak = ui.as_weak();
+    ui.on_home_picked(move |which, name| {
+        let ui = weak.unwrap();
+        if which == 1 {
+            ui.set_home_text(name);
+        } else {
+            ui.set_work_text(name);
+        }
+        ui.set_home_matches(strings(vec![]));
+        ui.set_work_matches(strings(vec![]));
+    });
+    let weak = ui.as_weak();
+    let a = app.clone();
+    ui.on_save_home(move || {
+        let ui = weak.unwrap();
+        ui.set_home_matches(strings(vec![]));
+        ui.set_work_matches(strings(vec![]));
+        let date = selected_date(&ui);
+        // Each box has to name a station or stop the timetable knows, when there is one.
+        let check = |text: &str| -> Option<String> {
+            let mut g = a.lock().unwrap();
+            if !g.session.has_feed() {
+                return Some(text.trim().to_string());
+            }
+            let want = trainplanner_core::timetable::normalise_name(text);
+            g.session.search(date, text, 6).into_iter().find(|n| trainplanner_core::timetable::normalise_name(n) == want)
+        };
+        let (home_text, work_text) = (ui.get_home_text(), ui.get_work_text());
+        let (Some(h), Some(w)) = (check(&home_text), check(&work_text)) else {
+            let bad = if check(&home_text).is_none() { home_text } else { work_text };
+            show_home_work(&ui, &HomeWork::default(), &format!("No station or stop is called {bad}. Pick one from the list as you type."));
+            return;
+        };
+        let hw = HomeWork::new(&h, &w);
+        if !hw.is_set() {
+            show_home_work(&ui, &hw, "Home and work need to be two different stations.");
+            return;
+        }
+        let (dir, settings) = {
+            let g = a.lock().unwrap();
+            (g.data_dir.clone(), g.session.settings())
+        };
+        let _ = std::fs::write(dir.join(HOME_FILE), hw.encode());
+        // The widget shows home and work from now on; Settings can pick a saved trip again.
+        let _ = std::fs::write(dir.join(WIDGET_TRIP_FILE), home::WIDGET_HOME);
+        let (f, t) = hw.way_at(&settings, local_now().1);
+        ui.set_from_text(f.into());
+        ui.set_to_text(t.into());
+        show_home_work(&ui, &hw, "");
+        show_favourites(&ui, &a);
+        widget::refresh();
+    });
+    let weak = ui.as_weak();
+    let a = app.clone();
+    ui.on_clear_home(move || {
+        let ui = weak.unwrap();
+        let dir = a.lock().unwrap().data_dir.clone();
+        let _ = std::fs::remove_file(dir.join(HOME_FILE));
+        let _ = std::fs::write(dir.join(WIDGET_TRIP_FILE), "0");
+        ui.set_home_text("".into());
+        ui.set_work_text("".into());
+        show_home_work(&ui, &HomeWork::default(), "");
+        show_favourites(&ui, &a);
+        widget::refresh();
+    });
+    let weak = ui.as_weak();
+    let a = app.clone();
+    ui.on_home_trip(move || {
+        let ui = weak.unwrap();
+        let (dir, settings) = {
+            let g = a.lock().unwrap();
+            (g.data_dir.clone(), g.session.settings())
+        };
+        let hw = HomeWork::decode(&std::fs::read_to_string(dir.join(HOME_FILE)).unwrap_or_default());
+        if !hw.is_set() {
+            return;
+        }
+        let (f, t) = hw.next_way(&settings, local_now().1, &ui.get_from_text(), &ui.get_to_text());
+        ui.set_from_text(f.into());
+        ui.set_to_text(t.into());
         show_favourites(&ui, &a);
     });
     let weak = ui.as_weak();
@@ -688,7 +807,8 @@ pub fn run(data_dir: PathBuf, external_dir: Option<PathBuf>) -> Result<(), slint
         if which == 4 {
             // Which saved trip the home-screen widget shows.
             let dir = a.lock().unwrap().data_dir.clone();
-            let _ = std::fs::write(dir.join(WIDGET_TRIP_FILE), index.max(0).to_string());
+            let hw = HomeWork::decode(&std::fs::read_to_string(dir.join(HOME_FILE)).unwrap_or_default());
+            let _ = std::fs::write(dir.join(WIDGET_TRIP_FILE), home::widget_choice_text(&hw, index.max(0) as usize));
             ui.set_widget_trip_index(index.max(0));
             widget::refresh();
             return;
@@ -2401,6 +2521,24 @@ fn save_favourites(g: &App) {
     widget::refresh();
 }
 
+/// Settings' home and work boxes and the line under them; `problem`, when not empty, takes
+/// the line's place and the boxes keep what was typed.
+fn show_home_work(ui: &AppWindow, hw: &HomeWork, problem: &str) {
+    if problem.is_empty() {
+        ui.set_home_text(hw.home.as_str().into());
+        ui.set_work_text(hw.work.as_str().into());
+        ui.set_home_set(hw.is_set());
+    }
+    let note = if !problem.is_empty() {
+        problem.to_string()
+    } else if hw.is_set() {
+        "The widget, the home screen and the Home trip button on the Trip tab use these. They go the way back from the hour set below.".to_string()
+    } else {
+        "Pick the two stations or stops you travel between most. Any two work the same: where to change, walks and platforms come from the timetable.".to_string()
+    };
+    ui.set_home_note(note.into());
+}
+
 /// The Saved tab's list, and whether the trip in From and To is one of them.
 fn show_favourites(ui: &AppWindow, app: &Shared) {
     let g = app.lock().unwrap();
@@ -2408,9 +2546,11 @@ fn show_favourites(ui: &AppWindow, app: &Shared) {
     ui.set_favourites(ModelRc::new(VecModel::from(rows)));
     ui.set_is_favourite(favourites::contains(&g.favourites, &ui.get_from_text(), &ui.get_to_text()));
     // The widget's trip choice in Settings.
-    let shown = std::fs::read_to_string(g.data_dir.join(WIDGET_TRIP_FILE)).ok().and_then(|t| t.trim().parse::<usize>().ok()).unwrap_or(0);
-    ui.set_widget_trip_choices(strings(g.favourites.iter().map(|f| f.title()).collect()));
-    ui.set_widget_trip_index(shown.min(g.favourites.len().saturating_sub(1)) as i32);
+    let shown = std::fs::read_to_string(g.data_dir.join(WIDGET_TRIP_FILE)).unwrap_or_default();
+    let hw = HomeWork::decode(&std::fs::read_to_string(g.data_dir.join(HOME_FILE)).unwrap_or_default());
+    let (choices, index) = home::widget_choices(&g.favourites, &hw, &shown);
+    ui.set_widget_trip_choices(strings(choices));
+    ui.set_widget_trip_index(index as i32);
     drop(g);
     show_home(ui, app);
 }
@@ -2426,14 +2566,16 @@ fn show_home(ui: &AppWindow, app: &Shared) {
         return;
     }
     let (today, now) = local_now();
-    let choice = std::fs::read_to_string(g.data_dir.join(WIDGET_TRIP_FILE)).ok().and_then(|t| t.trim().parse::<usize>().ok()).unwrap_or(0);
+    let shown = std::fs::read_to_string(g.data_dir.join(WIDGET_TRIP_FILE)).unwrap_or_default();
+    let hw = HomeWork::decode(&std::fs::read_to_string(g.data_dir.join(HOME_FILE)).unwrap_or_default());
+    let (trips, choice) = home::widget_trip(&g.favourites, &hw, &shown);
     let fresh = g.live_got.is_some_and(|t| t.elapsed() < LIVE_PLAN_FOR);
     let state = match &g.live {
         Some(f) if fresh => trainplanner_core::widget::LiveState::Loaded(f),
         _ => trainplanner_core::widget::LiveState::Off,
     };
     let back = g.session.settings().way_back_at(now);
-    let view = trainplanner_core::widget::widget_view(&mut g.session, &g.favourites, choice, back, today, now, state);
+    let view = trainplanner_core::widget::widget_view(&mut g.session, &trips, choice, back, today, now, state);
     // widget_view set the session's live times for today; put back the ones for the plan.
     let date = g.plan_date.unwrap_or(today);
     use_live_times(g, date);

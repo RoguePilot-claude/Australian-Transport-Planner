@@ -66,7 +66,7 @@ pub struct Settings {
     /// Show service alerts that are only about car parks.
     pub car_park_alerts: bool,
     /// From this hour (0 = never) the widget and the trip the app opens with go the way
-    /// back: a saved Westall to Upfield shows Upfield to Westall in the afternoon.
+    /// back: home to work shows work to home in the afternoon, and so does the widget's saved trip.
     pub way_back_from: i32,
 }
 

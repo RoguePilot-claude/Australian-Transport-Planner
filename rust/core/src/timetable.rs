@@ -551,8 +551,9 @@ pub struct TimetableBuild {
 }
 
 /// Walks between a tram or bus stop and every served stop or station within
-/// [WALK_RADIUS_METRES], at most [MAX_WALKS_PER_STOP] from each, the nearest first. Two
-/// train stations get none: their walks come from transfers.txt and the walking links.
+/// [WALK_RADIUS_METRES], at most [MAX_WALKS_PER_STOP] from each, the nearest first. Walks
+/// between two train stations come from transfers.txt, the walking links and
+/// [nearby_station_walks].
 /// `served` is (any service stops there, a train does) for each station.
 fn nearby_walks(stations: &[Station], served: &[(bool, bool)]) -> Vec<(u32, u32, Seconds)> {
     const M_PER_DEG_LAT: f64 = 111_320.0;
@@ -593,6 +594,30 @@ fn nearby_walks(stations: &[Station], served: &[(bool, bool)]) -> Vec<(u32, u32,
         near.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
         for &(d, j) in near.iter().take(MAX_WALKS_PER_STOP) {
             out.push((i as u32, j, walk_seconds_for(d)));
+        }
+    }
+    out
+}
+
+/// Walks between two train stations within [WALK_RADIUS_METRES] of each other, estimated from
+/// the distance like the walks to tram and bus stops, plus two minutes to get off one
+/// platform and onto the other. The feed's own walks and the walking links are better
+/// figures, so the caller keeps these only for pairs that have neither.
+fn nearby_station_walks(stations: &[Station], served: &[(bool, bool)]) -> Vec<(u32, u32, Seconds)> {
+    const M_PER_DEG_LAT: f64 = 111_320.0;
+    const PLATFORMS_S: Seconds = 120;
+    let m_per_deg_lon = M_PER_DEG_LAT * (-37.8f64).to_radians().cos();
+    let xy = |s: &Station| (s.lon * m_per_deg_lon, s.lat * M_PER_DEG_LAT);
+    let trains: Vec<u32> = (0..stations.len()).filter(|&i| served[i].1 && stations[i].has_position()).map(|i| i as u32).collect();
+    let mut out = Vec::new();
+    for (k, &a) in trains.iter().enumerate() {
+        let p = xy(&stations[a as usize]);
+        for &b in &trains[k + 1..] {
+            let q = xy(&stations[b as usize]);
+            let d = ((p.0 - q.0).powi(2) + (p.1 - q.1).powi(2)).sqrt();
+            if d <= WALK_RADIUS_METRES {
+                out.push((a, b, walk_seconds_for(d) + PLATFORMS_S));
+            }
         }
     }
     out
@@ -835,6 +860,10 @@ pub fn build_with(feed: &Feed, date: Date, links: &[WalkingLink], modes: &[Mode]
             e.1 |= train;
         }
     }
+    // Walks between nearby train stations the feed and the links leave out, so a change on
+    // foot is found anywhere, not only where someone wrote it down.
+    let known: HashSet<(u32, u32)> = footpaths.iter().flat_map(|&(a, b, _)| [(a, b), (b, a)]).collect();
+    footpaths.extend(nearby_station_walks(&stations, &served).into_iter().filter(|&(a, b, _)| !known.contains(&(a, b))));
     footpaths.extend(nearby_walks(&stations, &served));
 
     let changes = (0..n as u32)
@@ -852,4 +881,49 @@ pub fn build_with(feed: &Feed, date: Date, links: &[WalkingLink], modes: &[Mode]
         .collect();
     timetable.route_line = feed.routes.iter().zip(&route_line).map(|(r, &l)| (r.id.clone(), l)).collect();
     TimetableBuild { timetable, warnings }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::{Cursor, Write};
+
+    fn zip_of(files: &[(&str, &str)]) -> Vec<u8> {
+        let mut w = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        for (name, text) in files {
+            w.start_file(*name, zip::write::SimpleFileOptions::default()).unwrap();
+            w.write_all(text.as_bytes()).unwrap();
+        }
+        w.finish().unwrap().into_inner()
+    }
+
+    /// Any two train stations close together get a walk, estimated from the distance, unless
+    /// the feed or a walking link gives one.
+    #[test]
+    fn nearby_train_stations_get_a_walk_anywhere() {
+        // Alpha and Beta are about 220 m apart on different lines; Gamma is 2 km away.
+        let feed = Feed::read_zip(Cursor::new(zip_of(&[
+            ("stops.txt", "stop_id,stop_name,stop_lat,stop_lon\nA,Alpha,-37.900,145.000\nB,Beta,-37.902,145.000\nC,Gamma,-37.918,145.000\nD,Delta,-37.950,145.000\n"),
+            ("routes.txt", "route_id,route_short_name,route_long_name,route_type\nR1,One,One Line,2\nR2,Two,Two Line,2\n"),
+            ("trips.txt", "route_id,service_id,trip_id\nR1,S,T1\nR2,S,T2\n"),
+            (
+                "stop_times.txt",
+                "trip_id,stop_id,arrival_time,departure_time,stop_sequence\n\
+T1,A,08:00:00,08:00:00,1\nT1,C,08:05:00,08:05:00,2\nT2,B,08:10:00,08:10:00,1\nT2,D,08:20:00,08:20:00,2\n",
+            ),
+            ("calendar.txt", "service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday,start_date,end_date\nS,1,1,1,1,1,1,1,20261201,20261231\n"),
+        ])))
+        .unwrap();
+        let date = Date::from_ymd(2026, 12, 14);
+        let tt = build(&feed, date, &[]).timetable;
+        let id = |n: &str| tt.station_by_name(n).unwrap();
+        let walk = tt.walk_seconds(id("Alpha"), id("Beta")).expect("a walk between Alpha and Beta");
+        assert!((300..=480).contains(&walk), "{walk}");
+        assert_eq!(tt.walk_seconds(id("Beta"), id("Alpha")), Some(walk));
+        assert_eq!(tt.walk_seconds(id("Alpha"), id("Gamma")), None);
+        // A walking link's own time wins over the estimate.
+        let link = WalkingLink { station_a: "Alpha".into(), station_b: "Beta".into(), seconds: 900, note: String::new() };
+        let tt = build(&feed, date, &[link]).timetable;
+        assert_eq!(tt.walk_seconds(tt.station_by_name("Alpha").unwrap(), tt.station_by_name("Beta").unwrap()), Some(900));
+    }
 }

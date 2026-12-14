@@ -7,7 +7,10 @@ North Melbourne) and line switches such as Caulfield onto a Frankston train into
 Loop. Those walks are timed platform to platform from how far you walk and how deep the
 escalators go: 8 minutes between Flinders Street and Town Hall (as PTV's journey planner
 says), 9 between Melbourne Central and State Library, and 8 between North Melbourne and
-Arden. See `rust/core/src/links.rs`.
+Arden. See `rust/core/src/links.rs`. Any other two train stations within 400 m of each
+other get a walk too, estimated from the distance plus two minutes for the platforms, when
+the timetable gives none. Nothing is set up for one trip: set your own **Home and work** in
+Settings and any pair gets the same compared changes, walks, platforms, widget and alerts.
 
 Status (13 Dec 2026): builds and runs. The core has 69 unit tests, and the router matches a
 brute-force reference on 16,000 random trips. Trams and buses are new in build 12 and have
@@ -134,12 +137,16 @@ live times (a late train is moved, a cancelled one left out) and the map shows l
   - **One home screen**: the pinned trip, Where to?, the saved trips and the next trains on
     one page, with Back to it from everything else.
   The widget looks the same in all of them.
+- **Home and work**: the two stations or stops you travel between most, picked from the
+  list as you type, then **Save**. The widget and the home screen then show home to work,
+  the Trip tab gets a **⌂ Home trip** button (home to work, or the way back; tap again for
+  the other way), and the app opens on that trip. **Clear** takes them off.
 - **Timetable**: what's saved and until when, **Update now**, **Import zip**, **Update the
   timetable** (weekly by itself, or only when you tap) and **Plan with**.
 - **Live delays**: the API key.
-- **Saved trip goes the way back from**: never, or from 11:00 to 15:00. From that hour the
-  widget's saved trip, and the Trip tab when it opens on it, go the other way (Westall to
-  Upfield in the morning, Upfield to Westall after). The widget's flip button still turns it
+- **Home trip and widget go the way back from**: never, or from 11:00 to 15:00. From that
+  hour home and work, the widget's trip, and the Trip tab when it opens on it, go the other
+  way (home to work in the morning, work to home after). The widget's flip button still turns it
   round until the next switch.
 - **Alerts about car parks**: show them, or hide alerts about car parks, car spaces or
   parking (by their headline, or by their text when the headline isn't about the services) (in the app, the widget and the pinned trip's notifications).
@@ -189,7 +196,8 @@ follow the real track; trams and buses are drawn stop to stop.
 Long-press the home screen, tap **Widgets**, find **Trains (Rust)** and drag **Next trains**
 onto the screen. It shows the next three trains for a saved trip, one row each: when it
 leaves and gets in, the quickest way to change, the platform, and a badge with how long until
-it leaves (green, amber or red with live news when a key is set). It also shows the
+it leaves (green, amber or red with live news when a key is set). It shows home to work once
+they're set in Settings; **Trip it shows** there picks a saved trip instead. It also shows the
 timetable warning when it's out of date. Tap ⇄ to flip the direction and ↻
 to update it; it also updates itself about every 30 minutes.
 

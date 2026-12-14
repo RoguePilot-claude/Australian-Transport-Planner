@@ -5,7 +5,7 @@
 //! [refresh] so the widget redraws when saved trips, settings or the timetable change.
 //! [call_static] is also how the app reaches the timetable job (see update.rs).
 
-use super::{download_live, local_at, local_now, CACHE_FILE, CURRENT_FILE, FAVOURITES_FILE, LIVE_KEY_FILE, SETTINGS_FILE, WIDGET_TRIP_FILE};
+use super::{download_live, local_at, local_now, CACHE_FILE, CURRENT_FILE, FAVOURITES_FILE, HOME_FILE, LIVE_KEY_FILE, SETTINGS_FILE, WIDGET_TRIP_FILE};
 use jni::objects::{JClass, JObject, JString, JValue};
 use jni::sys::{jboolean, jstring};
 use jni::JNIEnv;
@@ -144,8 +144,9 @@ pub extern "system" fn Java_au_trainplanner_rust_PinAlerts_nativeCheck<'l>(mut e
 /// describes.
 pub fn widget_text(dir: &Path, reverse: bool) -> String {
     let read = |name: &str| std::fs::read_to_string(dir.join(name)).unwrap_or_default();
-    let favs = favourites::decode(&read(FAVOURITES_FILE));
-    let choice = read(WIDGET_TRIP_FILE).trim().parse::<usize>().unwrap_or(0);
+    let saved = favourites::decode(&read(FAVOURITES_FILE));
+    let home_work = trainplanner_core::home::HomeWork::decode(&read(HOME_FILE));
+    let (favs, choice) = trainplanner_core::home::widget_trip(&saved, &home_work, &read(WIDGET_TRIP_FILE));
     let settings = Settings::decode(&read(SETTINGS_FILE));
     let key = read(LIVE_KEY_FILE).trim().to_string();
     let (date, now) = local_now();

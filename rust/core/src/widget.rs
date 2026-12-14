@@ -226,7 +226,7 @@ pub fn widget_view(
     let Some(fav) = favs.get(choice).or(favs.first()) else {
         return WidgetView::message(
             "Trains (Rust)".into(),
-            "Save a trip on the app's Saved tab to see its next trains here.",
+            "Set home and work in the app's Settings, or save a trip, to see its next trains here.",
             false,
         );
     };
@@ -561,7 +561,7 @@ mod tests {
         let d = Date::from_ymd(2026, 12, 14);
         let mut s = Session::default();
         let empty = widget_view(&mut s, &[], 0, false, d, 0, LiveState::Off);
-        assert!(!empty.can_flip && message(&empty).starts_with("Save a trip"));
+        assert!(!empty.can_flip && message(&empty).starts_with("Set home and work"));
         assert_eq!(empty.encode().split('\u{1e}').nth(5), Some("message"));
         let no_feed = widget_view(&mut s, &favs, 0, false, d, 0, LiveState::Off);
         assert_eq!(no_feed.title, "Westall → Upfield");
