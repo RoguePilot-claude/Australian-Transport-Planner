@@ -120,6 +120,16 @@ live times (a late train is moved, a cancelled one left out) and the map shows l
 
 ### Settings tab
 
+- **Layout to try** (at the top, while a new look is chosen):
+  - **Tabs on top (as before)**: the five tabs across the top.
+  - **Tabs at the bottom**: Plan, Now, Map, Saved and Settings along the bottom, and each
+    option as one card with its times first and its legs as a coloured bar.
+  - **Map first**: the map fills the top of the screen with Plan, Now, Saved, Map and ⚙ under
+    it; drag the handle above them to make the map taller or shorter, and Map ↑ fills the
+    screen with it.
+  - **One home screen**: the pinned trip, Where to?, the saved trips and the next trains on
+    one page, with Back to it from everything else.
+  The widget looks the same in all of them.
 - **Timetable**: what's saved and until when, **Update now**, **Import zip**, **Update the
   timetable** (weekly by itself, or only when you tap) and **Plan with**.
 - **Live delays**: the API key.

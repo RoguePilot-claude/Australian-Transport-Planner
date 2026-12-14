@@ -63,6 +63,8 @@ const PIN: &str = "\u{1}pinned";
 const LOCATION_FILE: &str = "location.txt";
 /// Which saved trip the home-screen widget shows (its place in the list).
 const WIDGET_TRIP_FILE: &str = "widget_trip.txt";
+/// Which layout to try: 0 tabs on top, 1 tabs at the bottom, 2 map first, 3 one home screen.
+const LAYOUT_FILE: &str = "layout.txt";
 /// Live info is refreshed this often while today's options are on screen...
 const LIVE_EVERY: Duration = Duration::from_secs(120);
 /// ...for this long after planning, to save data when the app is left open.
@@ -205,6 +207,11 @@ pub fn run(data_dir: PathBuf, external_dir: Option<PathBuf>) -> Result<(), slint
     let recent_stations = recent::decode(&read(RECENT_FILE));
     let current = CurrentTrip::decode(&read(CURRENT_FILE));
     let location_note = read(LOCATION_FILE);
+    let layout = read(LAYOUT_FILE).trim().parse::<i32>().unwrap_or(0).clamp(0, 3);
+    ui.set_layout(layout);
+    if layout == 3 {
+        ui.set_tab(5);
+    }
     if let Some((f, t)) = read(LAST_TRIP_FILE).trim().split_once('\t') {
         ui.set_from_text(f.into());
         ui.set_to_text(t.into());
@@ -542,6 +549,17 @@ pub fn run(data_dir: PathBuf, external_dir: Option<PathBuf>) -> Result<(), slint
         plan(&ui, &a);
         show_favourites(&ui, &a);
     });
+    // The layout to try, kept for next time.
+    let weak = ui.as_weak();
+    let a = app.clone();
+    ui.on_layout_chosen(move |i| {
+        let ui = weak.unwrap();
+        let _ = std::fs::write(a.lock().unwrap().data_dir.join(LAYOUT_FILE), i.to_string());
+        ui.set_layout(i);
+        show_home(&ui, &a);
+        // Stay on Settings so the choice can be changed again straight away.
+        ui.set_tab(3);
+    });
     ui.on_open_key_site(|| {
         if let Err(e) = widget::open_url(KEY_SITE) {
             log::warn!("open key site: {e}");
@@ -643,6 +661,7 @@ pub fn run(data_dir: PathBuf, external_dir: Option<PathBuf>) -> Result<(), slint
             reload_if_saved(&ui, &a);
             show_timetable(&ui, &a);
             show_pin(&ui, &a);
+            show_home(&ui, &a);
             let due = {
                 let g = a.lock().unwrap();
                 let (today, now) = local_now();
@@ -1249,6 +1268,7 @@ fn show_pin(ui: &AppWindow, app: &Shared) {
         n => format!("{n} changes"),
     };
     let mut when: Vec<String> = Vec::new();
+    ui.set_pin_status(status.clone().into());
     if !status.is_empty() {
         when.push(status);
     }
@@ -2090,7 +2110,7 @@ fn open_pinned_if_asked(ui: &AppWindow, app: &Shared) {
 }
 
 fn location_tick(ui: &AppWindow, app: &Shared) {
-    let on_map = ui.get_tab() == 1;
+    let on_map = ui.get_tab() == 1 || ui.get_layout() == 2;
     let mut g = app.lock().unwrap();
     if !on_map {
         if g.following {
@@ -2182,6 +2202,41 @@ fn show_favourites(ui: &AppWindow, app: &Shared) {
     let shown = std::fs::read_to_string(g.data_dir.join(WIDGET_TRIP_FILE)).ok().and_then(|t| t.trim().parse::<usize>().ok()).unwrap_or(0);
     ui.set_widget_trip_choices(strings(g.favourites.iter().map(|f| f.title()).collect()));
     ui.set_widget_trip_index(shown.min(g.favourites.len().saturating_sub(1)) as i32);
+    drop(g);
+    show_home(ui, app);
+}
+
+/// The home screen's next trains (layout 3): the same trip and trains the widget shows.
+fn show_home(ui: &AppWindow, app: &Shared) {
+    if ui.get_layout() != 3 {
+        return;
+    }
+    let mut guard = app.lock().unwrap();
+    let g = &mut *guard;
+    if g.loading || !g.session.has_feed() {
+        return;
+    }
+    let (today, now) = local_now();
+    let choice = std::fs::read_to_string(g.data_dir.join(WIDGET_TRIP_FILE)).ok().and_then(|t| t.trim().parse::<usize>().ok()).unwrap_or(0);
+    let fresh = g.live_got.is_some_and(|t| t.elapsed() < LIVE_PLAN_FOR);
+    let state = match &g.live {
+        Some(f) if fresh => trainplanner_core::widget::LiveState::Loaded(f),
+        _ => trainplanner_core::widget::LiveState::Off,
+    };
+    let view = trainplanner_core::widget::widget_view(&mut g.session, &g.favourites, choice, false, today, now, state);
+    // widget_view set the session's live times for today; put back the ones for the plan.
+    let date = g.plan_date.unwrap_or(today);
+    use_live_times(g, date);
+    drop(guard);
+    let rows: Vec<HomeTrain> = match view.body {
+        trainplanner_core::widget::Body::Trains(rows) => rows
+            .into_iter()
+            .map(|r| HomeTrain { depart: r.depart.into(), arrive: r.arrive.into(), badge: r.badge.into(), label: r.label.into(), detail: r.detail.into() })
+            .collect(),
+        _ => Vec::new(),
+    };
+    ui.set_home_title(view.title.into());
+    ui.set_home_trains(ModelRc::new(VecModel::from(rows)));
 }
 
 /// Puts the live info (if any, and only for today's options) on the options, then redraws.
@@ -2282,6 +2337,7 @@ fn fetch_live(ui: &AppWindow, app: &Shared) {
                     apply_live(&ui, &app);
                     rebuild_pin(&app);
                     show_pin(&ui, &app);
+                    show_home(&ui, &app);
                     draw_map(&ui, &app);
                 }
                 Err(e) => ui.set_live_status(e.into()),
@@ -2383,6 +2439,7 @@ fn option_row(v: &OptionView, now: Option<i32>, open: &HashSet<(String, usize)>,
                     arrive: clock(l.end).into(),
                     to_platform: l.to_platform.into(),
                     minutes: format!("{} min", ((l.end - l.start) / 60).max(1)).into(),
+                    mins: ((l.end - l.start) / 60).max(1),
                     open: open.contains(&(key.to_string(), i)),
                     depart_past: past(l.start),
                     arrive_past: past(l.end),

@@ -1,15 +1,78 @@
-# Run 18: Settings' How to find your API key, opened. tapabs is in dp from the top of the
-# screen (411 x 914 dp), measured from run 17.
+# Run 19: the three layouts to try. Pin 08:00 tomorrow in the classic layout (coordinates
+# from runs 7 to 18), then restart in each layout from layout.txt and look around. tap is in
+# dp from the top of the app, tapabs from the top of the screen (411 x 914 dp).
 cache
+file last_trip.txt Westall\tUpfield
+file favourites.txt Westall\tUpfield
 wait 10
 start
 wait 40
 tap 362 27
 wait 3
-tapabs 260 737
-wait 3
-shot key-help
-swipe 200 700 200 450
+shot l0-settings
+tap 34 27
 wait 2
-shot key-help-scrolled
+tap 270 449
+tap 137 449
+text 0800
+tap 166 502
+key BACK
+wait 1
+tap 199 621
+wait 15
+swipe 200 750 200 400
+wait 1
+swipe 200 750 200 400
+wait 1
+swipe 200 750 200 400
+wait 3
+tapabs 78 442
+wait 3
+shot l0-pinned
+stop
+# Layout 1: tabs at the bottom.
+file layout.txt 1
+wait 2
+start
+wait 40
+shot l1-trip
+tap 199 565
+wait 15
+shot l1-results
+tapabs 123 846
+wait 3
+shot l1-now
+tapabs 205 846
+wait 5
+shot l1-map
+stop
+# Layout 2: map first, chips under it.
+file layout.txt 2
+wait 2
+start
+wait 40
+shot l2-start
+tapabs 126 439
+wait 3
+shot l2-now
+tapabs 284 439
+wait 5
+shot l2-map-up
+log l2
+stop
+# Layout 3: one home screen.
+file layout.txt 3
+wait 2
+start
+wait 45
+shot l3-home
+swipe 200 700 200 400
+wait 2
+shot l3-home-scrolled
+tapabs 360 50
+wait 3
+shot l3-settings
+key BACK
+wait 3
+shot l3-back
 log app
