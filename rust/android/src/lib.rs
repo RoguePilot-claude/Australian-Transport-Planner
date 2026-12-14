@@ -1268,7 +1268,13 @@ fn show_pin(ui: &AppWindow, app: &Shared) {
         n => format!("{n} changes"),
     };
     let mut when: Vec<String> = Vec::new();
-    ui.set_pin_status(status.clone().into());
+    // In large type in the new layouts: how long until it leaves or arrives, or its day.
+    let big = match (status.is_empty(), c.date.0 - today.0) {
+        (false, _) => status.clone(),
+        (true, 1) => format!("Tomorrow at {}", clock(v.depart_at)),
+        (true, _) => format!("{} at {}", c.date.weekday_name(), clock(v.depart_at)),
+    };
+    ui.set_pin_status(big.into());
     if !status.is_empty() {
         when.push(status);
     }
