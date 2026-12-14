@@ -169,6 +169,10 @@ follow the real track; trams and buses are drawn stop to stop.
   the card's **Open settings** goes to the app's page in Android's settings. The location
   stays on the phone.
 - **Near me:** centres the map on you.
+- **Live trains:** with live info on, your train and others on your lines show on today's
+  map, the pinned trip's included. Their positions are asked for every 20 seconds while the
+  map shows them; the feed gives where a train was when it last reported, so the note under
+  the map says how old your train's position is once it's 20 seconds or more.
 - **Zoom:** in as close as about 0.2 m per pixel (street level); fitting a trip stops at
   3 m per pixel.
 - **Search:** finds stops by name as you type (offline). With the street map on, **Search

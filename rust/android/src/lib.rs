@@ -127,6 +127,8 @@ struct App {
     live_at: Option<Instant>,
     /// When the live info on hand was received.
     live_got: Option<Instant>,
+    /// When train positions alone last came in.
+    positions_got: Option<Instant>,
     /// The last trip planned (from, to, leave time, date), to plan again on new live info.
     last_request: Option<(String, String, i32, Day)>,
     recent: Vec<String>,
@@ -136,7 +138,9 @@ struct App {
     pinned: Option<OptionView>,
     /// Live trains on the pinned trip's lines (lat, lon, whether it's the trip's own), from
     /// the last live info.
-    pin_trains: Vec<(f64, f64, bool)>,
+    pin_pick: Option<trainplanner_core::live::TrainPick>,
+    /// When train positions alone were last asked for, for the map while you ride.
+    positions_at: Option<Instant>,
     map_pinned: bool,
     /// The legs whose stops are opened: (option name, or PIN for the pinned trip; leg).
     open_legs: HashSet<(String, usize)>,
@@ -258,7 +262,8 @@ pub fn run(data_dir: PathBuf, external_dir: Option<PathBuf>) -> Result<(), slint
         fit_pending: false,
         drawn: None,
         drawn_trains: Vec::new(),
-        pin_trains: Vec::new(),
+        pin_pick: None,
+        positions_at: None,
         views: Vec::new(),
         plan_date: None,
         planned_at: None,
@@ -268,6 +273,7 @@ pub fn run(data_dir: PathBuf, external_dir: Option<PathBuf>) -> Result<(), slint
         live_busy: false,
         live_at: None,
         live_got: None,
+        positions_got: None,
         last_request: None,
         recent: recent_stations,
         current,
@@ -1268,14 +1274,21 @@ fn rebuild_pin(app: &Shared) {
     if !g.session.has_feed() {
         return;
     }
-    let feed = if c.date == local_now().0 { g.live.clone() } else { None };
+    let today = c.date == local_now().0;
+    let started = Instant::now();
     // Found the same way the widget and the alerts find it, so all three follow one trip.
-    let found = g.session.find_pinned_with_trains(c.date, &c.from, &c.to, c.depart_at, &c.label, feed.as_ref());
-    let (found, trains) = match found {
-        Some((v, t)) => (Some(v), t),
-        None => (None, Vec::new()),
+    let found = {
+        let App { live, session, .. } = &mut *g;
+        session.find_pinned_with_trains(c.date, &c.from, &c.to, c.depart_at, &c.label, if today { live.as_ref() } else { None })
     };
-    g.pin_trains = trains;
+    log::info!("pinned trip found again in {} ms", started.elapsed().as_millis());
+    let (found, pick) = match found {
+        Some((v, p)) => (Some(v), p),
+        None => (None, None),
+    };
+    if pick.is_some() || found.is_some() {
+        g.pin_pick = pick;
+    }
     // The session keeps one day's timetable: put back the plan's day (and its live times),
     // which the options on screen, their live news and the map's live trains rely on.
     let d = g.plan_date.unwrap_or(c.date);
@@ -1455,8 +1468,13 @@ fn replan_live(ui: &AppWindow, app: &Shared) {
 /// Uses live times to plan today when live info is on hand and recent, else the timetable.
 fn use_live_times(g: &mut App, date: Day) {
     let fresh = date == local_now().0 && g.live_got.is_some_and(|t| t.elapsed() < LIVE_PLAN_FOR);
-    let feed = if fresh { g.live.clone() } else { None };
-    g.session.set_live(date, feed.as_ref());
+    let App { live, session, .. } = g;
+    let started = Instant::now();
+    session.set_live(date, if fresh { live.as_ref() } else { None });
+    let ms = started.elapsed().as_millis();
+    if ms > 50 {
+        log::info!("live times for {date}: {ms} ms");
+    }
 }
 
 fn run_plan(ui: &AppWindow, app: &Shared, request: (String, String, i32, Day), arrive_by: bool, quiet: bool) {
@@ -1629,21 +1647,31 @@ fn draw_map(ui: &AppWindow, app: &Shared) {
     let view = g.view;
     let track: Option<Arc<TrackShapes>> = g.session.track();
     let (today, now) = local_now();
-    let trains = match (&g.live, &map) {
-        (Some(feed), Some(_)) if g.plan_date == Some(today) && !g.map_pinned => g.session.live_trains(g.selected, feed),
-        // The pinned trip's trains, as found when the live info came in.
-        (Some(_), Some(_)) if g.map_pinned && g.current.as_ref().is_some_and(|c| c.date == today) => g.pin_trains.clone(),
-        _ => Vec::new(),
+    let pick = match (&g.live, &map) {
+        (Some(_), Some(_)) if g.plan_date == Some(today) && !g.map_pinned => g.session.train_pick(g.selected),
+        // The pinned trip's trains, picked when it was last found.
+        (Some(_), Some(_)) if g.map_pinned && g.current.as_ref().is_some_and(|c| c.date == today) => g.pin_pick.clone(),
+        _ => None,
+    };
+    let (trains, seen) = match (&pick, &g.live) {
+        (Some(p), Some(feed)) => (p.trains(feed), p.own_seen_at(feed)),
+        _ => (Vec::new(), None),
     };
     let live_note = if trains.is_empty() {
         String::new()
     } else {
-        let at = g.live_got.map(|t| now - t.elapsed().as_secs() as i32).unwrap_or(now);
+        // How old your train's position is: the feed only says where it was then.
+        let age = seen.map(|s| (epoch_now() - s as i64).max(0));
+        let at = g.positions_got.or(g.live_got).map(|t| now - t.elapsed().as_secs() as i32).unwrap_or(now);
         let own = trains.iter().any(|t| t.2);
         format!(
             "Live trains at {}: {}grey dots are other trains on these lines.",
             clock(at.max(0)),
-            if own { "the blue dot is your train, " } else { "" }
+            match age {
+                Some(a) if a >= 20 => format!("the blue dot is where your train was {} ago, ", if a < 120 { format!("{a} s") } else { format!("{} min", a / 60) }),
+                _ if own => "the blue dot is your train, ".to_string(),
+                _ => String::new(),
+            }
         )
     };
     let extras = map_extras(&g);
@@ -2274,6 +2302,33 @@ fn location_tick(ui: &AppWindow, app: &Shared) {
         }
         return;
     }
+    // Trains on the map move: ask for their positions every 20 s while they show.
+    let positions_due = !g.live_key.is_empty()
+        && !g.live_busy
+        && !g.drawn_trains.is_empty()
+        && g.live_got.is_some_and(|t| t.elapsed() < LIVE_FOR)
+        && g.positions_at.or(g.live_at).is_none_or(|t| t.elapsed() >= Duration::from_secs(20));
+    if positions_due {
+        g.positions_at = Some(Instant::now());
+        let key = g.live_key.clone();
+        let weak = ui.as_weak();
+        let a = app.clone();
+        std::thread::spawn(move || {
+            let got = download_positions(&key);
+            let _ = weak.upgrade_in_event_loop(move |ui| match got {
+                Ok(vehicles) => {
+                    {
+                        let mut g = a.lock().unwrap();
+                        let Some(feed) = g.live.as_mut() else { return };
+                        feed.vehicles = vehicles;
+                        g.positions_got = Some(Instant::now());
+                    }
+                    draw_map(&ui, &a);
+                }
+                Err(e) => log::warn!("train positions: {e}"),
+            });
+        });
+    }
     let quiet = g.loc_quiet_until.is_some_and(|t| Instant::now() < t);
     let (following, later, asked) = (g.following, g.loc_later, g.loc_asked);
     drop(g);
@@ -2477,6 +2532,7 @@ fn fetch_live(ui: &AppWindow, app: &Shared) {
                         let mut g = app.lock().unwrap();
                         g.live = Some(feed);
                         g.live_got = Some(Instant::now());
+                        g.positions_got = None;
                     }
                     let mut status = format!("Live info from {}", clock(local_now().1));
                     status += &match alerts {
@@ -2489,10 +2545,12 @@ fn fetch_live(ui: &AppWindow, app: &Shared) {
                     }
                     ui.set_live_status(status.into());
                     // Plan today's trip again on the live times, then lay the news over it.
+                    let started = Instant::now();
                     replan_live(&ui, &app);
                     apply_live(&ui, &app);
                     rebuild_pin(&app);
                     show_pin(&ui, &app);
+                    log::info!("live info laid over the trips in {} ms", started.elapsed().as_millis());
                     show_home(&ui, &app);
                     draw_map(&ui, &app);
                 }
@@ -2502,14 +2560,21 @@ fn fetch_live(ui: &AppWindow, app: &Shared) {
     });
 }
 
-fn download_live(key: &str) -> Result<LiveFeed, String> {
+fn epoch_now() -> i64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or_default()
+}
+
+/// Only the train positions: for the map while you ride, more often than the rest.
+fn download_positions(key: &str) -> Result<Vec<trainplanner_core::live::Vehicle>, String> {
+    let mut feed = LiveFeed::default();
+    let bytes = live_get(key, VEHICLE_POSITIONS_URL)?;
+    read_feed(&bytes, &mut feed)?;
+    Ok(feed.vehicles)
+}
+
+fn live_get(key: &str, url: &str) -> Result<Vec<u8>, String> {
     let agent = ureq::AgentBuilder::new().timeout(Duration::from_secs(15)).build();
-    let fetched_at = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs() as i64)
-        .unwrap_or_default();
-    let mut feed = LiveFeed { fetched_at, ..Default::default() };
-    let get = |url: &str| -> Result<Vec<u8>, String> {
+    {
         let mut req = agent.get(url);
         for h in KEY_HEADERS {
             req = req.set(h, key);
@@ -2525,7 +2590,12 @@ fn download_live(key: &str) -> Result<LiveFeed, String> {
         let mut bytes = Vec::new();
         resp.into_reader().take(32 << 20).read_to_end(&mut bytes).map_err(|e| format!("Live feed download failed: {e}"))?;
         Ok(bytes)
-    };
+    }
+}
+
+fn download_live(key: &str) -> Result<LiveFeed, String> {
+    let mut feed = LiveFeed { fetched_at: epoch_now(), ..Default::default() };
+    let get = |url: &str| live_get(key, url);
     for url in [TRIP_UPDATES_URL, SERVICE_ALERTS_URL] {
         read_feed(&get(url)?, &mut feed).map_err(|e| format!("Couldn't read the live feed: {e}"))?;
     }

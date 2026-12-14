@@ -3,7 +3,7 @@
 //! onto Slint; tests drive them directly.
 
 use crate::links::WalkingLink;
-use crate::live::{journey_live_with, trains_for, with_live, LiveFeed, LiveLevel};
+use crate::live::{journey_live_with, trains_for, with_live, LiveFeed, LiveLevel, TrainPick};
 use crate::map::{journey_map, JourneyMap, TrackShapes};
 use crate::planner::Planner;
 use crate::settings::{self, Settings};
@@ -75,8 +75,12 @@ pub struct Session {
     shapes: Option<Arc<TrackShapes>>,
     links: Vec<WalkingLink>,
     built: Option<(Date, Timetable, Vec<String>)>,
-    /// The day's timetable with live delays and cancellations applied, used to plan that day.
+    /// The day's timetable with live delays and cancellations applied, used to plan that day
+    /// while `live_on`. Kept when live times are turned off, and built again only for a new
+    /// feed (`live_id`): it's a copy of the whole day's timetable, slow to make.
     live_tt: Option<(Date, Timetable)>,
+    live_on: bool,
+    live_id: Option<(Date, i64, usize, usize, usize)>,
     /// The journeys behind the last plan, so live news can be laid over them later, and
     /// whether they were planned on live times.
     last_plan: Option<(Date, Vec<Option<Journey>>, bool)>,
@@ -94,6 +98,8 @@ impl Default for Session {
             links: links::defaults(),
             built: None,
             live_tt: None,
+            live_on: false,
+            live_id: None,
             last_plan: None,
             settings: Settings::default(),
             tuned: None,
@@ -101,15 +107,12 @@ impl Default for Session {
     }
 }
 
-/// A live train: lat, lon, and whether it's one of the trip's own.
-pub type LiveTrain = (f64, f64, bool);
-
 impl Session {
     pub fn set_feed(&mut self, feed: Arc<Feed>) {
         self.shapes = Some(Arc::new(TrackShapes::new(&feed.shapes)));
         self.feed = Some(feed);
         self.built = None;
-        self.live_tt = None;
+        self.drop_live();
         self.tuned = None;
     }
 
@@ -124,7 +127,7 @@ impl Session {
         }
         if s.modes != self.settings.modes {
             self.built = None;
-            self.live_tt = None;
+            self.drop_live();
             self.tuned = None;
         }
         self.settings = s;
@@ -133,14 +136,33 @@ impl Session {
     /// Plans for `date` from now on use the live feed's times: late trains moved, cancelled
     /// ones left out. None goes back to the timetable.
     pub fn set_live(&mut self, date: Date, feed: Option<&LiveFeed>) {
-        self.live_tt = None;
-        self.tuned = None;
-        let Some(feed) = feed else { return };
+        let Some(feed) = feed else {
+            self.live_on = false;
+            return;
+        };
+        let id = (date, feed.fetched_at, feed.delays.len(), feed.cancelled.len(), feed.alerts.len());
+        if self.live_id == Some(id) && self.built.as_ref().is_some_and(|b| b.0 == date) {
+            self.live_on = self.live_tt.is_some();
+            return;
+        }
+        self.drop_live();
         if self.ensure(date).is_none() {
             return;
         }
         let tt = &self.built.as_ref().unwrap().1;
         self.live_tt = with_live(tt, feed).map(|t| (date, t));
+        self.live_on = self.live_tt.is_some();
+        self.live_id = Some(id);
+    }
+
+    /// Forgets the live timetable (and the planning copy made from it).
+    fn drop_live(&mut self) {
+        self.live_tt = None;
+        self.live_on = false;
+        self.live_id = None;
+        if matches!(self.tuned, Some((_, true, _))) {
+            self.tuned = None;
+        }
     }
 
     /// Whether the last plan used live times.
@@ -150,7 +172,7 @@ impl Session {
 
     /// The timetable to plan `date` with (live if set for it), and whether it is live.
     fn plan_tt(&self, date: Date) -> Option<(&Timetable, bool)> {
-        if let Some((d, t)) = &self.live_tt {
+        if let (true, Some((d, t))) = (self.live_on, &self.live_tt) {
             if *d == date {
                 return Some((t, true));
             }
@@ -267,21 +289,20 @@ impl Session {
         self.trip_and_trains(date, from, to, depart_at, label, feed).map(|t| t.0)
     }
 
-    /// [Session::trip], with where the feed's trains on its lines are now (lat, lon, and
-    /// whether it's one of the trip's own), as [Session::live_trains] gives them.
-    pub fn trip_and_trains(&mut self, date: Date, from: &str, to: &str, depart_at: Seconds, label: &str, feed: Option<&LiveFeed>) -> Option<(OptionView, Vec<LiveTrain>)> {
+    /// [Session::trip], with which live trains go on its map.
+    pub fn trip_and_trains(&mut self, date: Date, from: &str, to: &str, depart_at: Seconds, label: &str, feed: Option<&LiveFeed>) -> Option<(OptionView, Option<TrainPick>)> {
         // Every option, however slow, so the one wanted isn't cut.
         let (views, journeys, times_live) = self.build(date, from, to, depart_at, false, 24 * 60).ok()?;
         let i = views.iter().position(|v| v.has_journey && v.label == label)?;
         let mut v = views.into_iter().nth(i)?;
-        let mut trains = Vec::new();
-        if let (Some(feed), Some(j)) = (feed, journeys.get(i).cloned().flatten()) {
-            let car_parks = self.settings.car_park_alerts;
-            let (tt, _) = self.plan_tt(date)?;
-            lay_live(&mut v, &j, tt, feed, times_live, car_parks);
-            trains = trains_for(&j, tt, feed).into_iter().map(|(t, own)| (t.lat, t.lon, own)).collect();
+        let car_parks = self.settings.car_park_alerts;
+        let (tt, _) = self.plan_tt(date)?;
+        let j = journeys.get(i).cloned().flatten();
+        if let (Some(feed), Some(j)) = (feed, &j) {
+            lay_live(&mut v, j, tt, feed, times_live, car_parks);
         }
-        Some((v, trains))
+        let pick = j.map(|j| TrainPick::new(&j, tt));
+        Some((v, pick))
     }
 
     /// The pinned trip, with `feed`'s news laid over it: its trains as timetabled first, so a
@@ -293,11 +314,10 @@ impl Session {
         self.find_pinned_with_trains(date, from, to, depart_at, label, feed).map(|t| t.0)
     }
 
-    /// [Session::find_pinned], with the live trains on its lines as [Session::trip_and_trains]
-    /// gives them.
-    pub fn find_pinned_with_trains(&mut self, date: Date, from: &str, to: &str, depart_at: Seconds, label: &str, feed: Option<&LiveFeed>) -> Option<(OptionView, Vec<LiveTrain>)> {
+    /// [Session::find_pinned], with which live trains go on its map.
+    pub fn find_pinned_with_trains(&mut self, date: Date, from: &str, to: &str, depart_at: Seconds, label: &str, feed: Option<&LiveFeed>) -> Option<(OptionView, Option<TrainPick>)> {
         const SAME: Seconds = 60;
-        let near = |t: &Option<(OptionView, Vec<LiveTrain>)>| t.as_ref().is_some_and(|t| (t.0.depart_at - depart_at).abs() <= SAME);
+        let near = |t: &Option<(OptionView, Option<TrainPick>)>| t.as_ref().is_some_and(|t| (t.0.depart_at - depart_at).abs() <= SAME);
         self.set_live(date, None);
         let timetabled = self.trip_and_trains(date, from, to, depart_at, label, feed);
         if near(&timetabled) {
@@ -387,6 +407,14 @@ impl Session {
 
     /// Live train positions for option `option` of the last plan: (lat, lon, true for a
     /// train on the trip, false for another train on its lines).
+    /// Which live trains go on the map of option `option` of the last plan.
+    pub fn train_pick(&self, option: usize) -> Option<TrainPick> {
+        let (date, journeys, _) = self.last_plan.as_ref()?;
+        let j = journeys.get(option)?.as_ref()?;
+        let (tt, _) = self.plan_tt(*date)?;
+        Some(TrainPick::new(j, tt))
+    }
+
     pub fn live_trains(&self, option: usize, feed: &LiveFeed) -> Vec<(f64, f64, bool)> {
         let Some((date, journeys, _)) = &self.last_plan else { return Vec::new() };
         let Some(Some(j)) = journeys.get(option) else { return Vec::new() };
@@ -709,11 +737,25 @@ pub(crate) mod tests {
         let rows = s.plan(d, "Westall", "Upfield", 7 * 3600 + 55 * 60).unwrap();
         assert_eq!(rows[0].arrive, "09:26");
         assert!(!s.planned_live());
+        // The same feed again: its live timetable, kept, is used again.
+        s.set_live(d, Some(&live));
+        assert!(s.live_tt.is_some() && s.live_on);
+        assert!(s.plan(d, "Westall", "Upfield", 7 * 3600 + 55 * 60).unwrap_or_default().iter().all(|r| !r.has_journey));
+        // A newer feed with nothing cancelled: made again.
+        let newer = crate::live::LiveFeed { fetched_at: 5, ..Default::default() };
+        s.set_live(d, Some(&newer));
+        assert_eq!(s.plan(d, "Westall", "Upfield", 7 * 3600 + 55 * 60).unwrap()[0].arrive, "09:26");
+        s.set_live(d, None);
         // Live trains on the map: the trip's own train and others on its lines.
         let mut pos = crate::live::LiveFeed::default();
         let v = |t: &str, r: &str| crate::live::Vehicle { trip_id: t.into(), route_id: r.into(), lat: -37.7, lon: 144.9, ..Default::default() };
         pos.vehicles = vec![v("u1", "UFD"), v("u9", "UFD"), v("x", "PKM")];
         assert_eq!(s.live_trains(0, &pos), vec![(-37.7, 144.9, true), (-37.7, 144.9, false)]);
+        // The same from the pick kept for later positions, with when yours was seen.
+        let pick = s.train_pick(0).unwrap();
+        assert_eq!(pick.trains(&pos), s.live_trains(0, &pos));
+        pos.vehicles[0].timestamp = 1000;
+        assert_eq!(pick.own_seen_at(&pos), Some(1000));
     }
 
     /// [feed] with a tram from a stop 150 m from Upfield station to a stop in Coburg, and a

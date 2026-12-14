@@ -304,6 +304,50 @@ pub fn journey_live_with(j: &Journey, tt: &Timetable, feed: &LiveFeed, times_are
     OptionLive { legs, summary: parts.join(". "), level, cancelled, missed_change: missed, live_arrival, alerts }
 }
 
+/// Which live trains go on a journey's map: its own trips, and other trains on its lines.
+/// Kept apart from the journey so newer positions can be picked without planning again.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct TrainPick {
+    own: HashSet<String>,
+    routes: HashSet<String>,
+}
+
+impl TrainPick {
+    pub fn new(j: &Journey, tt: &Timetable) -> TrainPick {
+        let mut own = HashSet::new();
+        let mut lines: HashSet<u16> = HashSet::new();
+        for l in j.rides() {
+            if let Leg::Ride { trip, .. } = *l {
+                own.extend(realtime_trip_ids(&tt.trips[trip as usize].gtfs_id).into_iter().map(str::to_string));
+                lines.extend(tt.ride_segments(l).iter().map(|s| s.0));
+            }
+        }
+        let routes = tt.route_line.iter().filter(|(_, l)| lines.contains(l)).map(|(r, _)| r.clone()).collect();
+        TrainPick { own, routes }
+    }
+
+    /// (lat, lon, whether it's one you ride on) for each of the feed's trains to show.
+    pub fn trains(&self, feed: &LiveFeed) -> Vec<(f64, f64, bool)> {
+        feed.vehicles
+            .iter()
+            .filter_map(|v| {
+                if self.own.contains(&v.trip_id) {
+                    Some((v.lat, v.lon, true))
+                } else if self.routes.contains(&v.route_id) {
+                    Some((v.lat, v.lon, false))
+                } else {
+                    None
+                }
+            })
+            .collect()
+    }
+
+    /// When the newest position of a train you ride on was taken (epoch seconds), if known.
+    pub fn own_seen_at(&self, feed: &LiveFeed) -> Option<u64> {
+        feed.vehicles.iter().filter(|v| self.own.contains(&v.trip_id) && v.timestamp > 0).map(|v| v.timestamp).max()
+    }
+}
+
 /// Live train positions for a journey's map: (train, true for a train you ride on). Other
 /// trains are those on the lines the journey uses.
 pub fn trains_for<'a>(j: &Journey, tt: &Timetable, feed: &'a LiveFeed) -> Vec<(&'a Vehicle, bool)> {
