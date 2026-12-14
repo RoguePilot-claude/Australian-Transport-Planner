@@ -158,6 +158,9 @@ public class TripWidget extends AppWidgetProvider {
         views.setViewVisibility(R.id.widget_trains, kind.equals("trains") ? View.VISIBLE : View.GONE);
         views.setViewVisibility(R.id.widget_pinned, kind.equals("pinned") ? View.VISIBLE : View.GONE);
         views.setViewVisibility(R.id.widget_pinned_tag, kind.equals("pinned") ? View.VISIBLE : View.GONE);
+        if (!kind.equals("pinned")) {
+            views.setInt(R.id.widget_root, "setBackgroundResource", R.drawable.widget_bg);
+        }
         if (kind.equals("trains")) {
             int[][] rows = {
                 {R.id.widget_row1, R.id.widget_row1_time, R.id.widget_row1_arrive, R.id.widget_row1_badge, R.id.widget_row1_label, R.id.widget_row1_detail},
@@ -183,7 +186,7 @@ public class TripWidget extends AppWidgetProvider {
                 views.setTextColor(r[5], tone.isEmpty() ? 0xA6FFFFFF : toneColour(tone));
             }
         } else if (kind.equals("pinned")) {
-            // badge, times, step, then, label, tone
+            // badge, times, step, then, label, tone, why it no longer works
             String[] f = part(parts, 6, "").split("\u001f", -1);
             String tone = part(f, 5, "");
             views.setTextViewText(R.id.widget_pin_badge, part(f, 0, ""));
@@ -197,6 +200,14 @@ public class TripWidget extends AppWidgetProvider {
             views.setViewVisibility(R.id.widget_pin_then, then.isEmpty() ? View.GONE : View.VISIBLE);
             views.setTextViewText(R.id.widget_pin_label, part(f, 4, ""));
             views.setTextColor(R.id.widget_pin_label, tone.isEmpty() ? 0xA6FFFFFF : toneColour(tone));
+            // The trip no longer works: a red border round the widget and a loud warning.
+            String broken = part(f, 6, "");
+            views.setViewVisibility(R.id.widget_pin_broken, broken.isEmpty() ? View.GONE : View.VISIBLE);
+            views.setTextViewText(R.id.widget_pin_broken, broken.isEmpty() ? ""
+                    : android.text.Html.fromHtml("<b>⚠ This trip needs a new plan</b><br>"
+                            + android.text.TextUtils.htmlEncode(broken) + ".<br>Tap to see the best new way.",
+                            android.text.Html.FROM_HTML_MODE_LEGACY));
+            views.setInt(R.id.widget_root, "setBackgroundResource", broken.isEmpty() ? R.drawable.widget_bg : R.drawable.widget_bg_broken);
         } else {
             views.setTextViewText(R.id.widget_message, part(parts, 6, ""));
         }

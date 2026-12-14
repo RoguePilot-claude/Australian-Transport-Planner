@@ -200,6 +200,13 @@ other lines are left out. The notification is updated as the news changes; it on
 sound when something new happens, not each time a delay grows by a minute, and it goes away
 when the news clears, the trip ends or you unpin it. Tap it to open the trip.
 
+When a train still ahead of you is cancelled, or delays mean you'd miss a change, the trip
+no longer works. The notification says the trip needs a new plan, the widget gets a thick red
+border and a warning, and the Current tab shows a red **This trip needs a new plan** card
+with the best new way, found by itself from where the trip broke (the station of that
+train, from when you'll be there). **Pin the new way** pins it in one tap; **See all
+options** plans it on the Trip tab.
+
 ## 4. Build it yourself
 
 Desktop check (needs [rustup](https://rustup.rs)):

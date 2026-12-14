@@ -142,6 +142,10 @@ struct App {
     // The leg of the pinned trip last opened by itself because you were riding it, so it opens
     // once and you can close it again.
     pin_auto_open: Option<usize>,
+    /// The best new way for a pinned trip that no longer works: what was wrong (so it's
+    /// found again only when that changes), the station and time to plan from, and the line
+    /// shown for it.
+    fix: Option<(String, String, i32, String)>,
     /// Whether the last plan was to arrive by its time rather than leave after it.
     arrive_by: bool,
     /// The note on the timetable in use, and the saved file's time when it was loaded, to
@@ -255,6 +259,7 @@ pub fn run(data_dir: PathBuf, external_dir: Option<PathBuf>) -> Result<(), slint
         open_legs: HashSet::new(),
         keep_pin: false,
         pin_auto_open: None,
+        fix: None,
         arrive_by: false,
         timetable: None,
         cache_stamp: None,
@@ -533,6 +538,34 @@ pub fn run(data_dir: PathBuf, external_dir: Option<PathBuf>) -> Result<(), slint
         ui.set_tab(0);
         ui.set_arrive_by(false);
         plan(&ui, &a);
+        show_favourites(&ui, &a);
+    });
+
+    // A pinned trip that no longer works: plan it again from where it broke, then pin the
+    // best new way or show all of them.
+    let weak = ui.as_weak();
+    let a = app.clone();
+    ui.on_pin_fix_plan(move |pin_best| {
+        let ui = weak.unwrap();
+        let (c, from, at) = {
+            let g = a.lock().unwrap();
+            let (Some(c), Some(f)) = (g.current.clone(), g.fix.clone()) else { return };
+            (c, f.1, f.2)
+        };
+        ui.set_from_text(from.clone().into());
+        ui.set_to_text(c.to.clone().into());
+        ui.set_time_text(clock(at).into());
+        ui.set_day_offset(c.date.0 - local_now().0 .0);
+        refresh_date_label(&ui);
+        ui.set_arrive_by(false);
+        ui.set_tab(0);
+        run_plan(&ui, &a, (from, c.to.clone(), at, c.date), false, false);
+        if pin_best {
+            let best = a.lock().unwrap().views.iter().position(|v| v.has_journey);
+            if let Some(i) = best {
+                pin(&ui, &a, i as i32);
+            }
+        }
         show_favourites(&ui, &a);
     });
 
@@ -1241,6 +1274,7 @@ fn show_pin(ui: &AppWindow, app: &Shared) {
         1 => Some(now + 24 * 3600),
         _ => None,
     };
+    let trouble = now_on.and_then(|n| trainplanner_core::widget::trouble(&v, n));
     // Open the leg you're riding, once, so its next stops show without a tap.
     if let Some(i) = now_on.and_then(|n| trainplanner_core::session::riding_leg(&v, n)) {
         if g.pin_auto_open != Some(i) {
@@ -1294,6 +1328,43 @@ fn show_pin(ui: &AppWindow, app: &Shared) {
     ui.set_pin_next(next.into());
     ui.set_pin_note("".into());
     ui.set_has_pin(true);
+    show_fix(ui, app, &c, trouble);
+}
+
+/// The warning and the best new way when the pinned trip no longer works. The new way is
+/// found once for each problem, by itself, so it's ready when the app opens.
+fn show_fix(ui: &AppWindow, app: &Shared, c: &CurrentTrip, trouble: Option<trainplanner_core::widget::Trouble>) {
+    let Some(t) = trouble else {
+        app.lock().unwrap().fix = None;
+        ui.set_pin_broken("".into());
+        ui.set_pin_fix("".into());
+        return;
+    };
+    ui.set_pin_broken(t.what.clone().into());
+    let mut g = app.lock().unwrap();
+    if let Some(f) = g.fix.as_ref().filter(|f| f.0 == t.what) {
+        ui.set_pin_fix(f.3.clone().into());
+        return;
+    }
+    use_live_times(&mut g, c.date);
+    let found = g.session.plan(c.date, &t.from, &c.to, t.at);
+    // Put back the live times for the options on screen.
+    let shown = g.plan_date.unwrap_or(c.date);
+    use_live_times(&mut g, shown);
+    let line = match found.ok().and_then(|rows| rows.into_iter().find(|v| v.has_journey)) {
+        Some(v) => format!(
+            "Best now: leave {} at {}, arrive {} ({}). {}",
+            t.from,
+            clock(v.depart_at),
+            clock(v.arrive_at),
+            if v.changes == "0" { "direct".to_string() } else { format!("{} change{}", v.changes, if v.changes == "1" { "" } else { "s" }) },
+            v.label
+        ),
+        None => "No other way found today.".to_string(),
+    };
+    log::info!("fix for {}: {line}", t.what);
+    g.fix = Some((t.what, t.from, t.at, line.clone()));
+    ui.set_pin_fix(line.into());
 }
 
 /// Plans again with the last request, on new live info, keeping the option shown.

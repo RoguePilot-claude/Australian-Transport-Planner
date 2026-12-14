@@ -232,6 +232,39 @@ component Chip inherits Rectangle {
     TouchArea { clicked => { root.clicked(); } }
 }
 
+// The big red warning when the pinned trip no longer works, with the best new way.
+component BrokenTrip inherits Rectangle {
+    in property <string> what;
+    in property <string> fix;
+    in property <bool> enabled;
+    callback pin-best();
+    callback see-all();
+    border-radius: 12px;
+    border-width: 4px;
+    border-color: Tone.bad;
+    background: Tone.bad.with-alpha(0.14);
+    VerticalLayout {
+        padding: 14px;
+        spacing: 6px;
+        Text { text: "⚠ This trip needs a new plan"; wrap: word-wrap; font-size: 22px; font-weight: 700; color: Tone.bad; }
+        Text { text: root.what + "."; wrap: word-wrap; font-size: 15px; font-weight: 600; color: Palette.foreground; }
+        Text {
+            text: root.fix != "" ? root.fix : "Looking for another way…";
+            wrap: word-wrap;
+            font-size: 14px;
+            color: Palette.foreground;
+        }
+        HorizontalLayout {
+            spacing: 8px;
+            alignment: start;
+            padding-top: 4px;
+            Button { text: "Pin the new way"; primary: true; enabled: root.enabled && root.fix != "" && !root.fix-is-none; clicked => { root.pin-best(); } }
+            Button { text: "See all options"; enabled: root.enabled; clicked => { root.see-all(); } }
+        }
+    }
+    property <bool> fix-is-none: root.fix == "No other way found today.";
+}
+
 // An option's legs as one bar, each leg as long as it takes: trains blue, trams green,
 // buses orange, walks grey.
 component LegBar inherits HorizontalLayout {
@@ -1035,6 +1068,10 @@ export component AppWindow inherits Window {
     in property <string> home-title;
     in property <[HomeTrain]> home-trains;
     in property <string> pin-status;
+    // The pinned trip no longer works: why, and the best new way found for it.
+    in property <string> pin-broken;
+    in property <string> pin-fix;
+    callback pin-fix-plan(bool);
     property <length> bottom-inset: root.safe-area-insets.bottom;
     property <length> nav-height: root.layout == 1 ? 64px + root.bottom-inset : 0px;
     // Layout 2: how tall the map is above the rest (dragged with the handle), the whole
@@ -1870,9 +1907,16 @@ export component AppWindow inherits Window {
                     wrap: word-wrap;
                     color: Palette.foreground.with-alpha(0.8);
                 }
+                if root.has-pin && root.pin-broken != "": BrokenTrip {
+                    what: root.pin-broken;
+                    fix: root.pin-fix;
+                    enabled: root.ready && root.busy == "";
+                    pin-best => { root.pin-fix-plan(true); }
+                    see-all => { root.pin-fix-plan(false); }
+                }
                 if root.has-pin: Card {
                     border-width: 2px;
-                    border-color: Palette.accent-background;
+                    border-color: root.pin-broken != "" ? Tone.bad : Palette.accent-background;
                     VerticalLayout {
                         padding: 12px;
                         spacing: 4px;
@@ -1920,9 +1964,16 @@ export component AppWindow inherits Window {
                 spacing: 12px;
                 alignment: start;
                 if root.timetable-warning != "": Text { text: root.timetable-warning; wrap: word-wrap; font-size: 13px; color: Tone.warn; }
+                if root.has-pin && root.pin-broken != "": BrokenTrip {
+                    what: root.pin-broken;
+                    fix: root.pin-fix;
+                    enabled: root.ready && root.busy == "";
+                    pin-best => { root.pin-fix-plan(true); }
+                    see-all => { root.pin-fix-plan(false); }
+                }
                 if root.has-pin: Rectangle {
                     border-radius: 16px;
-                    background: Palette.accent-background;
+                    background: root.pin-broken != "" ? Tone.bad : Palette.accent-background;
                     VerticalLayout {
                         padding: 14px;
                         spacing: 4px;

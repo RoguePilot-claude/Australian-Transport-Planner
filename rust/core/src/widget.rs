@@ -63,6 +63,41 @@ pub struct PinnedCard {
     /// The option's name, with live news when there is some.
     pub label: String,
     pub tone: Tone,
+    /// Why the trip no longer works ("The 08:00 Cranbourne train from Westall is
+    /// cancelled"), or empty while it does.
+    pub broken: String,
+}
+
+/// Where a pinned trip that no longer works can be planned again from.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Trouble {
+    /// What's wrong, in a sentence.
+    pub what: String,
+    /// The station to plan from: where the cancelled train or the change you'd miss leaves.
+    pub from: String,
+    /// Seconds after midnight of the trip's day when you'll be there: now, or when the leg
+    /// before gets you there.
+    pub at: Seconds,
+}
+
+/// The first train still to come, or under way, on `v` that's cancelled or that delays make
+/// you miss, at `now_on` (seconds after midnight of the trip's day).
+pub fn trouble(v: &OptionView, now_on: Seconds) -> Option<Trouble> {
+    let i = v.legs.iter().position(|l| l.kind != "walk" && now_on < l.end && l.live_level == LiveLevel::Problem)?;
+    let l = &v.legs[i];
+    let what = if l.live == "Cancelled" {
+        format!("The {} {} from {} is cancelled", clock(l.start), l.what, l.from)
+    } else {
+        format!("You may miss the {} {} from {}: the train before is running late", clock(l.start), l.what, l.from)
+    };
+    // You get to that station on the leg before it, if you're not past it yet.
+    let reach = v.legs[..i].iter().rev().find(|p| p.kind != "walk").map_or(Seconds::MIN, |p| p.end);
+    // A walk to it is part of the new plan, so plan from where the walk starts.
+    let (from, reach) = match i.checked_sub(1).map(|j| &v.legs[j]) {
+        Some(w) if w.kind == "walk" && now_on < w.start => (w.from.clone(), w.start),
+        _ => (l.from.clone(), reach),
+    };
+    Some(Trouble { what, from, at: now_on.max(reach) })
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -127,7 +162,7 @@ impl WidgetView {
             }
             Body::Pinned(c) => {
                 parts.push("pinned".into());
-                parts.push(fields(&[&c.badge, &c.times, &c.step, &c.then, &c.label, c.tone.code()]));
+                parts.push(fields(&[&c.badge, &c.times, &c.step, &c.then, &c.label, c.tone.code(), &c.broken]));
             }
         }
         parts.join("\u{1e}")
@@ -348,6 +383,7 @@ pub fn pinned_view(session: &mut Session, trip: &CurrentTrip, today: Date, now: 
         then: if later.is_empty() { String::new() } else { format!("Then change at {}", later.join(", then ")) },
         label: if news.is_empty() { v.label.clone() } else { format!("{} · {news}", v.label) },
         tone,
+        broken: now_on.and_then(|n| trouble(&v, n)).map(|t| t.what).unwrap_or_default(),
     };
 
     let refresh_in = match now_on {
@@ -466,7 +502,11 @@ pub fn pinned_news(session: &mut Session, trip: &CurrentTrip, today: Date, now: 
         return news;
     }
     news.key = key.join("|");
-    news.title = format!("{} → {}: {worst}", trip.from, trip.to);
+    news.title = if v.live_level == LiveLevel::Problem && trouble(&v, now_on).is_some() {
+        format!("{} → {} needs a new plan: {worst}", trip.from, trip.to)
+    } else {
+        format!("{} → {}: {worst}", trip.from, trip.to)
+    };
     news.text = lines.join("\n");
     news
 }
@@ -598,7 +638,8 @@ mod tests {
         let enc = w.encode();
         let parts: Vec<&str> = enc.split('\u{1e}').collect();
         assert_eq!((parts[5], parts.len()), ("pinned", 7));
-        assert_eq!(parts[6].split('\u{1f}').count(), 6);
+        assert_eq!(parts[6].split('\u{1f}').count(), 7);
+        assert_eq!(c.broken, "");
         // On the train: where to get off and the next stop, redrawn every minute.
         let w = show(&mut s, d, 8 * 3600 + 60);
         let c = card(&w);
@@ -663,7 +704,15 @@ mod tests {
         assert_eq!(pinned_news(&mut s, &trip, d, 7 * 3600 + 30 * 60, Some(&feed)).key, late.key);
         feed.cancelled.insert("u1".into());
         let gone = pinned_news(&mut s, &trip, d, 7 * 3600 + 30 * 60, Some(&feed));
-        assert!(gone.key != late.key && gone.title.ends_with("train cancelled"), "{gone:?}");
+        assert!(gone.key != late.key && gone.title == "Westall → Upfield needs a new plan: train cancelled", "{gone:?}");
+        // The widget says so, and the new plan starts from Arden, where the walk to the
+        // cancelled train starts, once you get there.
+        let w = pinned_view(&mut s, &trip, d, 7 * 3600 + 30 * 60, LiveState::Loaded(&feed));
+        assert!(card(&w).broken.ends_with("is cancelled"), "{w:?}");
+        s.set_live(d, None);
+        let v = s.trip(d, "Westall", "Upfield", 8 * 3600, &trip.label, Some(&feed)).unwrap();
+        let t = trouble(&v, 7 * 3600 + 30 * 60).unwrap();
+        assert!(t.from == "Arden" && t.at > 8 * 3600, "{t:?}");
         assert_eq!(gone.encode().split('\u{1e}').count(), 4);
     }
 }
