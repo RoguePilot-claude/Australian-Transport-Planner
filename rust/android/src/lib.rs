@@ -68,6 +68,8 @@ const WIDGET_TRIP_FILE: &str = "widget_trip.txt";
 const HOME_FILE: &str = "home_work.txt";
 /// Which layout to try: 0 tabs on top, 1 tabs at the bottom, 2 map first, 3 one home screen.
 const LAYOUT_FILE: &str = "layout.txt";
+/// How many trains a plan shows, each with its ways to change.
+const TRAINS_SHOWN: usize = 3;
 /// Live info is refreshed this often while today's options are on screen...
 const LIVE_EVERY: Duration = Duration::from_secs(120);
 /// ...for this long after planning, to save data when the app is left open.
@@ -147,6 +149,8 @@ struct App {
     map_pinned: bool,
     /// The legs whose stops are opened: (option name, or PIN for the pinned trip; leg).
     open_legs: HashSet<(String, usize)>,
+    /// The trains whose other ways to change are open under their quickest way.
+    open_trains: HashSet<usize>,
     /// Set when the trip pinned had already finished, so it isn't dropped straight away.
     keep_pin: bool,
     // The leg of the pinned trip last opened by itself because you were riding it, so it opens
@@ -291,6 +295,7 @@ pub fn run(data_dir: PathBuf, external_dir: Option<PathBuf>) -> Result<(), slint
         pinned: None,
         map_pinned: false,
         open_legs: HashSet::new(),
+        open_trains: HashSet::new(),
         keep_pin: false,
         pin_auto_open: None,
         fix: None,
@@ -638,6 +643,19 @@ pub fn run(data_dir: PathBuf, external_dir: Option<PathBuf>) -> Result<(), slint
         ui.set_from_matches(strings(vec![]));
         ui.set_to_matches(strings(vec![]));
         plan(&ui, &a);
+    });
+    let weak = ui.as_weak();
+    let a = app.clone();
+    ui.on_toggle_train(move |t| {
+        let ui = weak.unwrap();
+        {
+            let mut g = a.lock().unwrap();
+            let t = t.max(0) as usize;
+            if !g.open_trains.remove(&t) {
+                g.open_trains.insert(t);
+            }
+        }
+        refresh_rows(&ui, &a);
     });
     let weak = ui.as_weak();
     let a = app.clone();
@@ -1327,12 +1345,12 @@ fn step_trains(ui: &AppWindow, app: &Shared, earlier: bool) {
         let trips: Vec<(i32, i32)> = g.views.iter().filter(|v| v.has_journey).map(|v| (v.depart_at, v.arrive_at)).collect();
         let first_arrival = trips.iter().map(|t| t.1).min();
         let last_departure = trips.iter().map(|t| t.0).max();
-        let top_departure = g.views.first().filter(|v| v.has_journey).map(|v| v.depart_at);
+        // A step moves past all the trains on screen.
         let t = match (arrive_by, earlier) {
-            (false, false) => top_departure.map(|d| d + 60),
-            (false, true) => first_arrival.and_then(|a| g.session.leave_for_earlier(date, &from, &to, a)),
+            (false, false) => last_departure.map(|d| d + 60),
+            (false, true) => first_arrival.and_then(|a| g.session.leave_for_earlier_trains(date, &from, &to, a, TRAINS_SHOWN)),
             (true, true) => first_arrival.map(|a| a - 60).filter(|t| *t >= 0),
-            (true, false) => last_departure.and_then(|d| g.session.arrive_for_later(date, &from, &to, d + 60)),
+            (true, false) => last_departure.and_then(|d| g.session.arrive_for_later_trains(date, &from, &to, d + 60, TRAINS_SHOWN)),
         };
         t.map(|t| (t, arrive_by))
     };
@@ -1603,16 +1621,20 @@ fn run_plan(ui: &AppWindow, app: &Shared, request: (String, String, i32, Day), a
     let result = {
         let mut g = app.lock().unwrap();
         use_live_times(&mut g, date);
-        g.session.plan_by(date, &from, &to, time, arrive_by)
+        g.session.plan_trains(date, &from, &to, time, arrive_by, TRAINS_SHOWN)
     };
     match result {
         Ok(rows) => {
             let live_times = app.lock().unwrap().session.planned_live();
+            let trains = rows.iter().filter(|r| r.has_journey && r.first_of_train).count();
             ui.set_result_note(
                 format!(
-                    "{} option{}{}, planned in {} ms for {} {}{}",
-                    rows.len(),
-                    if rows.len() == 1 { "" } else { "s" },
+                    "{}{}, planned in {} ms for {} {}{}",
+                    match trains {
+                        0 => format!("{} option{}", rows.len(), if rows.len() == 1 { "" } else { "s" }),
+                        1 => "1 train".to_string(),
+                        n => format!("Next {n} trains"),
+                    },
                     if arrive_by { format!(" arriving by {}", clock(time)) } else { String::new() },
                     started.elapsed().as_millis(),
                     date.weekday_name(),
@@ -1631,10 +1653,11 @@ fn run_plan(ui: &AppWindow, app: &Shared, request: (String, String, i32, Day), a
                     .map(|(i, r)| MapEntry {
                         title: r.label.clone(),
                         subtitle: format!(
-                            "Option {} of {n}, arrive {}{}",
+                            "Option {} of {n}: leave {}, arrive {}{}",
                             i + 1,
+                            clock(r.depart_at),
                             r.arrive,
-                            if r.fastest { ", fastest" } else { "" }
+                            if r.fastest && r.others > 0 { ", fastest on this train" } else { "" }
                         ),
                         map: r.map.clone(),
                     })
@@ -1649,6 +1672,7 @@ fn run_plan(ui: &AppWindow, app: &Shared, request: (String, String, i32, Day), a
                     g.fit_pending = true;
                 }
                 if !quiet {
+                    g.open_trains.clear();
                     g.open_legs.retain(|(k, _)| k == PIN);
                     g.planned_at = Some(Instant::now());
                     let _ = std::fs::write(g.data_dir.join(LAST_TRIP_FILE), format!("{from}\t{to}"));
@@ -2611,7 +2635,18 @@ fn refresh_rows(ui: &AppWindow, app: &Shared) {
     let rows: Vec<OptionRow> = {
         let g = app.lock().unwrap();
         let today = g.plan_date == Some(now_date);
-        g.views.iter().map(|v| option_row(v, if today { Some(now) } else { None }, &g.open_legs, &v.label, is_pinned(&g, v))).collect()
+        g.views
+            .iter()
+            .map(|v| {
+                let mut r = option_row(v, if today { Some(now) } else { None }, &g.open_legs, &v.label, is_pinned(&g, v));
+                // A train's other ways show under its quickest when opened, or when one of
+                // them is pinned.
+                let open = g.open_trains.contains(&v.train) || g.views.iter().any(|o| o.train == v.train && is_pinned(&g, o) && !o.first_of_train);
+                r.open = open;
+                r.shown = !v.has_journey || v.first_of_train || open;
+                r
+            })
+            .collect()
     };
     log::info!("rows: {} shown, pinned {:?}", rows.len(), rows.iter().position(|r| r.pinned));
     let model = ui.get_results();
@@ -2788,6 +2823,11 @@ fn option_row(v: &OptionView, now: Option<i32>, open: &HashSet<(String, usize)>,
         fastest: v.fastest,
         has_journey: v.has_journey,
         pinned,
+        train: v.train as i32,
+        first: v.first_of_train || !v.has_journey,
+        others: v.others as i32,
+        shown: true,
+        open: false,
         legs: ModelRc::new(VecModel::from(
             v.legs
                 .into_iter()

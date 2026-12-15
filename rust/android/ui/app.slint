@@ -58,6 +58,14 @@ export struct OptionRow {
     alerts: [AlertRow],
     legs: [LegRow],
     pinned: bool, // this is the trip pinned on the Current tab
+    // The trains a plan shows: which train (0 first), whether this is its quickest way,
+    // how many other ways that train has, whether this row shows, and whether the train's
+    // other ways are open.
+    train: int,
+    first: bool,
+    others: int,
+    shown: bool,
+    open: bool,
 }
 
 export struct FavRow {
@@ -1060,6 +1068,8 @@ export component AppWindow inherits Window {
     callback later();
     callback earlier();
     callback select(int);
+    // Opens or closes a train's other ways to change.
+    callback toggle-train(int);
     callback map-resized(length, length);
     callback map-pan(length, length);
     callback map-zoom(float);
@@ -1445,7 +1455,16 @@ export component AppWindow inherits Window {
                             Text { text: "Wait"; width: 34px; font-weight: 600; font-size: 12px; color: Palette.foreground; }
                             Text { text: "Walk"; width: 34px; font-weight: 600; font-size: 12px; color: Palette.foreground; }
                         }
-                        for r[i] in root.results: Rectangle {
+                        for r[i] in root.results: VerticalLayout {
+                          // A line between one train and the next.
+                          if r.shown && r.first && r.train > 0: Rectangle { height: 1px; background: Palette.border; }
+                          if r.shown: HorizontalLayout {
+                           // Other ways to change on the same train sit indented under its quickest.
+                           if !r.first: Rectangle {
+                               width: 14px;
+                               Rectangle { x: 5px; width: 2px; background: Palette.accent-background.with-alpha(0.5); }
+                           }
+                           Rectangle {
                             border-radius: 6px;
                             background: i == root.selected ? Palette.accent-background.with-alpha(0.18) : transparent;
                             VerticalLayout {
@@ -1460,12 +1479,12 @@ export component AppWindow inherits Window {
                                             spacing: 6px;
                                             Text {
                                                 horizontal-stretch: 1;
-                                                text: (r.legs.length > 0 ? r.legs[0].depart + " → " : "") + r.arrive;
-                                                font-size: 16px;
+                                                text: (!r.first ? "Arrive " : r.legs.length > 0 ? r.legs[0].depart + " → " : "") + r.arrive;
+                                                font-size: r.first ? 16px : 14px;
                                                 font-weight: 700;
                                                 color: Palette.foreground;
                                             }
-                                            if r.fastest: Pill { text: "Fastest"; tone: Tone.good; }
+                                            if r.fastest && r.others > 0: Pill { text: "Fastest"; tone: Tone.good; }
                                             if r.pinned: Pill { text: "PINNED"; tone: Palette.accent-background; }
                                             Text { text: r.minutes + " min"; vertical-alignment: center; font-size: 13px; color: Palette.foreground.with-alpha(0.8); }
                                         }
@@ -1489,6 +1508,7 @@ export component AppWindow inherits Window {
                                         padding-bottom: 4px;
                                         VerticalLayout {
                                             horizontal-stretch: 1;
+                                            if r.first && r.has-journey && r.legs.length > 0: Text { text: "Leaves " + r.legs[0].depart; font-size: 12px; font-weight: 600; color: Palette.foreground; }
                                             Text { text: (i == root.expanded ? "˄ " : "˅ ") + r.label; wrap: word-wrap; font-size: 12px; font-weight: r.fastest ? 600 : 400; color: Palette.foreground; }
                                             if r.pinned: HorizontalLayout { alignment: start; Pill { text: "PINNED"; tone: Palette.accent-background; } }
                                             if r.platform != "": Text { text: "Platform " + r.platform; font-size: 11px; color: Palette.foreground.with-alpha(0.7); }
@@ -1561,6 +1581,24 @@ export component AppWindow inherits Window {
                                     }
                                 }
                             }
+                        }
+                           }
+                          // Opens or closes the other ways to change on this train.
+                          if r.shown && r.first && r.others > 0: Rectangle {
+                              height: 36px;
+                              Text {
+                                  x: 12px;
+                                  height: parent.height;
+                                  vertical-alignment: center;
+                                  text: r.open
+                                      ? "˄ Hide the other " + (r.others == 1 ? "way" : r.others + " ways") + " to change on this train"
+                                      : "˅ " + r.others + (r.others == 1 ? " other way" : " other ways") + " to change on this train";
+                                  font-size: 12px;
+                                  font-weight: 600;
+                                  color: Tone.train;
+                              }
+                              TouchArea { clicked => { root.toggle-train(r.train); } }
+                          }
                         }
                     }
                 }

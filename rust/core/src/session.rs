@@ -68,6 +68,12 @@ pub struct OptionView {
     pub legs: Vec<LegView>,
     /// What to draw on the map for this option, if it has a journey.
     pub map: Option<JourneyMap>,
+    /// From [Session::plan_trains]: which of the trains this option leaves on (0 for the
+    /// first), whether it's that train's quickest way (shown first, the rest nested under
+    /// it), and on that quickest way, how many other ways there are on the same train.
+    pub train: usize,
+    pub first_of_train: bool,
+    pub others: usize,
 }
 
 pub struct Session {
@@ -260,6 +266,91 @@ impl Session {
         let (views, journeys, times_live) = self.build(date, from, to, time, arrive_by, cutoff)?;
         self.last_plan = Some((date, journeys, times_live));
         Ok(views)
+    }
+
+    /// The next `trains` trains for the trip, each with its ways to change: options grouped
+    /// by the train (or tram or bus) they leave on, the quickest way first in each, trains in
+    /// the order they leave (the latest first with `arrive_by`). Plans again from just after
+    /// the last train found until there are enough. Live news and the map work on these as on
+    /// [Session::plan_by]'s, in this order.
+    pub fn plan_trains(&mut self, date: Date, from: &str, to: &str, time: Seconds, arrive_by: bool, trains: usize) -> Result<Vec<OptionView>, String> {
+        let cutoff = self.settings.cutoff_minutes;
+        let (views, journeys, times_live) = self.build(date, from, to, time, arrive_by, cutoff)?;
+        let mut groups: Vec<Vec<(OptionView, Option<Journey>)>> = Vec::new();
+        let mut round: Vec<(OptionView, Option<Journey>)> = views.into_iter().zip(journeys).collect();
+        if !round.iter().any(|(v, _)| v.has_journey) {
+            // Nothing fits: show the options as they are, each saying so.
+            let (views, journeys): (Vec<_>, Vec<_>) = round.into_iter().unzip();
+            self.last_plan = Some((date, journeys, times_live));
+            return Ok(views);
+        }
+        let key = |v: &OptionView| (v.depart_at, v.legs.iter().find(|l| l.kind != "walk").map(|l| l.what.clone()).unwrap_or_default());
+        for _ in 0..trains + 3 {
+            let before = groups.len();
+            for (v, j) in round.drain(..).filter(|(v, _)| v.has_journey) {
+                match groups.iter_mut().find(|g| key(&g[0].0) == key(&v)) {
+                    Some(g) if g.iter().any(|(o, _)| o.label == v.label) => {}
+                    Some(g) => g.push((v, j)),
+                    None => groups.push(vec![(v, j)]),
+                }
+            }
+            if groups.len() >= trains || groups.len() == before {
+                break;
+            }
+            // Plan again from just past the trains found so far.
+            let next = if arrive_by {
+                groups.iter().map(|g| g.iter().map(|(v, _)| v.arrive_at).min().unwrap_or(0)).min().unwrap_or(0) - 60
+            } else {
+                groups.iter().map(|g| g[0].0.depart_at).max().unwrap_or(time) + 60
+            };
+            if !(0..48 * 3600).contains(&next) {
+                break;
+            }
+            match self.build(date, from, to, next, arrive_by, cutoff) {
+                Ok((v, j, _)) => round = v.into_iter().zip(j).collect(),
+                Err(_) => break,
+            }
+        }
+        if arrive_by {
+            groups.sort_by_key(|g| std::cmp::Reverse(g[0].0.depart_at));
+        } else {
+            groups.sort_by_key(|g| g[0].0.depart_at);
+        }
+        groups.truncate(trains);
+        let mut views = Vec::new();
+        let mut journeys = Vec::new();
+        for (t, mut g) in groups.into_iter().enumerate() {
+            g.sort_by_key(|(v, _)| (v.arrive_at, v.changes.parse::<i32>().unwrap_or(0)));
+            let others = g.len() - 1;
+            for (i, (mut v, j)) in g.into_iter().enumerate() {
+                v.train = t;
+                v.first_of_train = i == 0;
+                v.fastest = i == 0;
+                v.others = if i == 0 { others } else { 0 };
+                views.push(v);
+                journeys.push(j);
+            }
+        }
+        self.last_plan = Some((date, journeys, times_live));
+        Ok(views)
+    }
+
+    /// For "Earlier trains" with [Session::plan_trains]: the time to leave after to see the
+    /// `trains` trains before those that get in at `arrive_before`, or None.
+    pub fn leave_for_earlier_trains(&mut self, date: Date, from: &str, to: &str, arrive_before: Seconds, trains: usize) -> Option<Seconds> {
+        let kept = self.last_plan.take();
+        let views = self.plan_trains(date, from, to, arrive_before - 60, true, trains);
+        self.last_plan = kept;
+        views.ok()?.iter().filter(|v| v.has_journey).map(|v| v.depart_at).min()
+    }
+
+    /// For "Later trains" when arriving by a time, with [Session::plan_trains]: when the last
+    /// of the next `trains` trains leaving at `leave_after` or later gets in, or None.
+    pub fn arrive_for_later_trains(&mut self, date: Date, from: &str, to: &str, leave_after: Seconds, trains: usize) -> Option<Seconds> {
+        let kept = self.last_plan.take();
+        let views = self.plan_trains(date, from, to, leave_after, false, trains);
+        self.last_plan = kept;
+        views.ok()?.iter().filter(|v| v.has_journey && v.first_of_train).map(|v| v.arrive_at).max()
     }
 
     /// For "Earlier trains" when leaving after a time: the latest leave time of a trip that
@@ -666,6 +757,56 @@ pub(crate) mod tests {
         let sat = Date::from_ymd(2026, 12, 19);
         let rows = s.plan(sat, "Westall", "Upfield", 8 * 3600).unwrap_or_default();
         assert!(rows.is_empty() || !rows[0].has_journey);
+    }
+
+    /// [feed] with the same three trips every 15 minutes, four times.
+    fn feed_every_15_min() -> Feed {
+        let mut f = feed();
+        let (trips, times) = (f.trips.clone(), f.stop_times.clone());
+        for k in 1..4 {
+            let base = f.trips.len() as u32;
+            for (t, st) in trips.iter().zip(&times) {
+                f.trips.push(Trip { id: format!("{}-{k}", t.id), ..t.clone() });
+                f.stop_times.push(st.iter().map(|x| StopTime { arrival: x.arrival + k * 900, departure: x.departure + k * 900, ..*x }).collect());
+            }
+            f.transfers.push(Transfer { from_stop: 1, to_stop: 1, kind: 4, min_seconds: None, from_trip: Some(base), to_trip: Some(base + 1) });
+        }
+        f
+    }
+
+    #[test]
+    fn the_next_three_trains_each_with_their_ways_to_change() {
+        let mut s = Session::default();
+        s.set_feed(Arc::new(feed_every_15_min()));
+        let d = Date::from_ymd(2026, 12, 14);
+        let hm = |h: i32, m: i32| h * 3600 + m * 60;
+        let rows = s.plan_trains(d, "Westall", "Upfield", hm(7, 55), false, 3).unwrap();
+        // One train after another, each with its quickest way first and the rest under it.
+        let firsts: Vec<OptionView> = rows.iter().filter(|r| r.first_of_train).cloned().collect();
+        assert_eq!(firsts.iter().map(|r| r.depart_at).collect::<Vec<_>>(), vec![hm(8, 0), hm(8, 15), hm(8, 30)], "{rows:?}");
+        assert!(rows.windows(2).all(|w| w[0].train <= w[1].train));
+        for r in &rows {
+            let first = &firsts[r.train];
+            assert_eq!(r.depart_at, first.depart_at);
+            assert!(r.arrive_at >= first.arrive_at);
+            assert_eq!(r.fastest, r.first_of_train);
+        }
+        assert!(firsts.iter().all(|f| f.others == rows.iter().filter(|r| r.train == f.train).count() - 1));
+        // Live news and the maps line up with these rows.
+        assert_eq!(s.last_plan.as_ref().unwrap().1.len(), rows.len());
+        let mut rows = rows;
+        s.apply_live(&mut rows, Some(&crate::live::LiveFeed::default()));
+        assert!(s.train_pick(rows.len() - 1).is_some());
+        // Arriving by: the three latest that make it, latest first.
+        let by = s.plan_trains(d, "Westall", "Upfield", firsts[2].arrive_at, true, 3).unwrap();
+        let deps: Vec<i32> = by.iter().filter(|r| r.first_of_train).map(|r| r.depart_at).collect();
+        assert_eq!(deps, vec![hm(8, 30), hm(8, 15), hm(8, 0)], "{by:?}");
+        // Earlier: three trains back; later when arriving by: the third train after.
+        assert_eq!(s.leave_for_earlier_trains(d, "Westall", "Upfield", firsts[2].arrive_at, 3), Some(hm(8, 0)));
+        let later = s.arrive_for_later_trains(d, "Westall", "Upfield", hm(8, 1), 3).unwrap();
+        assert!(later > firsts[2].arrive_at, "{later}");
+        // Those two leave the plan on screen alone.
+        assert_eq!(s.last_plan.as_ref().unwrap().1.len(), by.len());
     }
 
     #[test]

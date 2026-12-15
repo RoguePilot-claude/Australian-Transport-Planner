@@ -1,28 +1,22 @@
-# Run 22: home and work as a setting, with a pair other than the saved trip. Layout 0 (tabs
-# on top). tap is in dp from the top of the app, tapabs from the top of the screen
-# (411 x 914 dp).
+# Run 23: a plan shows the next three trains, each with its other ways to change folded
+# under its quickest. Layout 0 (tabs on top). tap is in dp from the top of the app, tapabs
+# from the top of the screen (411 x 914 dp).
 cache
 file last_trip.txt Westall\tUpfield
 file favourites.txt Westall\tUpfield
-file home_work.txt home=Sunshine\nwork=Box Hill\n
 file layout.txt 0
 wait 10
 start
 wait 40
-shot trip-start
-tap 143 253
-wait 2
-shot home-trip
 tap 199 621
-wait 20
+wait 25
 shot planned
-tap 370 27
-wait 3
-shot settings-top
-swipe 200 750 200 250
-wait 1
-swipe 200 750 200 250
-wait 1
-swipe 200 750 200 250
+swipe 200 750 200 350
 wait 2
-shot settings-widget
+shot list
+swipe 200 750 200 350
+wait 2
+shot list-more
+swipe 200 750 200 350
+wait 2
+shot list-end
