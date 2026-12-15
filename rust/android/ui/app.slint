@@ -1455,7 +1455,11 @@ export component AppWindow inherits Window {
                             Text { text: "Wait"; width: 34px; font-weight: 600; font-size: 12px; color: Palette.foreground; }
                             Text { text: "Walk"; width: 34px; font-weight: 600; font-size: 12px; color: Palette.foreground; }
                         }
+                        // Rows that are folded away take no room: no spacing between them here.
+                        VerticalLayout {
+                        spacing: 0px;
                         for r[i] in root.results: VerticalLayout {
+                          padding-bottom: r.shown ? 6px : 0px;
                           // A line between one train and the next.
                           if r.shown && r.first && r.train > 0: Rectangle { height: 1px; background: Palette.border; }
                           if r.shown: HorizontalLayout {
@@ -1599,6 +1603,7 @@ export component AppWindow inherits Window {
                               }
                               TouchArea { clicked => { root.toggle-train(r.train); } }
                           }
+                        }
                         }
                     }
                 }

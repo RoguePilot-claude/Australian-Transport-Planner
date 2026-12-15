@@ -17,7 +17,7 @@ pub const TILE_URL: &str = "https://tile.openstreetmap.org/{z}/{x}/{y}.png";
 /// Shown on the map whenever tiles are.
 pub const ATTRIBUTION: &str = "© OpenStreetMap contributors";
 /// Named in every request, as the tile policy asks.
-pub const USER_AGENT: &str = "MelbourneTrainPlanner/36 (Android app)";
+pub const USER_AGENT: &str = "MelbourneTrainPlanner/37 (Android app)";
 /// A saved tile is used for a week before it's asked for again.
 pub const KEEP_SECONDS: u64 = 7 * 24 * 3600;
 /// How wide a tile is drawn, in screen pixels, about: a little under 256 so the street
