@@ -341,6 +341,7 @@ mod tests {
             label: "direct".into(),
             depart_at: 24 * 3600,
             arrive_at: 25 * 3600,
+            trips: Vec::new(),
         };
         let path = dir.join(CURRENT_FILE);
         let pin = |age: Duration| {

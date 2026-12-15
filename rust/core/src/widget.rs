@@ -324,7 +324,7 @@ pub fn pinned_view(session: &mut Session, trip: &CurrentTrip, today: Date, now: 
     };
     // The trip as timetabled with the live news laid over it, so a cancelled train shows as
     // cancelled rather than the trip going missing.
-    let Some(v) = session.find_pinned(trip.date, &trip.from, &trip.to, trip.depart_at, &trip.label, live) else {
+    let Some(v) = session.find_pinned(trip.date, &trip.from, &trip.to, trip.depart_at, &trip.label, &trip.trips, live) else {
         let mut w = WidgetView::message(
             title,
             &format!("{} isn't in the timetable any more. Open the app to plan it again.", trip.summary()),
@@ -451,7 +451,7 @@ pub fn pinned_news(session: &mut Session, trip: &CurrentTrip, today: Date, now: 
     }
     // The trip as timetabled, with the live news laid over it: planning on live times would
     // leave out a cancelled train, and the trip with it.
-    let Some(v) = session.find_pinned(trip.date, &trip.from, &trip.to, trip.depart_at, &trip.label, Some(feed)) else {
+    let Some(v) = session.find_pinned(trip.date, &trip.from, &trip.to, trip.depart_at, &trip.label, &trip.trips, Some(feed)) else {
         return news;
     };
     // Each train still to come or under way, with its news.
@@ -612,6 +612,7 @@ mod tests {
             label: "Change at Arden, walk to North Melbourne".into(),
             depart_at: 8 * 3600,
             arrive_at: 9 * 3600 + 26 * 60,
+            trips: Vec::new(),
         };
         let no_feed = pinned_view(&mut s, &trip, d, 0, LiveState::Off);
         assert_eq!(no_feed.title, "Westall → Upfield");
@@ -681,6 +682,7 @@ mod tests {
             label: "Change at Arden, walk to North Melbourne".into(),
             depart_at: 8 * 3600,
             arrive_at: 9 * 3600 + 26 * 60,
+            trips: Vec::new(),
         };
         // Too early: look again an hour before it leaves. The day before too.
         let n = pinned_news(&mut s, &trip, d, 6 * 3600, None);

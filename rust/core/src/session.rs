@@ -68,6 +68,8 @@ pub struct OptionView {
     pub legs: Vec<LegView>,
     /// What to draw on the map for this option, if it has a journey.
     pub map: Option<JourneyMap>,
+    /// The timetable's id for each train ridden, in order.
+    pub trip_ids: Vec<String>,
     /// From [Session::plan_trains]: which of the trains this option leaves on (0 for the
     /// first), whether it's that train's quickest way (shown first, the rest nested under
     /// it), and on that quickest way, how many other ways there are on the same train.
@@ -409,29 +411,68 @@ impl Session {
     /// The pinned trip, with `feed`'s news laid over it: its trains as timetabled first, so a
     /// cancelled one shows as cancelled; else as planned on live times, for a trip pinned
     /// from a plan on live times (its first train running late, or a way round a cancelled
-    /// one); else the train with its name timetabled latest at or before the time it was
-    /// pinned at (one running late when pinned, whose delay has since changed). Never a
-    /// train timetabled to leave after the pinned time: the pin stays on the train chosen.
+    /// one). With `trips`, the timetable's ids of the trains pinned, it is the trip on those
+    /// very trains, however late they run; else (a pin from before the ids were kept, or a
+    /// new timetable with new ids) the train with its name timetabled latest at or before the
+    /// time it was pinned at. Never a train timetabled to leave after the pinned time.
     /// The session is left without live times.
-    pub fn find_pinned(&mut self, date: Date, from: &str, to: &str, depart_at: Seconds, label: &str, feed: Option<&LiveFeed>) -> Option<OptionView> {
-        self.find_pinned_with_trains(date, from, to, depart_at, label, feed).map(|t| t.0)
+    #[allow(clippy::too_many_arguments)]
+    pub fn find_pinned(&mut self, date: Date, from: &str, to: &str, depart_at: Seconds, label: &str, trips: &[String], feed: Option<&LiveFeed>) -> Option<OptionView> {
+        self.find_pinned_with_trains(date, from, to, depart_at, label, trips, feed).map(|t| t.0)
     }
 
     /// [Session::find_pinned], with which live trains go on its map.
-    pub fn find_pinned_with_trains(&mut self, date: Date, from: &str, to: &str, depart_at: Seconds, label: &str, feed: Option<&LiveFeed>) -> Option<(OptionView, Option<TrainPick>)> {
+    #[allow(clippy::too_many_arguments)]
+    pub fn find_pinned_with_trains(
+        &mut self,
+        date: Date,
+        from: &str,
+        to: &str,
+        depart_at: Seconds,
+        label: &str,
+        trips: &[String],
+        feed: Option<&LiveFeed>,
+    ) -> Option<(OptionView, Option<TrainPick>)> {
+        type Found = Option<(OptionView, Option<TrainPick>)>;
         const SAME: Seconds = 60;
-        let near = |t: &Option<(OptionView, Option<TrainPick>)>| t.as_ref().is_some_and(|t| (t.0.depart_at - depart_at).abs() <= SAME);
+        let near = |t: &Found| t.as_ref().is_some_and(|t| (t.0.depart_at - depart_at).abs() <= SAME);
+        let all_trains = |t: &Found| !trips.is_empty() && t.as_ref().is_some_and(|t| t.0.trip_ids == trips);
+        let first_train = |t: &Found| !trips.is_empty() && t.as_ref().is_some_and(|t| t.0.trip_ids.first() == trips.first());
+        let fits = |t: &Found| if trips.is_empty() { near(t) } else { all_trains(t) };
         self.set_live(date, None);
         let timetabled = self.trip_and_trains(date, from, to, depart_at, label, feed);
-        if near(&timetabled) {
+        if fits(&timetabled) {
             return timetabled;
         }
         if let Some(f) = feed {
             self.set_live(date, Some(f));
             let live = self.trip_and_trains(date, from, to, depart_at, label, feed);
             self.set_live(date, None);
-            if near(&live) {
+            if fits(&live) {
                 return live;
+            }
+        }
+        if !trips.is_empty() {
+            // Step through the trains with its name around the pinned time for the one on
+            // the trains pinned: all of them, else the same first train.
+            let mut same_first = None;
+            let mut start = depart_at - 30 * 60;
+            for _ in 0..16 {
+                let t = self.trip_and_trains(date, from, to, start, label, feed);
+                let Some(dep) = t.as_ref().map(|t| t.0.depart_at).filter(|d| *d <= depart_at + 30 * 60) else { break };
+                if all_trains(&t) {
+                    return t;
+                }
+                if same_first.is_none() && first_train(&t) {
+                    same_first = t;
+                }
+                start = dep.max(start) + 60;
+            }
+            if same_first.is_some() {
+                return same_first;
+            }
+            if near(&timetabled) {
+                return timetabled;
             }
         }
         // Up to 20 minutes late: step through the trains with its name timetabled from 20
@@ -512,6 +553,10 @@ impl Session {
                         v.bus_note = format!("Replacement bus: {}", names.join(", "));
                     }
                     v.map = Some(journey_map(j, tt, shapes.as_deref()));
+                    v.trip_ids = j.rides().filter_map(|l| match *l {
+                        Leg::Ride { trip, .. } => Some(tt.trips[trip as usize].gtfs_id.clone()),
+                        _ => None,
+                    }).collect();
                 } else {
                     v.arrive = "-".into();
                 }
@@ -810,12 +855,33 @@ pub(crate) mod tests {
         assert_eq!(pinned.depart_at, hm(8, 15));
         // Pinned at its timetabled time, or at a late time from live news since changed.
         for late in [0, 2, 4, 9, 12] {
-            let v = s.find_pinned(d, "Westall", "Upfield", hm(8, 15) + late * 60, &pinned.label, None).unwrap();
+            let v = s.find_pinned(d, "Westall", "Upfield", hm(8, 15) + late * 60, &pinned.label, &[], None).unwrap();
             assert_eq!(v.depart_at, hm(8, 15), "pinned {late} min late");
         }
         // Gone from the timetable: nothing, rather than the next train.
-        let gone = s.find_pinned(d, "Westall", "Upfield", hm(9, 10), &pinned.label, None);
+        let gone = s.find_pinned(d, "Westall", "Upfield", hm(9, 10), &pinned.label, &[], None);
         assert!(gone.is_none(), "{gone:?}");
+    }
+
+    #[test]
+    fn a_pin_with_its_trains_stays_on_them_however_late() {
+        let mut s = Session::default();
+        s.set_feed(Arc::new(feed_every_15_min()));
+        let d = Date::from_ymd(2026, 12, 14);
+        let hm = |h: i32, m: i32| h * 3600 + m * 60;
+        let rows = s.plan_trains(d, "Westall", "Upfield", hm(8, 10), false, 1).unwrap();
+        let pinned = rows[0].clone();
+        assert_eq!(pinned.depart_at, hm(8, 15));
+        assert!(!pinned.trip_ids.is_empty());
+        // Saved at a late time, even later than the next train: still its own trains.
+        for late in [0, 3, 12, 16, 25] {
+            let v = s.find_pinned(d, "Westall", "Upfield", hm(8, 15) + late * 60, &pinned.label, &pinned.trip_ids, None).unwrap();
+            assert_eq!((v.depart_at, &v.trip_ids), (hm(8, 15), &pinned.trip_ids), "pinned {late} min late");
+        }
+        // Ids from another timetable: found by its time, as before.
+        let other = vec!["gone".to_string()];
+        let v = s.find_pinned(d, "Westall", "Upfield", hm(8, 19), &pinned.label, &other, None).unwrap();
+        assert_eq!(v.depart_at, hm(8, 15));
     }
 
     #[test]

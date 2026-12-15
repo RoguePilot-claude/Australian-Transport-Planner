@@ -1379,7 +1379,7 @@ fn pin(ui: &AppWindow, app: &Shared, i: i32) {
         if !v.has_journey {
             return;
         }
-        let trip = CurrentTrip { from, to, time, date, label: v.label.clone(), depart_at: v.depart_at, arrive_at: v.arrive_at };
+        let trip = CurrentTrip { from, to, time, date, label: v.label.clone(), depart_at: v.depart_at, arrive_at: v.arrive_at, trips: v.trip_ids.clone() };
         log::info!("pin: {} {} at {}, same as pinned: {}", trip.date, trip.label, clock(trip.depart_at), g.current.as_ref() == Some(&trip));
         let (today, now) = local_now();
         g.keep_pin = !trip.is_current(today, now);
@@ -1417,7 +1417,7 @@ fn rebuild_pin(app: &Shared) {
     // Found the same way the widget and the alerts find it, so all three follow one trip.
     let found = {
         let App { live, session, .. } = &mut *g;
-        session.find_pinned_with_trains(c.date, &c.from, &c.to, c.depart_at, &c.label, if today { live.as_ref() } else { None })
+        session.find_pinned_with_trains(c.date, &c.from, &c.to, c.depart_at, &c.label, &c.trips, if today { live.as_ref() } else { None })
     };
     log::info!("pinned trip found again in {} ms", started.elapsed().as_millis());
     let (found, pick) = match found {
@@ -1442,7 +1442,8 @@ fn rebuild_pin(app: &Shared) {
 fn is_pinned(g: &App, v: &OptionView) -> bool {
     match (&g.current, &g.last_request) {
         (Some(c), Some((from, to, _, date))) => {
-            v.has_journey && c.date == *date && &c.from == from && &c.to == to && c.label == v.label && c.depart_at == v.depart_at
+            let same_trains = if c.trips.is_empty() || v.trip_ids.is_empty() { c.depart_at == v.depart_at } else { c.trips == v.trip_ids };
+            v.has_journey && c.date == *date && &c.from == from && &c.to == to && c.label == v.label && same_trains
         }
         _ => false,
     }

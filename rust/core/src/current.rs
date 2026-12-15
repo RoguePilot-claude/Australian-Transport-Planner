@@ -20,19 +20,23 @@ pub struct CurrentTrip {
     /// (past 24:00 for a trip that runs past midnight).
     pub depart_at: Seconds,
     pub arrive_at: Seconds,
+    /// The timetable's id for each train ridden, in order, so the pin stays on those trains
+    /// however late they run. Empty for a pin saved before these were kept.
+    pub trips: Vec<String>,
 }
 
 impl CurrentTrip {
     pub fn encode(&self) -> String {
         format!(
-            "from={}\nto={}\ntime={}\ndate={}\nlabel={}\ndepart={}\narrive={}\n",
+            "from={}\nto={}\ntime={}\ndate={}\nlabel={}\ndepart={}\narrive={}\ntrips={}\n",
             one_line(&self.from),
             one_line(&self.to),
             self.time,
             self.date,
             one_line(&self.label),
             self.depart_at,
-            self.arrive_at
+            self.arrive_at,
+            self.trips.iter().map(|t| one_line(t).replace('|', " ")).collect::<Vec<_>>().join("|")
         )
     }
 
@@ -46,6 +50,7 @@ impl CurrentTrip {
             label: get("label")?.to_string(),
             depart_at: get("depart")?.parse().ok()?,
             arrive_at: get("arrive")?.parse().ok()?,
+            trips: get("trips").map(|t| t.split('|').filter(|t| !t.is_empty()).map(str::to_string).collect()).unwrap_or_default(),
         };
         (!trip.from.is_empty() && !trip.to.is_empty()).then_some(trip)
     }
@@ -86,6 +91,7 @@ mod tests {
             label: "Change at Arden, walk to North Melbourne".into(),
             depart_at: 7 * 3600 + 58 * 60,
             arrive_at: 8 * 3600 + 59 * 60,
+            trips: vec!["1.T2.2-PKM-vpt-1.1.R".into(), "2.T2.2-UFD-vpt-1.4.R".into()],
         }
     }
 
@@ -95,6 +101,9 @@ mod tests {
         let t = trip(d);
         assert_eq!(CurrentTrip::decode(&t.encode()), Some(t.clone()));
         assert_eq!(CurrentTrip::decode("junk"), None);
+        // A pin saved before trip ids were kept still opens, with none.
+        let old = "from=Westall\nto=Upfield\ntime=1\ndate=2026-12-14\nlabel=Direct\ndepart=2\narrive=3\n";
+        assert_eq!(CurrentTrip::decode(old).map(|t| t.trips), Some(vec![]));
         assert_eq!(t.summary(), "07:58 Westall to Upfield, arrive 08:59");
         assert!(t.is_current(d, 6 * 3600));
         assert!(t.is_current(d, 9 * 3600 + 29 * 60));
