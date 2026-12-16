@@ -191,9 +191,7 @@ impl<'a> Planner<'a> {
         let best = self.fastest(origin, destination, depart_after);
         let limit = best.as_ref().map(|j| j.arrival() + max_extra_minutes * 60);
         let ics = interchanges.unwrap_or_else(|| self.suggest_interchanges(origin, destination));
-        let mut rows: Vec<RouteOption> = ics
-            .into_iter()
-            .filter_map(|ic| {
+        let mut rows: Vec<RouteOption> = par_map(ics, |ic| {
                 let journey = self.via(origin, destination, depart_after, std::slice::from_ref(&ic))?;
                 if journey.changes() == 0 {
                     // Staying on board through the "change" station: it's really a direct train.
@@ -201,6 +199,8 @@ impl<'a> Planner<'a> {
                 }
                 Some(RouteOption { label: ic.label(tt), interchanges: vec![ic], journey: Some(journey), fastest: false })
             })
+            .into_iter()
+            .flatten()
             .filter(|row| row.journey.as_ref().is_some_and(|j| limit.is_none_or(|l| j.arrival() <= l)))
             .collect();
         if let Some(b) = &best {
@@ -226,6 +226,34 @@ impl<'a> Planner<'a> {
         }
         rows
     }
+}
+
+/// `f` over `items` on the phone's cores, results in the order of `items`: each place to
+/// change is its own search, and a plan runs dozens of them.
+fn par_map<T: Send, R: Send>(items: Vec<T>, f: impl Fn(T) -> R + Sync) -> Vec<R> {
+    let threads = std::thread::available_parallelism().map_or(1, |n| n.get()).min(8).min(items.len());
+    if threads <= 1 {
+        return items.into_iter().map(f).collect();
+    }
+    let n = items.len();
+    let mut chunks: Vec<Vec<(usize, T)>> = (0..threads).map(|_| Vec::new()).collect();
+    for (i, item) in items.into_iter().enumerate() {
+        chunks[i % threads].push((i, item));
+    }
+    let f = &f;
+    let mut out: Vec<Option<R>> = (0..n).map(|_| None).collect();
+    std::thread::scope(|scope| {
+        let handles: Vec<_> = chunks
+            .into_iter()
+            .map(|chunk| scope.spawn(move || chunk.into_iter().map(|(i, t)| (i, f(t))).collect::<Vec<_>>()))
+            .collect();
+        for h in handles {
+            for (i, r) in h.join().expect("a search thread panicked") {
+                out[i] = Some(r);
+            }
+        }
+    });
+    out.into_iter().map(|r| r.expect("every item searched")).collect()
 }
 
 /// How far before an arrive-by time a trip may leave and still be looked for.
@@ -270,9 +298,7 @@ impl<'a> Planner<'a> {
         let Some(best) = best else { return Vec::new() };
         let floor = (best.departure() - max_extra_minutes * 60).max(0);
         let ics = interchanges.unwrap_or_else(|| self.suggest_interchanges(origin, destination));
-        let mut rows: Vec<RouteOption> = ics
-            .into_iter()
-            .filter_map(|ic| {
+        let mut rows: Vec<RouteOption> = par_map(ics, |ic| {
                 let ics = std::slice::from_ref(&ic);
                 let journey = self.latest_by(arrive_by, floor, |t| self.via(origin, destination, t, ics))?;
                 if journey.changes() == 0 {
@@ -280,6 +306,8 @@ impl<'a> Planner<'a> {
                 }
                 Some(RouteOption { label: ic.label(tt), interchanges: vec![ic], journey: Some(journey), fastest: false })
             })
+            .into_iter()
+            .flatten()
             .collect();
         if !rows.iter().any(|r| r.journey.as_ref().is_some_and(|j| j.legs == best.legs)) {
             let ics: Vec<Interchange> =

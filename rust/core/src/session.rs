@@ -78,15 +78,16 @@ pub struct OptionView {
     pub others: usize,
 }
 
+#[derive(Clone)]
 pub struct Session {
     feed: Option<Arc<Feed>>,
     shapes: Option<Arc<TrackShapes>>,
     links: Vec<WalkingLink>,
-    built: Option<(Date, Timetable, Vec<String>)>,
+    built: Option<(Date, Arc<Timetable>, Vec<String>)>,
     /// The day's timetable with live delays and cancellations applied, used to plan that day
     /// while `live_on`. Kept when live times are turned off, and built again only for a new
     /// feed (`live_id`): it's a copy of the whole day's timetable, slow to make.
-    live_tt: Option<(Date, Timetable)>,
+    live_tt: Option<(Date, Arc<Timetable>)>,
     live_on: bool,
     live_id: Option<(Date, i64, usize, usize, usize)>,
     /// The journeys behind the last plan, so live news can be laid over them later, and
@@ -95,7 +96,7 @@ pub struct Session {
     settings: Settings,
     /// The planning timetable with the extra change time and walking pace applied, for the
     /// day and whether it was built from live times.
-    tuned: Option<(Date, bool, Timetable)>,
+    tuned: Option<(Date, bool, Arc<Timetable>)>,
 }
 
 impl Default for Session {
@@ -122,6 +123,30 @@ impl Session {
         self.built = None;
         self.drop_live();
         self.tuned = None;
+    }
+
+    /// Takes the plan (and the timetables built for it) from `other`, a copy of this session
+    /// that planned away from the screen. Its timetables are kept only if nothing they were
+    /// built from has changed here since the copy was made.
+    pub fn adopt_plan(&mut self, other: Session) {
+        self.last_plan = other.last_plan;
+        let same_feed = match (&self.feed, &other.feed) {
+            (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+            _ => false,
+        };
+        if !same_feed || self.settings != other.settings {
+            return;
+        }
+        if other.built.is_some() && self.built.as_ref().map(|b| b.0) != other.built.as_ref().map(|b| b.0) {
+            // Another day: its timetable, and the live times and tuning made from it.
+            self.built = other.built;
+            self.live_tt = other.live_tt;
+            self.live_on = other.live_on;
+            self.live_id = other.live_id;
+            self.tuned = other.tuned;
+        } else if self.tuned.is_none() && self.live_id == other.live_id && self.live_on == other.live_on {
+            self.tuned = other.tuned;
+        }
     }
 
     pub fn settings(&self) -> Settings {
@@ -158,7 +183,7 @@ impl Session {
             return;
         }
         let tt = &self.built.as_ref().unwrap().1;
-        self.live_tt = with_live(tt, feed).map(|t| (date, t));
+        self.live_tt = with_live(tt, feed).map(|t| (date, Arc::new(t)));
         self.live_on = self.live_tt.is_some();
         self.live_id = Some(id);
     }
@@ -182,10 +207,10 @@ impl Session {
     fn plan_tt(&self, date: Date) -> Option<(&Timetable, bool)> {
         if let (true, Some((d, t))) = (self.live_on, &self.live_tt) {
             if *d == date {
-                return Some((t, true));
+                return Some((&**t, true));
             }
         }
-        self.built.as_ref().filter(|b| b.0 == date).map(|b| (&b.1, false))
+        self.built.as_ref().filter(|b| b.0 == date).map(|b| (&*b.1, false))
     }
 
     /// The railway track of the whole network, for the map (empty if the feed had no shapes).
@@ -211,14 +236,14 @@ impl Session {
         let feed = self.feed.as_ref()?;
         if self.built.as_ref().map(|b| b.0) != Some(date) {
             let b = timetable::build_with(feed, date, &self.links, self.settings.modes.list());
-            self.built = Some((date, b.timetable, b.warnings));
+            self.built = Some((date, Arc::new(b.timetable), b.warnings));
         }
         self.built.as_ref().map(|b| b.2.clone())
     }
 
     fn tt(&mut self, date: Date) -> Option<&Timetable> {
         self.ensure(date)?;
-        self.built.as_ref().map(|b| &b.1)
+        self.built.as_ref().map(|b| &*b.1)
     }
 
     /// Stations whose name matches `query`: names starting with it first, then names
@@ -510,10 +535,10 @@ impl Session {
         if tune && !matches!(&self.tuned, Some((d, l, _)) if *d == date && *l == times_live) {
             let (base, _) = self.plan_tt(date).ok_or("Load a timetable first")?;
             let t = settings::tuned(base, &self.settings).expect("settings change the timetable");
-            self.tuned = Some((date, times_live, t));
+            self.tuned = Some((date, times_live, Arc::new(t)));
         }
         let tt = match &self.tuned {
-            Some((_, _, t)) if tune => t,
+            Some((_, _, t)) if tune => &**t,
             _ => self.plan_tt(date).ok_or("Load a timetable first")?.0,
         };
         let a = tt.station_by_name(from).ok_or_else(|| format!("No station called \"{from}\""))?;
@@ -882,6 +907,19 @@ pub(crate) mod tests {
         let other = vec!["gone".to_string()];
         let v = s.find_pinned(d, "Westall", "Upfield", hm(8, 19), &pinned.label, &other, None).unwrap();
         assert_eq!(v.depart_at, hm(8, 15));
+    }
+
+    #[test]
+    fn a_plan_made_on_a_copy_is_taken_back() {
+        let mut s = Session::default();
+        s.set_feed(Arc::new(feed_every_15_min()));
+        let d = Date::from_ymd(2026, 12, 14);
+        let mut copy = s.clone();
+        let rows = copy.plan_trains(d, "Westall", "Upfield", 7 * 3600 + 55 * 60, false, 3).unwrap();
+        assert!(s.train_pick(0).is_none());
+        s.adopt_plan(copy);
+        assert!(s.train_pick(rows.len() - 1).is_some());
+        assert_eq!(s.last_plan.as_ref().unwrap().1.len(), rows.len());
     }
 
     #[test]

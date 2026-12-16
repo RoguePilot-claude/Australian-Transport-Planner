@@ -107,6 +107,10 @@ fn local_at(t: libc::time_t) -> (Day, i32) {
 
 struct App {
     session: Session,
+    /// Counts plans started, so only the newest one's result goes on screen.
+    plan_generation: u64,
+    /// Counts pinned-trip lookups started, the same way.
+    pin_generation: u64,
     data_dir: PathBuf,
     external_dir: Option<PathBuf>,
     /// The leave-time box as it was after the last edit, to tell typing from deleting.
@@ -268,6 +272,8 @@ pub fn run(data_dir: PathBuf, external_dir: Option<PathBuf>) -> Result<(), slint
     session.set_settings(settings);
     let app: Shared = Arc::new(Mutex::new(App {
         session,
+        plan_generation: 0,
+        pin_generation: 0,
         data_dir,
         external_dir,
         time_text: clock(now),
@@ -736,13 +742,15 @@ pub fn run(data_dir: PathBuf, external_dir: Option<PathBuf>) -> Result<(), slint
         refresh_date_label(&ui);
         ui.set_arrive_by(false);
         ui.set_tab(0);
-        run_plan(&ui, &a, (from, c.to.clone(), at, c.date), false, false);
-        if pin_best {
-            let best = a.lock().unwrap().views.iter().position(|v| v.has_journey);
-            if let Some(i) = best {
-                pin(&ui, &a, i as i32);
-            }
-        }
+        let then: Option<AfterPlan> = pin_best.then(|| -> AfterPlan {
+            Box::new(|ui: &AppWindow, app: &Shared| {
+                let best = app.lock().unwrap().views.iter().position(|v| v.has_journey);
+                if let Some(i) = best {
+                    pin(ui, app, i as i32);
+                }
+            })
+        });
+        run_plan_then(&ui, &a, (from, c.to.clone(), at, c.date), false, false, then);
         show_favourites(&ui, &a);
     });
 
@@ -864,7 +872,7 @@ pub fn run(data_dir: PathBuf, external_dir: Option<PathBuf>) -> Result<(), slint
         }
         if which == 8 {
             apply_live(&ui, &a);
-            rebuild_pin(&a);
+            rebuild_pin(&ui, &a);
             show_pin(&ui, &a);
             show_home(&ui, &a);
         }
@@ -1338,23 +1346,58 @@ fn plan(ui: &AppWindow, app: &Shared) {
 /// just before the first arrival on screen, and later to when the quickest trip leaving after
 /// the last departure on screen gets in.
 fn step_trains(ui: &AppWindow, app: &Shared, earlier: bool) {
-    let found = {
-        let mut g = app.lock().unwrap();
+    enum Step {
+        At(i32),
+        // These need a plan of their own, made away from the screen.
+        LeaveForEarlier(Session, Day, String, String, i32),
+        ArriveForLater(Session, Day, String, String, i32),
+        None,
+    }
+    let (step, arrive_by) = {
+        let g = app.lock().unwrap();
         let Some((from, to, _, date)) = g.last_request.clone() else { return };
         let arrive_by = g.arrive_by;
         let trips: Vec<(i32, i32)> = g.views.iter().filter(|v| v.has_journey).map(|v| (v.depart_at, v.arrive_at)).collect();
         let first_arrival = trips.iter().map(|t| t.1).min();
         let last_departure = trips.iter().map(|t| t.0).max();
         // A step moves past all the trains on screen.
-        let t = match (arrive_by, earlier) {
-            (false, false) => last_departure.map(|d| d + 60),
-            (false, true) => first_arrival.and_then(|a| g.session.leave_for_earlier_trains(date, &from, &to, a, TRAINS_SHOWN)),
-            (true, true) => first_arrival.map(|a| a - 60).filter(|t| *t >= 0),
-            (true, false) => last_departure.and_then(|d| g.session.arrive_for_later_trains(date, &from, &to, d + 60, TRAINS_SHOWN)),
+        let step = match (arrive_by, earlier, first_arrival, last_departure) {
+            (false, false, _, Some(d)) => Step::At(d + 60),
+            (false, true, Some(a), _) => Step::LeaveForEarlier(g.session.clone(), date, from, to, a),
+            (true, true, Some(a), _) if a >= 60 => Step::At(a - 60),
+            (true, false, _, Some(d)) => Step::ArriveForLater(g.session.clone(), date, from, to, d + 60),
+            _ => Step::None,
         };
-        t.map(|t| (t, arrive_by))
+        (step, arrive_by)
     };
-    let Some((mut t, arrive_by)) = found else {
+    let found = match step {
+        Step::At(t) => Some(t),
+        Step::None => None,
+        slow => {
+            ui.set_error("".into());
+            ui.set_result_note(if earlier { "Finding earlier trains…" } else { "Finding later trains…" }.into());
+            let weak = ui.as_weak();
+            let a = app.clone();
+            std::thread::spawn(move || {
+                let t = match slow {
+                    Step::LeaveForEarlier(mut s, date, from, to, arrive) => s.leave_for_earlier_trains(date, &from, &to, arrive, TRAINS_SHOWN),
+                    Step::ArriveForLater(mut s, date, from, to, leave) => s.arrive_for_later_trains(date, &from, &to, leave, TRAINS_SHOWN),
+                    _ => None,
+                };
+                let _ = weak.upgrade_in_event_loop(move |ui| step_to(&ui, &a, t, arrive_by, earlier, true));
+            });
+            return;
+        }
+    };
+    step_to(ui, app, found, arrive_by, earlier, false);
+}
+
+/// Plans again from time `t`, found by [step_trains].
+fn step_to(ui: &AppWindow, app: &Shared, found: Option<i32>, arrive_by: bool, earlier: bool, slow: bool) {
+    let Some(mut t) = found else {
+        if slow {
+            ui.set_result_note("".into());
+        }
         ui.set_error(if earlier { "No earlier trains that day." } else { "No later trains that day." }.into());
         return;
     };
@@ -1402,40 +1445,51 @@ fn pin(ui: &AppWindow, app: &Shared, i: i32) {
 }
 
 /// Finds the pinned trip in the timetable again (after loading it, or on new live info),
-/// with today's live news laid over it.
-fn rebuild_pin(app: &Shared) {
-    let mut g = app.lock().unwrap();
-    let Some(c) = g.current.clone() else {
-        g.pinned = None;
-        return;
+/// with today's live news laid over it, on a copy of the session away from the screen, then
+/// shows it on the Current tab and the map.
+fn rebuild_pin(ui: &AppWindow, app: &Shared) {
+    let (c, mut session, live, generation) = {
+        let mut g = app.lock().unwrap();
+        let Some(c) = g.current.clone() else {
+            g.pinned = None;
+            return;
+        };
+        if !g.session.has_feed() {
+            return;
+        }
+        let today = c.date == local_now().0;
+        g.pin_generation += 1;
+        (c, g.session.clone(), if today { g.live.clone() } else { None }, g.pin_generation)
     };
-    if !g.session.has_feed() {
-        return;
-    }
-    let today = c.date == local_now().0;
-    let started = Instant::now();
-    // Found the same way the widget and the alerts find it, so all three follow one trip.
-    let found = {
-        let App { live, session, .. } = &mut *g;
-        session.find_pinned_with_trains(c.date, &c.from, &c.to, c.depart_at, &c.label, &c.trips, if today { live.as_ref() } else { None })
-    };
-    log::info!("pinned trip found again in {} ms", started.elapsed().as_millis());
-    let (found, pick) = match found {
-        Some((v, p)) => (Some(v), p),
-        None => (None, None),
-    };
-    if pick.is_some() || found.is_some() {
-        g.pin_pick = pick;
-    }
-    // The session keeps one day's timetable: put back the plan's day (and its live times),
-    // which the options on screen, their live news and the map's live trains rely on.
-    let d = g.plan_date.unwrap_or(c.date);
-    g.session.ensure(d);
-    use_live_times(&mut g, d);
-    // Keep what was found before if the timetable no longer has it (say, a cancelled train).
-    if found.is_some() || g.pinned.is_none() {
-        g.pinned = found;
-    }
+    let weak = ui.as_weak();
+    let a = app.clone();
+    std::thread::spawn(move || {
+        let started = Instant::now();
+        // Found the same way the widget and the alerts find it, so all three follow one trip.
+        let found = session.find_pinned_with_trains(c.date, &c.from, &c.to, c.depart_at, &c.label, &c.trips, live.as_ref());
+        log::info!("pinned trip found again in {} ms", started.elapsed().as_millis());
+        let _ = weak.upgrade_in_event_loop(move |ui| {
+            {
+                let mut g = a.lock().unwrap();
+                if g.pin_generation != generation || g.current.as_ref() != Some(&c) {
+                    return;
+                }
+                let (found, pick) = match found {
+                    Some((v, p)) => (Some(v), p),
+                    None => (None, None),
+                };
+                if pick.is_some() || found.is_some() {
+                    g.pin_pick = pick;
+                }
+                // Keep what was found before if the timetable no longer has it (say, a cancelled train).
+                if found.is_some() || g.pinned.is_none() {
+                    g.pinned = found;
+                }
+            }
+            show_pin(&ui, &a);
+            draw_map(&ui, &a);
+        });
+    });
 }
 
 /// Whether option `v` of the plan on screen is the pinned trip.
@@ -1571,25 +1625,41 @@ fn show_fix(ui: &AppWindow, app: &Shared, c: &CurrentTrip, trouble: Option<train
         ui.set_pin_fix(f.3.clone().into());
         return;
     }
+    // Found on a copy of the session away from the screen, so the plan on screen and the
+    // app's taps aren't held up; shown when it's ready.
     use_live_times(&mut g, c.date);
-    let found = g.session.plan(c.date, &t.from, &c.to, t.at);
-    // Put back the live times for the options on screen.
+    let mut session = g.session.clone();
     let shown = g.plan_date.unwrap_or(c.date);
     use_live_times(&mut g, shown);
-    let line = match found.ok().and_then(|rows| rows.into_iter().find(|v| v.has_journey)) {
-        Some(v) => format!(
-            "Best now: leave {} at {}, arrive {} ({}). {}",
-            t.from,
-            clock(v.depart_at),
-            clock(v.arrive_at),
-            if v.changes == "0" { "direct".to_string() } else { format!("{} change{}", v.changes, if v.changes == "1" { "" } else { "s" }) },
-            v.label
-        ),
-        None => "No other way found today.".to_string(),
-    };
-    log::info!("fix for {}: {line}", t.what);
-    g.fix = Some((t.what, t.from, t.at, line.clone()));
-    ui.set_pin_fix(line.into());
+    g.fix = Some((t.what.clone(), t.from.clone(), t.at, "Finding the best new way…".to_string()));
+    drop(g);
+    ui.set_pin_fix("Finding the best new way…".into());
+    let (date, to) = (c.date, c.to.clone());
+    let weak = ui.as_weak();
+    let a = app.clone();
+    std::thread::spawn(move || {
+        let found = session.plan(date, &t.from, &to, t.at);
+        let line = match found.ok().and_then(|rows| rows.into_iter().find(|v| v.has_journey)) {
+            Some(v) => format!(
+                "Best now: leave {} at {}, arrive {} ({}). {}",
+                t.from,
+                clock(v.depart_at),
+                clock(v.arrive_at),
+                if v.changes == "0" { "direct".to_string() } else { format!("{} change{}", v.changes, if v.changes == "1" { "" } else { "s" }) },
+                v.label
+            ),
+            None => "No other way found today.".to_string(),
+        };
+        log::info!("fix for {}: {line}", t.what);
+        let _ = weak.upgrade_in_event_loop(move |ui| {
+            let mut g = a.lock().unwrap();
+            if g.fix.as_ref().is_some_and(|f| f.0 == t.what) {
+                g.fix = Some((t.what, t.from, t.at, line.clone()));
+                drop(g);
+                ui.set_pin_fix(line.into());
+            }
+        });
+    });
 }
 
 /// Plans again with the last request, on new live info, keeping the option shown.
@@ -1616,14 +1686,61 @@ fn use_live_times(g: &mut App, date: Day) {
     }
 }
 
+/// What to do once a plan is on screen.
+type AfterPlan = Box<dyn FnOnce(&AppWindow, &Shared) + Send>;
+
+/// Plans on a copy of the session away from the screen, so the app keeps answering taps
+/// while it works, then shows the result. A newer plan started meanwhile wins.
 fn run_plan(ui: &AppWindow, app: &Shared, request: (String, String, i32, Day), arrive_by: bool, quiet: bool) {
+    run_plan_then(ui, app, request, arrive_by, quiet, None);
+}
+
+fn run_plan_then(ui: &AppWindow, app: &Shared, request: (String, String, i32, Day), arrive_by: bool, quiet: bool, then: Option<AfterPlan>) {
     let (from, to, time, date) = request.clone();
     let started = std::time::Instant::now();
-    let result = {
+    let (mut session, generation) = {
         let mut g = app.lock().unwrap();
         use_live_times(&mut g, date);
-        g.session.plan_trains(date, &from, &to, time, arrive_by, TRAINS_SHOWN)
+        g.plan_generation += 1;
+        (g.session.clone(), g.plan_generation)
     };
+    if !quiet {
+        ui.set_error("".into());
+        ui.set_result_note("Planning…".into());
+    }
+    let weak = ui.as_weak();
+    let a = app.clone();
+    std::thread::spawn(move || {
+        let result = session.plan_trains(date, &from, &to, time, arrive_by, TRAINS_SHOWN);
+        let _ = weak.upgrade_in_event_loop(move |ui| {
+            {
+                let mut g = a.lock().unwrap();
+                if g.plan_generation != generation {
+                    return;
+                }
+                if result.is_ok() {
+                    g.session.adopt_plan(session);
+                }
+            }
+            show_plan(&ui, &a, request, arrive_by, quiet, started, result);
+            if let Some(then) = then {
+                then(&ui, &a);
+            }
+        });
+    });
+}
+
+/// Puts a finished plan on screen.
+fn show_plan(
+    ui: &AppWindow,
+    app: &Shared,
+    request: (String, String, i32, Day),
+    arrive_by: bool,
+    quiet: bool,
+    started: Instant,
+    result: Result<Vec<OptionView>, String>,
+) {
+    let (from, to, time, date) = request.clone();
     match result {
         Ok(rows) => {
             let live_times = app.lock().unwrap().session.planned_live();
@@ -2727,7 +2844,7 @@ fn fetch_live(ui: &AppWindow, app: &Shared) {
                     let started = Instant::now();
                     replan_live(&ui, &app);
                     apply_live(&ui, &app);
-                    rebuild_pin(&app);
+                    rebuild_pin(&ui, &app);
                     show_pin(&ui, &app);
                     log::info!("live info laid over the trips in {} ms", started.elapsed().as_millis());
                     show_home(&ui, &app);
@@ -2919,7 +3036,7 @@ fn spawn_load(
                     ui.set_ready(true);
                     ui.set_warnings(strings(warnings));
                     show_stop(&ui, &app);
-                    rebuild_pin(&app);
+                    rebuild_pin(&ui, &app);
                     show_pin(&ui, &app);
                     draw_map(&ui, &app);
                 }
