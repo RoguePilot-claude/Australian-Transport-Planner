@@ -1,0 +1,32 @@
+# Times the planner on the real Victorian timetable (trainplanner --bench), to measure a
+# change before it goes on a phone. Run it from the Actions tab or the API.
+name: Planner bench
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  GTFS_URL: "https://opendata.transport.vic.gov.au/dataset/3f4e292e-7f8a-4ffe-831f-1953be0fe448/resource/8af7737c-5c9e-4022-aa98-911aa04370a7/download/gtfs.zip"
+
+jobs:
+  bench:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download the timetable
+        run: curl -sSfL --retry 3 -o "$RUNNER_TEMP/gtfs.zip" "$GTFS_URL" &
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust
+      - name: Build
+        run: cd rust && cargo build -q --release -p trainplanner-cli
+      - name: Bench
+        run: |
+          for i in $(seq 1 60); do [ -s "$RUNNER_TEMP/gtfs.zip" ] && ! pgrep -x curl > /dev/null && break; sleep 5; done
+          ./rust/target/release/trainplanner "$RUNNER_TEMP/gtfs.zip" Westall Upfield 17:50 "$(TZ=Australia/Melbourne date +%F)" --bench 2>&1 | tee bench.txt
+          grep bench: bench.txt >> "$GITHUB_STEP_SUMMARY"

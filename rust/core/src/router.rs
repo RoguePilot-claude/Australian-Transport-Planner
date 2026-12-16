@@ -18,6 +18,10 @@
 
 use crate::timetable::{Journey, Leg, Timetable};
 use crate::Seconds;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+/// How many searches have run, for timing the planner (the command-line bench reads it).
+pub static SEARCHES: AtomicUsize = AtomicUsize::new(0);
 
 const INF: Seconds = Seconds::MAX;
 const NONE: u32 = u32::MAX;
@@ -61,6 +65,7 @@ impl<'a> Router<'a> {
         if origin == target {
             return None;
         }
+        SEARCHES.fetch_add(1, Ordering::Relaxed);
         let tt = self.tt;
         let n = tt.stations.len();
         let k = MAX_RIDES;
