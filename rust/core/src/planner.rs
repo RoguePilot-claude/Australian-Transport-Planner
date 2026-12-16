@@ -264,20 +264,60 @@ impl<'a> Planner<'a> {
     /// departures from `earliest` on. `find(t)` must give the earliest-arriving trip that
     /// leaves at `t` or later, so its arrival only grows with `t`: a binary search on the
     /// leave time finds the latest one that still makes it.
-    fn latest_by(&self, arrive_by: Seconds, earliest: Seconds, find: impl Fn(Seconds) -> Option<Journey>) -> Option<Journey> {
+    ///
+    /// A trip that starts on a train leaves when a train leaves the origin, so the search
+    /// tries only those times (`departs`, sorted): a handful of searches, where trying every
+    /// second took a dozen. Only a trip that starts with a walk, which can leave any time,
+    /// is then narrowed down to the second.
+    fn latest_by(&self, arrive_by: Seconds, earliest: Seconds, departs: &[Seconds], find: impl Fn(Seconds) -> Option<Journey>) -> Option<Journey> {
         let ok = |t: Seconds| find(t).filter(|j| j.arrival() <= arrive_by);
-        let first = ok(earliest)?;
-        // `lo` always makes it; leaving at `hi` never does.
-        let mut lo = first.departure().max(earliest);
+        let mut found = ok(earliest)?;
+        // Leaving at `lo` makes it; leaving at `hi` doesn't.
+        let mut lo = found.departure().max(earliest);
         let mut hi = arrive_by + 1;
+        let tried = &departs[departs.partition_point(|&d| d <= lo)..departs.partition_point(|&d| d < hi)];
+        let (mut a, mut b) = (0, tried.len());
+        // Among `tried`, those before `a` make it and those from `b` on don't.
+        while a < b {
+            let mid = a + (b - a) / 2;
+            match ok(tried[mid]) {
+                Some(j) => {
+                    lo = j.departure().max(tried[mid]);
+                    found = j;
+                    a = tried.partition_point(|&d| d <= lo);
+                }
+                None => {
+                    hi = tried[mid];
+                    b = mid;
+                }
+            }
+        }
+        if found.legs.first().is_some_and(|l| l.is_ride()) {
+            return Some(found);
+        }
         while hi - lo > 1 {
             let mid = lo + (hi - lo) / 2;
             match ok(mid) {
-                Some(j) => lo = j.departure().max(mid),
+                Some(j) => {
+                    lo = j.departure().max(mid);
+                    found = j;
+                }
                 None => hi = mid,
             }
         }
-        ok(lo).or(Some(first))
+        Some(found)
+    }
+
+    /// When trains (or trams or buses) leave `station` from `from` to `to`, in order.
+    fn departures(&self, station: u32, from: Seconds, to: Seconds) -> Vec<Seconds> {
+        let c = &self.tt.connections;
+        let mut out: Vec<Seconds> = c[c.partition_point(|c| c.departure < from)..c.partition_point(|c| c.departure <= to)]
+            .iter()
+            .filter(|c| c.from == station)
+            .map(|c| c.departure)
+            .collect();
+        out.dedup();
+        out
     }
 
     /// Like [Planner::compare], for arriving by `arrive_by`: each place to change with the
@@ -294,13 +334,15 @@ impl<'a> Planner<'a> {
     ) -> Vec<RouteOption> {
         let tt = self.tt;
         let start = (arrive_by - ARRIVE_BY_WINDOW).max(0);
-        let best = self.latest_by(arrive_by, start, |t| self.fastest(origin, destination, t));
+        // From early enough for the rows below too, which may leave before `start`.
+        let departs = self.departures(origin, (start - max_extra_minutes * 60).max(0), arrive_by);
+        let best = self.latest_by(arrive_by, start, &departs, |t| self.fastest(origin, destination, t));
         let Some(best) = best else { return Vec::new() };
         let floor = (best.departure() - max_extra_minutes * 60).max(0);
         let ics = interchanges.unwrap_or_else(|| self.suggest_interchanges(origin, destination));
         let mut rows: Vec<RouteOption> = par_map(ics, |ic| {
                 let ics = std::slice::from_ref(&ic);
-                let journey = self.latest_by(arrive_by, floor, |t| self.via(origin, destination, t, ics))?;
+                let journey = self.latest_by(arrive_by, floor, &departs, |t| self.via(origin, destination, t, ics))?;
                 if journey.changes() == 0 {
                     return Some(RouteOption { label: DIRECT.into(), interchanges: vec![], journey: Some(journey), fastest: false });
                 }

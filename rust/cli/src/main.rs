@@ -199,7 +199,7 @@ fn run_bench(feed: Feed, date: Date, time: i32) {
                 // A fingerprint of every option, to check a faster planner finds the same trips.
                 let mut h = std::collections::hash_map::DefaultHasher::new();
                 if let Ok(v) = &r {
-                    use std::hash::{Hash, Hasher};
+                    use std::hash::Hash;
                     for o in v {
                         (&o.label, o.depart_at, o.arrive_at, o.train, o.first_of_train).hash(&mut h);
                     }

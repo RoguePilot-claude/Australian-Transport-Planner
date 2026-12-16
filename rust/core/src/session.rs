@@ -97,6 +97,9 @@ pub struct Session {
     /// The planning timetable with the extra change time and walking pace applied, for the
     /// day and whether it was built from live times.
     tuned: Option<(Date, bool, Arc<Timetable>)>,
+    /// Names for search, and the timetable they were made from.
+    #[allow(clippy::type_complexity)]
+    names: Option<(Arc<Timetable>, Arc<Vec<(bool, String, String)>>)>,
 }
 
 impl Default for Session {
@@ -112,6 +115,7 @@ impl Default for Session {
             last_plan: None,
             settings: Settings::default(),
             tuned: None,
+            names: None,
         }
     }
 }
@@ -264,27 +268,45 @@ impl Session {
     /// containing it. Empty when the query is blank or already names a station exactly.
     pub fn search(&mut self, date: Date, query: &str, max: usize) -> Vec<String> {
         let q = query.trim().to_lowercase();
-        let Some(tt) = self.tt(date) else { return Vec::new() };
         if q.is_empty() {
             return Vec::new();
         }
+        let names = self.names(date);
+        if names.iter().any(|n| n.2 == q) {
+            return Vec::new();
+        }
+        let starts = names.iter().filter(|n| n.2.starts_with(&q));
+        let contains = names.iter().filter(|n| !n.2.starts_with(&q) && n.2.contains(&q));
+        starts.chain(contains).take(max).map(|n| n.1.clone()).collect()
+    }
+
+    /// Every served station's name once, train stations first, with its lower case, made once
+    /// per timetable: search runs on each key typed. Any day's timetable will do, so picking
+    /// another day doesn't build that day's before a name can be typed.
+    fn names(&mut self, date: Date) -> Arc<Vec<(bool, String, String)>> {
+        if self.built.is_none() {
+            self.ensure(date);
+        }
+        let Some((_, tt, _)) = &self.built else { return Arc::default() };
+        if let Some((t, names)) = &self.names {
+            if Arc::ptr_eq(t, tt) {
+                return names.clone();
+            }
+        }
         // (not a train station, name): train stations sort first among equal matches.
-        let mut served: Vec<(bool, &str)> = (0..tt.stations.len() as u32)
+        let mut served: Vec<(bool, String, String)> = (0..tt.stations.len() as u32)
             .filter(|&i| tt.is_served(i))
-            .map(|i| (!tt.is_train_station(i), tt.station(i).name.as_str()))
+            .map(|i| {
+                let name = tt.station(i).name.clone();
+                (!tt.is_train_station(i), name.clone(), name.to_lowercase())
+            })
             .collect();
         served.sort_unstable();
         let mut seen = std::collections::HashSet::new();
-        served.retain(|n| seen.insert(n.1));
-        if served.iter().any(|n| n.1.to_lowercase() == q) {
-            return Vec::new();
-        }
-        let starts = served.iter().filter(|n| n.1.to_lowercase().starts_with(&q));
-        let contains = served.iter().filter(|n| {
-            let l = n.1.to_lowercase();
-            !l.starts_with(&q) && l.contains(&q)
-        });
-        starts.chain(contains).take(max).map(|s| s.1.to_string()).collect()
+        served.retain(|n| seen.insert(n.1.clone()));
+        let names = Arc::new(served);
+        self.names = Some((tt.clone(), names.clone()));
+        names
     }
 
     /// The exact station name for what the user typed, if there is one.
