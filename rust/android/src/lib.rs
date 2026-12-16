@@ -3033,6 +3033,8 @@ fn spawn_load(
             };
             session.set_feed(f.clone());
             let warnings = session.ensure(local_now().0).unwrap_or_default();
+            // The names station search looks through, ready before the first key is typed.
+            session.prepare_search();
             let info = update::info_for(&dir, f);
             let stamp = cache_stamp(&dir);
             let stops = Arc::new(StopIndex::from_feed(f));

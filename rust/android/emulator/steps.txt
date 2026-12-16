@@ -1,21 +1,23 @@
-# Run 26: live times, start-up and the home screen worked out away from the screen; maps
-# only for the options shown. Start, plan, open the first option and its map, then the home
-# screen layout. tap is in dp from the top of the app (411 x 914 dp screen).
+# Run 27: faster searches, arrive-by trying only times a train leaves, station search from a
+# list made once. Start, plan leaving after, then arriving by, then type in the From box.
+# tap is in dp from the top of the app (411 x 914 dp screen).
 cache
 file last_trip.txt Westall\tUpfield
 file favourites.txt Westall\tUpfield
 file layout.txt 0
 wait 10
 start
-wait 3
-shot starting
-wait 37
+wait 40
 tap 199 621
-wait 20
+wait 15
 shot planned
-tap 199 700
+tap 193 398
+wait 2
+tap 199 621
+wait 15
+shot arriveby
+tap 137 193
+wait 2
+text Fli
 wait 3
-shot opened
-tap 123 27
-wait 5
-shot map
+shot typing

@@ -280,6 +280,14 @@ impl Session {
         starts.chain(contains).take(max).map(|n| n.1.clone()).collect()
     }
 
+    /// Makes the names [Session::search] looks through, from the timetable already built, so
+    /// the first key typed needn't wait for them.
+    pub fn prepare_search(&mut self) {
+        if let Some(date) = self.built.as_ref().map(|b| b.0) {
+            self.names(date);
+        }
+    }
+
     /// Every served station's name once, train stations first, with its lower case, made once
     /// per timetable: search runs on each key typed. Any day's timetable will do, so picking
     /// another day doesn't build that day's before a name can be typed.
