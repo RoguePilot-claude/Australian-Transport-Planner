@@ -181,6 +181,7 @@ fn run_bench(feed: Feed, date: Date, time: i32) {
     use std::sync::atomic::Ordering;
     use trainplanner_core::router::SEARCHES;
     use trainplanner_core::session::Session;
+    check_arrive_by(&feed, date, "Upfield", "Westall");
     let mut session = Session::default();
     session.set_feed(std::sync::Arc::new(feed));
     let t = Instant::now();
@@ -221,6 +222,51 @@ fn run_bench(feed: Feed, date: Date, time: i32) {
         let found = session.search(date, q, 6);
         println!("bench: search \"{q}\": {} us, {:?}", t.elapsed().as_micros(), found);
     }
+}
+
+/// For each place to change, the latest trip that makes it by each of a run of arrive-by
+/// times, found the planner's way and by trying every second, which must agree.
+fn check_arrive_by(feed: &Feed, date: Date, from: &str, to: &str) {
+    let build = timetable::build_with(feed, date, &links::defaults(), &trainplanner_core::gtfs::Mode::ALL);
+    let tt = &build.timetable;
+    let (Some(a), Some(b)) = (tt.station_by_name(from), tt.station_by_name(to)) else { return };
+    let p = Planner::new(tt);
+    let ics = p.suggest_interchanges(a, b);
+    let slow = |by: i32, earliest: i32, find: &dyn Fn(i32) -> Option<trainplanner_core::Journey>| {
+        let ok = |t: i32| find(t).filter(|j| j.arrival() <= by);
+        let first = ok(earliest)?;
+        let mut lo = first.departure().max(earliest);
+        let mut hi = by + 1;
+        while hi - lo > 1 {
+            let mid = lo + (hi - lo) / 2;
+            match ok(mid) {
+                Some(j) => lo = j.departure().max(mid),
+                None => hi = mid,
+            }
+        }
+        ok(lo).or(Some(first))
+    };
+    let mut differ = 0;
+    for by in (17 * 3600 + 1800..=18 * 3600 + 3000).step_by(300) {
+        let rows = p.compare_arrive_by(a, b, by, None, 30);
+        let floor = rows.first().and_then(|r| r.journey.as_ref()).map(|j| j.departure() - 1800).unwrap_or(0);
+        for ic in &ics {
+            let one = std::slice::from_ref(ic);
+            let old = slow(by, floor, &|t| p.via(a, b, t, one));
+            let new = p.compare_arrive_by(a, b, by, Some(vec![ic.clone()]), 30)
+                .into_iter()
+                .find(|r| r.interchanges.as_slice() == one || (r.interchanges.is_empty() && old.as_ref().is_some_and(|j| j.changes() == 0)))
+                .and_then(|r| r.journey);
+            let show = |j: &Option<trainplanner_core::Journey>| j.as_ref().map(|j| format!("{}->{} {}", clock(j.departure()), clock(j.arrival()), if j.legs[0].is_ride() { "ride" } else { "walk" })).unwrap_or("none".into());
+            if show(&old) != show(&new) {
+                differ += 1;
+                if differ <= 25 {
+                    println!("bench: check by {}: {}: slow {} new {}", clock(by), ic.label(tt), show(&old), show(&new));
+                }
+            }
+        }
+    }
+    println!("bench: check {from} to {to} arrive by: {differ} differences");
 }
 
 fn die(msg: &str) -> ! {
