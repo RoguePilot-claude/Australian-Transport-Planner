@@ -196,8 +196,17 @@ fn run_bench(feed: Feed, date: Date, time: i32) {
                 let r = session.plan_trains(date, from, to, at, arrive_by, 3);
                 let ms = t.elapsed().as_millis();
                 let first = r.as_ref().ok().and_then(|v| v.first()).map(|v| format!("{} {} -> {}", v.label, clock(v.depart_at), v.arrive)).unwrap_or_else(|| format!("{:?}", r.as_ref().err()));
+                // A fingerprint of every option, to check a faster planner finds the same trips.
+                let mut h = std::collections::hash_map::DefaultHasher::new();
+                if let Ok(v) = &r {
+                    use std::hash::{Hash, Hasher};
+                    for o in v {
+                        (&o.label, o.depart_at, o.arrive_at, o.train, o.first_of_train).hash(&mut h);
+                    }
+                }
+                let digest = std::hash::Hasher::finish(&h) % 1_000_000;
                 println!(
-                    "bench: {from} to {to} {} {}{}: {ms} ms, {} searches, {} options; first {first}",
+                    "bench: {from} to {to} {} {}{}: {ms} ms, {} searches, {} options [{digest:06}]; first {first}",
                     if arrive_by { "arrive by" } else { "leave after" },
                     clock(at),
                     if round == 0 { "" } else { " (again)" },
