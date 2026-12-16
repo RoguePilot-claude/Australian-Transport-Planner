@@ -126,26 +126,40 @@ impl Session {
     }
 
     /// Takes the plan (and the timetables built for it) from `other`, a copy of this session
-    /// that planned away from the screen. Its timetables are kept only if nothing they were
-    /// built from has changed here since the copy was made.
+    /// that planned away from the screen, with whether it planned on live times.
     pub fn adopt_plan(&mut self, other: Session) {
+        self.adopt_caches(&other);
+        if self.live_id == other.live_id {
+            self.live_on = other.live_on;
+        }
         self.last_plan = other.last_plan;
+    }
+
+    /// Takes the timetables `other` (a copy of this session that worked away from the screen)
+    /// built: another day's, or today's with newer live times. Only if nothing they were built
+    /// from has changed here since the copy was made.
+    pub fn adopt_caches(&mut self, other: &Session) {
         let same_feed = match (&self.feed, &other.feed) {
             (Some(a), Some(b)) => Arc::ptr_eq(a, b),
             _ => false,
         };
-        if !same_feed || self.settings != other.settings {
+        if !same_feed || self.settings != other.settings || other.built.is_none() {
             return;
         }
-        if other.built.is_some() && self.built.as_ref().map(|b| b.0) != other.built.as_ref().map(|b| b.0) {
+        if self.built.as_ref().map(|b| b.0) != other.built.as_ref().map(|b| b.0) {
             // Another day: its timetable, and the live times and tuning made from it.
-            self.built = other.built;
-            self.live_tt = other.live_tt;
+            self.built = other.built.clone();
+            self.live_tt = other.live_tt.clone();
             self.live_on = other.live_on;
             self.live_id = other.live_id;
-            self.tuned = other.tuned;
-        } else if self.tuned.is_none() && self.live_id == other.live_id && self.live_on == other.live_on {
-            self.tuned = other.tuned;
+            self.tuned = other.tuned.clone();
+        } else if other.live_id.is_some() && other.live_id != self.live_id {
+            // Newer live times for the same day.
+            self.live_tt = other.live_tt.clone();
+            self.live_id = other.live_id;
+            self.tuned = other.tuned.clone();
+        } else if self.tuned.is_none() && self.live_id == other.live_id {
+            self.tuned = other.tuned.clone();
         }
     }
 
@@ -290,7 +304,7 @@ impl Session {
     /// `time`, latest first.
     pub fn plan_by(&mut self, date: Date, from: &str, to: &str, time: Seconds, arrive_by: bool) -> Result<Vec<OptionView>, String> {
         let cutoff = self.settings.cutoff_minutes;
-        let (views, journeys, times_live) = self.build(date, from, to, time, arrive_by, cutoff)?;
+        let (views, journeys, times_live) = self.build(date, from, to, time, arrive_by, cutoff, true)?;
         self.last_plan = Some((date, journeys, times_live));
         Ok(views)
     }
@@ -302,7 +316,7 @@ impl Session {
     /// [Session::plan_by]'s, in this order.
     pub fn plan_trains(&mut self, date: Date, from: &str, to: &str, time: Seconds, arrive_by: bool, trains: usize) -> Result<Vec<OptionView>, String> {
         let cutoff = self.settings.cutoff_minutes;
-        let (views, journeys, times_live) = self.build(date, from, to, time, arrive_by, cutoff)?;
+        let (views, journeys, times_live) = self.build(date, from, to, time, arrive_by, cutoff, false)?;
         let mut groups: Vec<Vec<(OptionView, Option<Journey>)>> = Vec::new();
         let mut round: Vec<(OptionView, Option<Journey>)> = views.into_iter().zip(journeys).collect();
         if !round.iter().any(|(v, _)| v.has_journey) {
@@ -333,7 +347,7 @@ impl Session {
             if !(0..48 * 3600).contains(&next) {
                 break;
             }
-            match self.build(date, from, to, next, arrive_by, cutoff) {
+            match self.build(date, from, to, next, arrive_by, cutoff, false) {
                 Ok((v, j, _)) => round = v.into_iter().zip(j).collect(),
                 Err(_) => break,
             }
@@ -368,6 +382,15 @@ impl Session {
                 journeys.push(j);
             }
         }
+        // Maps only for the options shown: drawing one for each found along the way, most
+        // of them dropped, was a good part of the time a plan took.
+        if let Some((tt, _)) = self.plan_tt(date) {
+            for (v, j) in views.iter_mut().zip(&journeys) {
+                if let Some(j) = j {
+                    v.map = Some(journey_map(j, tt, self.shapes.as_deref()));
+                }
+            }
+        }
         self.last_plan = Some((date, journeys, times_live));
         Ok(views)
     }
@@ -398,7 +421,7 @@ impl Session {
             return None;
         }
         let cutoff = self.settings.cutoff_minutes;
-        let (views, _, _) = self.build(date, from, to, by, true, cutoff).ok()?;
+        let (views, _, _) = self.build(date, from, to, by, true, cutoff, false).ok()?;
         views.iter().filter(|v| v.has_journey).map(|v| v.depart_at).max()
     }
 
@@ -406,7 +429,7 @@ impl Session {
     /// `leave_after` or later gets in, or None.
     pub fn arrive_for_later(&mut self, date: Date, from: &str, to: &str, leave_after: Seconds) -> Option<Seconds> {
         let cutoff = self.settings.cutoff_minutes;
-        let (views, _, _) = self.build(date, from, to, leave_after, false, cutoff).ok()?;
+        let (views, _, _) = self.build(date, from, to, leave_after, false, cutoff, false).ok()?;
         views.iter().filter(|v| v.has_journey).map(|v| v.arrive_at).min()
     }
 
@@ -420,7 +443,7 @@ impl Session {
     /// [Session::trip], with which live trains go on its map.
     pub fn trip_and_trains(&mut self, date: Date, from: &str, to: &str, depart_at: Seconds, label: &str, feed: Option<&LiveFeed>) -> Option<(OptionView, Option<TrainPick>)> {
         // Every option, however slow, so the one wanted isn't cut.
-        let (views, journeys, times_live) = self.build(date, from, to, depart_at, false, 24 * 60).ok()?;
+        let (views, journeys, times_live) = self.build(date, from, to, depart_at, false, 24 * 60, false).ok()?;
         let i = views.iter().position(|v| v.has_journey && v.label == label)?;
         let mut v = views.into_iter().nth(i)?;
         let car_parks = self.settings.car_park_alerts;
@@ -428,6 +451,9 @@ impl Session {
         let j = journeys.get(i).cloned().flatten();
         if let (Some(feed), Some(j)) = (feed, &j) {
             lay_live(&mut v, j, tt, feed, times_live, car_parks);
+        }
+        if let Some(j) = &j {
+            v.map = Some(journey_map(j, tt, self.shapes.as_deref()));
         }
         let pick = j.map(|j| TrainPick::new(&j, tt));
         Some((v, pick))
@@ -518,7 +544,7 @@ impl Session {
         found
     }
 
-    #[allow(clippy::type_complexity)]
+    #[allow(clippy::type_complexity, clippy::too_many_arguments)]
     fn build(
         &mut self,
         date: Date,
@@ -527,6 +553,7 @@ impl Session {
         time: Seconds,
         arrive_by: bool,
         cutoff: i32,
+        maps: bool,
     ) -> Result<(Vec<OptionView>, Vec<Option<Journey>>, bool), String> {
         let shapes = self.shapes.clone();
         self.ensure(date).ok_or("Load a timetable first")?;
@@ -577,7 +604,9 @@ impl Session {
                         let names: Vec<&str> = buses.iter().map(|b| b.strip_suffix(" replacement bus").unwrap_or(b)).collect();
                         v.bus_note = format!("Replacement bus: {}", names.join(", "));
                     }
-                    v.map = Some(journey_map(j, tt, shapes.as_deref()));
+                    if maps {
+                        v.map = Some(journey_map(j, tt, shapes.as_deref()));
+                    }
                     v.trip_ids = j.rides().filter_map(|l| match *l {
                         Leg::Ride { trip, .. } => Some(tt.trips[trip as usize].gtfs_id.clone()),
                         _ => None,

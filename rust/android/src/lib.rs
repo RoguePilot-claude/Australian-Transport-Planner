@@ -111,6 +111,8 @@ struct App {
     plan_generation: u64,
     /// Counts pinned-trip lookups started, the same way.
     pin_generation: u64,
+    /// And the home screen's next trains.
+    home_generation: u64,
     data_dir: PathBuf,
     external_dir: Option<PathBuf>,
     /// The leave-time box as it was after the last edit, to tell typing from deleting.
@@ -274,6 +276,7 @@ pub fn run(data_dir: PathBuf, external_dir: Option<PathBuf>) -> Result<(), slint
         session,
         plan_generation: 0,
         pin_generation: 0,
+        home_generation: 0,
         data_dir,
         external_dir,
         time_text: clock(now),
@@ -1627,10 +1630,8 @@ fn show_fix(ui: &AppWindow, app: &Shared, c: &CurrentTrip, trouble: Option<train
     }
     // Found on a copy of the session away from the screen, so the plan on screen and the
     // app's taps aren't held up; shown when it's ready.
-    use_live_times(&mut g, c.date);
     let mut session = g.session.clone();
-    let shown = g.plan_date.unwrap_or(c.date);
-    use_live_times(&mut g, shown);
+    let live = live_for(&g, c.date);
     g.fix = Some((t.what.clone(), t.from.clone(), t.at, "Finding the best new way…".to_string()));
     drop(g);
     ui.set_pin_fix("Finding the best new way…".into());
@@ -1638,6 +1639,7 @@ fn show_fix(ui: &AppWindow, app: &Shared, c: &CurrentTrip, trouble: Option<train
     let weak = ui.as_weak();
     let a = app.clone();
     std::thread::spawn(move || {
+        session.set_live(date, live.as_ref());
         let found = session.plan(date, &t.from, &to, t.at);
         let line = match found.ok().and_then(|rows| rows.into_iter().find(|v| v.has_journey)) {
             Some(v) => format!(
@@ -1674,15 +1676,13 @@ fn replan_live(ui: &AppWindow, app: &Shared) {
     run_plan(ui, app, request, arrive_by, true);
 }
 
-/// Uses live times to plan today when live info is on hand and recent, else the timetable.
-fn use_live_times(g: &mut App, date: Day) {
+/// The live info to plan `date` on: today's, when it's on hand and recent.
+fn live_for(g: &App, date: Day) -> Option<LiveFeed> {
     let fresh = date == local_now().0 && g.live_got.is_some_and(|t| t.elapsed() < LIVE_PLAN_FOR);
-    let App { live, session, .. } = g;
-    let started = Instant::now();
-    session.set_live(date, if fresh { live.as_ref() } else { None });
-    let ms = started.elapsed().as_millis();
-    if ms > 50 {
-        log::info!("live times for {date}: {ms} ms");
+    if fresh {
+        g.live.clone()
+    } else {
+        None
     }
 }
 
@@ -1698,11 +1698,10 @@ fn run_plan(ui: &AppWindow, app: &Shared, request: (String, String, i32, Day), a
 fn run_plan_then(ui: &AppWindow, app: &Shared, request: (String, String, i32, Day), arrive_by: bool, quiet: bool, then: Option<AfterPlan>) {
     let (from, to, time, date) = request.clone();
     let started = std::time::Instant::now();
-    let (mut session, generation) = {
+    let (mut session, live, generation) = {
         let mut g = app.lock().unwrap();
-        use_live_times(&mut g, date);
         g.plan_generation += 1;
-        (g.session.clone(), g.plan_generation)
+        (g.session.clone(), live_for(&g, date), g.plan_generation)
     };
     if !quiet {
         ui.set_error("".into());
@@ -1711,6 +1710,8 @@ fn run_plan_then(ui: &AppWindow, app: &Shared, request: (String, String, i32, Da
     let weak = ui.as_weak();
     let a = app.clone();
     std::thread::spawn(move || {
+        // Laying the live times over the day's timetable makes a copy of it: done here too.
+        session.set_live(date, live.as_ref());
         let result = session.plan_trains(date, &from, &to, time, arrive_by, TRAINS_SHOWN);
         let _ = weak.upgrade_in_event_loop(move |ui| {
             {
@@ -2703,26 +2704,43 @@ fn show_home(ui: &AppWindow, app: &Shared) {
     if ui.get_layout() != 3 {
         return;
     }
-    let mut guard = app.lock().unwrap();
-    let g = &mut *guard;
-    if g.loading || !g.session.has_feed() {
-        return;
-    }
     let (today, now) = local_now();
-    let shown = std::fs::read_to_string(g.data_dir.join(WIDGET_TRIP_FILE)).unwrap_or_default();
-    let hw = HomeWork::decode(&std::fs::read_to_string(g.data_dir.join(HOME_FILE)).unwrap_or_default());
-    let (trips, choice) = home::widget_trip(&g.favourites, &hw, &shown);
-    let fresh = g.live_got.is_some_and(|t| t.elapsed() < LIVE_PLAN_FOR);
-    let state = match &g.live {
-        Some(f) if fresh => trainplanner_core::widget::LiveState::Loaded(f),
-        _ => trainplanner_core::widget::LiveState::Off,
+    let (mut session, live, trips, choice, back, generation) = {
+        let mut g = app.lock().unwrap();
+        if g.loading || !g.session.has_feed() {
+            return;
+        }
+        let shown = std::fs::read_to_string(g.data_dir.join(WIDGET_TRIP_FILE)).unwrap_or_default();
+        let hw = HomeWork::decode(&std::fs::read_to_string(g.data_dir.join(HOME_FILE)).unwrap_or_default());
+        let (trips, choice) = home::widget_trip(&g.favourites, &hw, &shown);
+        let back = g.session.settings().way_back_at(now);
+        g.home_generation += 1;
+        (g.session.clone(), live_for(&g, today), trips, choice, back, g.home_generation)
     };
-    let back = g.session.settings().way_back_at(now);
-    let view = trainplanner_core::widget::widget_view(&mut g.session, &trips, choice, back, today, now, state);
-    // widget_view set the session's live times for today; put back the ones for the plan.
-    let date = g.plan_date.unwrap_or(today);
-    use_live_times(g, date);
-    drop(guard);
+    // Worked out on a copy of the session away from the screen, as the widget does.
+    let weak = ui.as_weak();
+    let a = app.clone();
+    std::thread::spawn(move || {
+        let state = match &live {
+            Some(f) => trainplanner_core::widget::LiveState::Loaded(f),
+            None => trainplanner_core::widget::LiveState::Off,
+        };
+        let view = trainplanner_core::widget::widget_view(&mut session, &trips, choice, back, today, now, state);
+        let _ = weak.upgrade_in_event_loop(move |ui| {
+            {
+                let mut g = a.lock().unwrap();
+                if g.home_generation != generation {
+                    return;
+                }
+                g.session.adopt_caches(&session);
+            }
+            show_home_view(&ui, view);
+        });
+    });
+}
+
+/// Puts the home screen's next trains on screen.
+fn show_home_view(ui: &AppWindow, view: trainplanner_core::widget::WidgetView) {
     let rows: Vec<HomeTrain> = match view.body {
         trainplanner_core::widget::Body::Trains(rows) => rows
             .into_iter()
@@ -3006,21 +3024,39 @@ fn spawn_load(
         });
         let result = work(&progress);
         let feed = result.map(Arc::new);
+        // Today's timetable, the stop index and the rest are made here, without holding the
+        // app, so the screen keeps answering while they're built.
+        let prepared = feed.as_ref().ok().map(|f| {
+            let (mut session, dir) = {
+                let g = app.lock().unwrap();
+                (g.session.clone(), g.data_dir.clone())
+            };
+            session.set_feed(f.clone());
+            let warnings = session.ensure(local_now().0).unwrap_or_default();
+            let info = update::info_for(&dir, f);
+            let stamp = cache_stamp(&dir);
+            let stops = Arc::new(StopIndex::from_feed(f));
+            (session, warnings, info, stamp, stops)
+        });
         let (warnings, due) = {
             let mut g = app.lock().unwrap();
             g.loading = false;
-            match &feed {
-                Ok(f) => {
-                    let dir = g.data_dir.clone();
-                    g.timetable = update::info_for(&dir, f);
-                    g.cache_stamp = cache_stamp(&dir);
-                    g.session.set_feed(f.clone());
-                    g.stops = Some(Arc::new(StopIndex::from_feed(f)));
+            match prepared {
+                Some((session, warnings, info, stamp, stops)) => {
+                    g.timetable = info;
+                    g.cache_stamp = stamp;
+                    // Settings changed while it was built: build again from the new ones.
+                    if session.settings() == g.session.settings() {
+                        g.session = session;
+                    } else if let Ok(f) = &feed {
+                        g.session.set_feed(f.clone());
+                    }
+                    g.stops = Some(stops);
                     g.picked = None;
                     let due = g.session.settings().auto_update && freshness::needs_update(g.timetable.as_ref(), update::now_unix());
-                    (g.session.ensure(local_now().0).unwrap_or_default(), due)
+                    (warnings, due)
                 }
-                Err(_) => (Vec::new(), false),
+                None => (Vec::new(), false),
             }
         };
         if due {

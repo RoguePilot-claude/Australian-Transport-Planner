@@ -1,22 +1,21 @@
-# Run 25: planning runs away from the screen. Tap Plan, look straight away (the note says
-# Planning… and the screen still answers), then once it's done, and the list folded.
-# Layout 0 (tabs on top). tap is in dp from the top of the app, tapabs from the top of the
-# screen (411 x 914 dp).
+# Run 26: live times, start-up and the home screen worked out away from the screen; maps
+# only for the options shown. Start, plan, open the first option and its map, then the home
+# screen layout. tap is in dp from the top of the app (411 x 914 dp screen).
 cache
 file last_trip.txt Westall\tUpfield
 file favourites.txt Westall\tUpfield
 file layout.txt 0
 wait 10
 start
-wait 40
+wait 3
+shot starting
+wait 37
 tap 199 621
-wait 1
-shot planning
-swipe 200 750 200 350
-wait 1
-shot scrolled-while-planning
 wait 20
 shot planned
-swipe 200 750 200 350
-wait 2
-shot list
+tap 199 700
+wait 3
+shot opened
+tap 123 27
+wait 5
+shot map
