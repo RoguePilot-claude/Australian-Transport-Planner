@@ -1684,7 +1684,8 @@ fn run_plan(ui: &AppWindow, app: &Shared, request: (String, String, i32, Day), a
             };
             if !keep {
                 ui.set_selected(0);
-                ui.set_expanded(0);
+                // Every result starts folded; a tap opens one.
+                ui.set_expanded(-1);
                 ui.set_map_pinned(false);
                 ui.set_results(ModelRc::new(VecModel::from(Vec::<OptionRow>::new())));
             }
