@@ -3328,7 +3328,7 @@ fn spawn_load(
                 (g.session.clone(), g.data_dir.clone())
             };
             session.set_feed(f.clone());
-            let warnings = session.ensure(local_now().0).unwrap_or_default();
+            let warnings = session.ensure(local_now().0).map(<[String]>::to_vec).unwrap_or_default();
             // The names station search looks through, ready before the first key is typed.
             session.prepare_search();
             let info = update::info_for(&dir, f);

@@ -113,6 +113,12 @@ pub struct Session {
     names: Option<(Arc<Timetable>, SearchNames)>,
 }
 
+/// What [Session::build] gives: the options' views, the journeys behind them, and whether
+/// they were planned on live times.
+type Planned = (Vec<OptionView>, Vec<Option<Journey>>, bool);
+
+const NO_TIMETABLE: &str = "Load a timetable first";
+
 /// Every served station's name once: (not a train station, name, name in lower case).
 type SearchNames = Arc<Vec<(bool, String, String)>>;
 
@@ -260,13 +266,13 @@ impl Session {
     }
 
     /// Builds (or reuses) the timetable for `date`. Returns its warnings.
-    pub fn ensure(&mut self, date: Date) -> Option<Vec<String>> {
+    pub fn ensure(&mut self, date: Date) -> Option<&[String]> {
         let feed = self.feed.as_ref()?;
         if self.built.as_ref().map(|b| b.0) != Some(date) {
             let b = timetable::build_with(feed, date, &self.links, self.settings.modes.list());
             self.built = Some((date, Arc::new(b.timetable), b.warnings));
         }
-        self.built.as_ref().map(|b| b.2.clone())
+        self.built.as_ref().map(|b| &b.2[..])
     }
 
     fn tt(&mut self, date: Date) -> Option<&Timetable> {
@@ -561,7 +567,8 @@ impl Session {
         found
     }
 
-    #[allow(clippy::type_complexity, clippy::too_many_arguments)]
+    /// Plans and makes the options' views.
+    #[allow(clippy::too_many_arguments)]
     fn build(
         &mut self,
         date: Date,
@@ -571,19 +578,19 @@ impl Session {
         arrive_by: bool,
         cutoff: i32,
         maps: bool,
-    ) -> Result<(Vec<OptionView>, Vec<Option<Journey>>, bool), String> {
+    ) -> Result<Planned, String> {
         let shapes = self.shapes.clone();
-        self.ensure(date).ok_or("Load a timetable first")?;
-        let times_live = self.plan_tt(date).ok_or("Load a timetable first")?.1;
+        self.ensure(date).ok_or(NO_TIMETABLE)?;
+        let times_live = self.plan_tt(date).ok_or(NO_TIMETABLE)?.1;
         let tune = self.settings.changes_timetable();
         if tune && !matches!(&self.tuned, Some((d, l, _)) if *d == date && *l == times_live) {
-            let (base, _) = self.plan_tt(date).ok_or("Load a timetable first")?;
+            let (base, _) = self.plan_tt(date).ok_or(NO_TIMETABLE)?;
             let t = settings::tuned(base, &self.settings).expect("settings change the timetable");
             self.tuned = Some((date, times_live, Arc::new(t)));
         }
         let tt = match &self.tuned {
             Some((_, _, t)) if tune => &**t,
-            _ => self.plan_tt(date).ok_or("Load a timetable first")?.0,
+            _ => self.plan_tt(date).ok_or(NO_TIMETABLE)?.0,
         };
         let a = tt.station_by_name(from).ok_or_else(|| format!("No station called \"{from}\""))?;
         let b = tt.station_by_name(to).ok_or_else(|| format!("No station called \"{to}\""))?;
