@@ -28,6 +28,21 @@ pub fn search_url(query: &str) -> String {
     )
 }
 
+/// The last line of the Trip tab's station list, which searches addresses for what's typed.
+pub fn address_row(query: &str) -> String {
+    format!("Search addresses for “{}”", query.trim())
+}
+
+/// The search behind an [address_row] line, or None for a station's name.
+pub fn address_query(row: &str) -> Option<&str> {
+    row.strip_prefix("Search addresses for “")?.strip_suffix('”').filter(|q| !q.trim().is_empty())
+}
+
+/// Whether to offer an address search for what's typed: three letters or more.
+pub fn offer_address(query: &str) -> bool {
+    query.trim().chars().count() >= 3
+}
+
 fn url_encode(s: &str) -> String {
     let mut out = String::new();
     for b in s.bytes() {
@@ -261,5 +276,14 @@ mod tests {
         assert!(parse_results("[]").unwrap().is_empty());
         assert!(parse_results("{\"error\": 1}").is_err());
         assert!(parse_results("[{").is_err());
+    }
+
+    #[test]
+    fn address_row_reads_back_its_search() {
+        let row = address_row(" 12 Smith St ");
+        assert_eq!(row, "Search addresses for “12 Smith St”");
+        assert_eq!(address_query(&row), Some("12 Smith St"));
+        assert_eq!(address_query("Flinders Street"), None);
+        assert!(offer_address("12 S") && !offer_address(" ab "));
     }
 }

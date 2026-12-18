@@ -174,6 +174,25 @@ impl StopIndex {
         out
     }
 
+    /// The stops to suggest near an address or near you, nearest first: only kinds planning
+    /// uses (`modes`), within 1.5 km, or 5 km when none is that close, and one stop per name
+    /// (a road's two sides are one choice), at most `max`.
+    pub fn suggest_near(&self, at: LatLon, modes: &[Mode], max: usize) -> Vec<(u32, f64)> {
+        for radius in [1500.0, 5000.0] {
+            let mut seen = std::collections::HashSet::new();
+            let found: Vec<(u32, f64)> = self
+                .near(at, radius, usize::MAX)
+                .into_iter()
+                .filter(|&(i, _)| modes.contains(&self.get(i).mode) && seen.insert(self.get(i).name.clone()))
+                .take(max)
+                .collect();
+            if !found.is_empty() {
+                return found;
+            }
+        }
+        Vec::new()
+    }
+
     /// Stops whose name matches `query`: names starting with it first, then names with a
     /// word starting with it, then names containing it; train stations first among equals.
     /// A name shared by several stops (two sides of a road) is listed once, the first found.
@@ -211,6 +230,15 @@ fn mode_rank(m: Mode) -> u8 {
 }
 
 /// "Train station", "Tram stop" or "Bus stop".
+/// "350 m" or "1.2 km".
+pub fn distance_label(metres: f64) -> String {
+    if metres < 1000.0 {
+        format!("{:.0} m", (metres / 10.0).round() * 10.0)
+    } else {
+        format!("{:.1} km", metres / 1000.0)
+    }
+}
+
 pub fn kind_label(m: Mode) -> &'static str {
     match m {
         Mode::Train => "Train station",
@@ -236,6 +264,22 @@ mod tests {
             stop("Westall Station/Westall Rd", -37.9386, 145.1390, Mode::Bus),
             stop("Westall Station/Westall Rd", -37.9380, 145.1391, Mode::Bus),
         ])
+    }
+
+    #[test]
+    fn suggests_planned_kinds_near_a_spot_once_per_name() {
+        let ix = index();
+        let names = |v: Vec<(u32, f64)>| v.iter().map(|n| ix.get(n.0).name.clone()).collect::<Vec<_>>();
+        // Trains only: the station, not the tram or bus stops beside it.
+        assert_eq!(names(ix.suggest_near(LatLon::new(-37.8180, 144.9670), &[Mode::Train], 6)), vec!["Flinders Street"]);
+        // Buses too: the road's two sides are one choice.
+        let w = names(ix.suggest_near(LatLon::new(-37.9384, 145.1388), &[Mode::Train, Mode::Bus], 6));
+        assert_eq!(w, vec!["Westall", "Westall Station/Westall Rd"]);
+        // Nothing within 1.5 km: looks out to 5 km.
+        assert_eq!(names(ix.suggest_near(LatLon::new(-37.9100, 145.1386), &[Mode::Train], 6)), vec!["Westall"]);
+        assert!(ix.suggest_near(LatLon::new(-36.0, 146.0), &[Mode::Train], 6).is_empty());
+        assert_eq!(distance_label(347.0), "350 m");
+        assert_eq!(distance_label(1234.0), "1.2 km");
     }
 
     #[test]

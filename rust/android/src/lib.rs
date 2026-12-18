@@ -203,6 +203,8 @@ struct App {
     place_cache: std::collections::HashMap<String, Vec<Place>>,
     place_busy: bool,
     place_at: Option<Instant>,
+    /// Nearest was tapped: suggest the stop nearest to you once the phone says where you are.
+    suggest_near: bool,
 }
 
 type Shared = Arc<Mutex<App>>;
@@ -331,6 +333,7 @@ pub fn run(data_dir: PathBuf, external_dir: Option<PathBuf>) -> Result<(), slint
         place_cache: Default::default(),
         place_busy: false,
         place_at: None,
+        suggest_near: false,
     }));
     // Street map tiles are fetched in the background; each new one is drawn as it comes.
     {
@@ -414,7 +417,7 @@ pub fn run(data_dir: PathBuf, external_dir: Option<PathBuf>) -> Result<(), slint
     ui.on_from_edited(move |text| {
         let ui = weak.unwrap();
         let date = selected_date(&ui);
-        let m = matches(&a, date, &text);
+        let m = trip_matches(&a, date, &text);
         ui.set_from_matches(strings(m));
         show_favourites(&ui, &a);
     });
@@ -423,7 +426,7 @@ pub fn run(data_dir: PathBuf, external_dir: Option<PathBuf>) -> Result<(), slint
     ui.on_to_edited(move |text| {
         let ui = weak.unwrap();
         let date = selected_date(&ui);
-        let m = matches(&a, date, &text);
+        let m = trip_matches(&a, date, &text);
         ui.set_to_matches(strings(m));
         show_favourites(&ui, &a);
     });
@@ -448,6 +451,10 @@ pub fn run(data_dir: PathBuf, external_dir: Option<PathBuf>) -> Result<(), slint
     let a = app.clone();
     ui.on_from_picked(move |name| {
         let ui = weak.unwrap();
+        if let Some(q) = places::address_query(&name) {
+            search_address(&ui, &a, 1, q.to_string());
+            return;
+        }
         ui.set_from_text(name);
         ui.set_from_matches(strings(vec![]));
         show_favourites(&ui, &a);
@@ -456,6 +463,10 @@ pub fn run(data_dir: PathBuf, external_dir: Option<PathBuf>) -> Result<(), slint
     let a = app.clone();
     ui.on_to_picked(move |name| {
         let ui = weak.unwrap();
+        if let Some(q) = places::address_query(&name) {
+            search_address(&ui, &a, 2, q.to_string());
+            return;
+        }
         ui.set_to_text(name);
         ui.set_to_matches(strings(vec![]));
         show_favourites(&ui, &a);
@@ -1142,6 +1153,28 @@ pub fn run(data_dir: PathBuf, external_dir: Option<PathBuf>) -> Result<(), slint
     ui.on_clear_finds(move || {
         let ui = weak.unwrap();
         show_finds(&ui, &a, Vec::new());
+    });
+    let weak = ui.as_weak();
+    let a = app.clone();
+    ui.on_nearest_stop(move |target| {
+        let ui = weak.unwrap();
+        ui.set_from_matches(strings(vec![]));
+        ui.set_to_matches(strings(vec![]));
+        ui.set_pick_target(target);
+        show_finds(&ui, &a, Vec::new());
+        {
+            let mut g = a.lock().unwrap();
+            g.picked = None;
+            g.place = None;
+            g.suggest_near = true;
+            g.loc_asked = true;
+            g.loc_later = false;
+            save_location(&g);
+        }
+        show_stop(&ui, &a);
+        ui.set_map_note("Finding the stop nearest to you…".into());
+        ui.set_tab(1);
+        locate(&ui, &a, true);
     });
     let weak = ui.as_weak();
     let a = app.clone();
@@ -2276,6 +2309,8 @@ fn show_stop(ui: &AppWindow, app: &Shared) {
 #[derive(Clone)]
 enum Find {
     Stop(u32),
+    /// A stop suggested near an address or near you, and how far it is.
+    NearStop(u32, f64),
     Place(Place),
     SearchPlaces(String),
     Note,
@@ -2292,6 +2327,14 @@ fn show_finds(ui: &AppWindow, app: &Shared, finds: Vec<Find>) {
                     MapFind {
                         title: s.as_ref().map(|s| s.name.clone()).unwrap_or_default().into(),
                         detail: s.map(|s| stops::kind_label(s.mode)).unwrap_or_default().into(),
+                        kind: 0,
+                    }
+                }
+                Find::NearStop(i, m) => {
+                    let s = g.stops.as_ref().map(|ix| ix.get(*i).clone());
+                    MapFind {
+                        title: s.as_ref().map(|s| s.name.clone()).unwrap_or_default().into(),
+                        detail: s.map(|s| format!("{}, {} away", stops::kind_label(s.mode), stops::distance_label(*m))).unwrap_or_default().into(),
                         kind: 0,
                     }
                 }
@@ -2412,11 +2455,25 @@ fn find_picked(ui: &AppWindow, app: &Shared, i: usize) {
                 g.place = Some((p.at, p.name.clone()));
                 g.picked = None;
             }
-            show_finds(ui, app, Vec::new());
             ui.invoke_release_search();
             show_stop(ui, app);
-            ui.set_map_note(format!("Tap a stop near {} to plan from or to it.", p.name).into());
+            suggest_stops_near(ui, app, p.at, &p.name, false);
             centre_map(ui, app, p.at, 2.0);
+        }
+        Find::NearStop(s, _) => {
+            // The address stays on the map; the stop opens with From here and To here.
+            let at = {
+                let mut g = app.lock().unwrap();
+                g.picked = Some(s);
+                g.stops.as_ref().map(|ix| ix.get(s).at)
+            };
+            show_finds(ui, app, Vec::new());
+            ui.invoke_release_search();
+            ui.set_map_note("".into());
+            show_stop(ui, app);
+            if let Some(at) = at {
+                centre_map(ui, app, at, 1.5);
+            }
         }
         Find::SearchPlaces(q) => {
             ui.invoke_release_search();
@@ -2485,17 +2542,25 @@ fn locate(ui: &AppWindow, app: &Shared, centre: bool) {
                         draw_map(&ui, &a);
                     }
                     show_stop(&ui, &a);
+                    if std::mem::take(&mut a.lock().unwrap().suggest_near) {
+                        suggest_stops_near(&ui, &a, p, "you", true);
+                    }
                 }
                 Fix::Denied => {
                     // The card under the search box says how to allow it.
                     ui.set_map_note("".into());
                     let mut g = a.lock().unwrap();
+                    g.suggest_near = false;
                     g.loc_later = false;
                     g.loc_quiet_until = None;
                     drop(g);
                     location_tick(&ui, &a);
                 }
-                Fix::Waiting => ui.set_map_note("Couldn't find where you are. Check that location is on, then tap Near me.".into()),
+                Fix::Waiting => {
+                    let nearest = std::mem::take(&mut a.lock().unwrap().suggest_near);
+                    let again = if nearest { "Nearest" } else { "Near me" };
+                    ui.set_map_note(format!("Couldn't find where you are. Check that location is on, then tap {again}.").into());
+                }
             }
         });
     });
@@ -2680,7 +2745,7 @@ fn show_home_work(ui: &AppWindow, hw: &HomeWork, problem: &str) {
     let note = if !problem.is_empty() {
         problem.to_string()
     } else if hw.is_set() {
-        "The widget, the home screen and the Home trip button on the Trip tab use these. They go the way back from the hour set below.".to_string()
+        "The widget, the home screen and the Home button on the Trip tab use these. They go the way back from the hour set below.".to_string()
     } else {
         "Pick the two stations or stops you travel between most. Any two work the same: where to change, walks and platforms come from the timetable.".to_string()
     };
@@ -3150,6 +3215,63 @@ fn matches(app: &Shared, date: Day, text: &str) -> Vec<String> {
     } else {
         g.session.search(date, text, 6)
     }
+}
+
+/// The Trip tab's From and To lists: stations as for [matches], then, with the street map on,
+/// a last line that searches addresses for what's typed.
+fn trip_matches(app: &Shared, date: Day, text: &str) -> Vec<String> {
+    let mut list = matches(app, date, text);
+    let mut g = app.lock().unwrap();
+    if g.session.settings().street_map && places::offer_address(text) && g.session.station_named(date, text).is_none() {
+        list.push(places::address_row(text));
+    }
+    list
+}
+
+/// From the Trip tab: searches addresses for `query` and shows them on the Map tab, where
+/// picking one lists the stops near it for From (1) or To (2).
+fn search_address(ui: &AppWindow, app: &Shared, target: i32, query: String) {
+    ui.set_from_matches(strings(vec![]));
+    ui.set_to_matches(strings(vec![]));
+    ui.set_pick_target(target);
+    ui.set_search_text(query.as_str().into());
+    ui.set_map_note("".into());
+    {
+        let mut g = app.lock().unwrap();
+        g.picked = None;
+        g.place = None;
+    }
+    show_stop(ui, app);
+    ui.set_tab(1);
+    search_places(ui, app, query);
+}
+
+/// Lists the stops planning uses near `at` under the map's search box, nearest first. With
+/// `suggest` (Nearest) the nearest is opened so From here or To here takes it at once.
+fn suggest_stops_near(ui: &AppWindow, app: &Shared, at: LatLon, near_what: &str, suggest: bool) {
+    let found = {
+        let g = app.lock().unwrap();
+        let modes = g.session.settings().modes.list();
+        g.stops.as_ref().map(|ix| ix.suggest_near(at, modes, 6)).unwrap_or_default()
+    };
+    let Some(&(first, metres)) = found.first() else {
+        show_finds(ui, app, Vec::new());
+        ui.set_map_note(format!("No stops you plan with are within 5 km of {near_what}.").into());
+        return;
+    };
+    show_finds(ui, app, found.iter().map(|&(i, m)| Find::NearStop(i, m)).collect());
+    if suggest {
+        let name = {
+            let mut g = app.lock().unwrap();
+            g.picked = Some(first);
+            g.stops.as_ref().map(|ix| ix.get(first).name.clone()).unwrap_or_default()
+        };
+        show_stop(ui, app);
+        ui.set_map_note(format!("Nearest: {name}, {} away. Take it, or pick another below.", stops::distance_label(metres)).into());
+    } else {
+        ui.set_map_note(format!("Pick a stop near {near_what}, below or on the map.").into());
+    }
+    draw_map(ui, app);
 }
 
 fn newest_zip(dir: &Path) -> Option<PathBuf> {

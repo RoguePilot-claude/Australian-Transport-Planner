@@ -867,12 +867,16 @@ component StationField inherits VerticalLayout {
     in property <[string]> matches;
     // Settings' home and work boxes have no Map button.
     in property <bool> map-button: true;
+    // The Trip tab's boxes also offer the stop nearest to you.
+    in property <bool> near-button: false;
     callback edited(string);
     callback picked(string);
     // Tapped into: the app offers the last few stations before anything is typed.
     callback focused();
     // "Map": pick the stop on the map instead.
     callback map-pick();
+    // "Nearest": the stop nearest to you, suggested on the map.
+    callback near-pick();
     out property <bool> editing: field.has-focus;
     // Lets go of the keyboard (and its text handles) once planning starts.
     public function unfocus() { field.clear-focus(); }
@@ -887,6 +891,7 @@ component StationField inherits VerticalLayout {
             edited(t) => { root.edited(t); }
             changed has-focus => { if self.has-focus { root.focused(); } }
         }
+        if root.near-button: Button { text: "Nearest"; clicked => { root.near-pick(); } }
         if root.map-button: Button { text: "Map"; clicked => { root.map-pick(); } }
     }
     for m in matches: Rectangle {
@@ -1089,6 +1094,8 @@ export component AppWindow inherits Window {
     callback location-later();
     callback tab-shown(int);
     callback pick-on-map(int);
+    // The stop nearest to you for From (1) or To (2), suggested on the map.
+    callback nearest-stop(int);
     callback stop-closed();
     // Use the tapped stop as From (1) or To (2).
     callback use-stop(int);
@@ -1362,12 +1369,14 @@ export component AppWindow inherits Window {
                     changed editing => { root.typing-from = self.editing; }
                     picked(s) => { root.from-picked(s); }
                     map-pick => { root.pick-on-map(1); }
+                    near-button: true;
+                    near-pick => { root.nearest-stop(1); }
                 }
                 HorizontalLayout {
                     alignment: start;
                     spacing: 8px;
+                    if root.home-set: Button { text: "Home"; clicked => { root.home-trip(); } }
                     Button { text: "⇅ Swap"; clicked => { root.swap(); } }
-                    if root.home-set: Button { text: "Home trip"; clicked => { root.home-trip(); } }
                     Button {
                         text: root.is-favourite ? "★ Saved" : "☆ Save trip";
                         enabled: root.from-text != "" && root.to-text != "";
@@ -1383,6 +1392,8 @@ export component AppWindow inherits Window {
                     changed editing => { root.typing-to = self.editing; }
                     picked(s) => { root.to-picked(s); }
                     map-pick => { root.pick-on-map(2); }
+                    near-button: true;
+                    near-pick => { root.nearest-stop(2); }
                 }
 
                 VerticalLayout {
@@ -1825,7 +1836,7 @@ export component AppWindow inherits Window {
                     chosen(i) => { root.layout-chosen(i); }
                 }
 
-                // Home and work: the trip the widget, the home screen and the Home trip button use.
+                // Home and work: the trip the widget, the home screen and the Home button use.
                 Card {
                     VerticalLayout {
                         padding: 12px;
@@ -1914,7 +1925,7 @@ export component AppWindow inherits Window {
                     chosen(i) => { root.setting-choose(8, i); }
                 }
                 SettingChoice {
-                    title: "Home trip and widget go the way back from";
+                    title: "Home button and widget go the way back from";
                     choices: ["Never", "11:00", "12:00", "13:00", "14:00", "15:00"];
                     index <=> root.way-back-index;
                     chosen(i) => { root.setting-choose(9, i); }
@@ -2315,7 +2326,7 @@ export component AppWindow inherits Window {
                 spacing: 10px;
                 Text { text: "Where are home and work?"; font-size: 18px; font-weight: 600; color: Palette.foreground; }
                 Text {
-                    text: "Pick the two stations or stops you travel between most. The home screen, the widget and the Home trip button use them, and you can change them in Settings.";
+                    text: "Pick the two stations or stops you travel between most. The home screen, the widget and the Home button use them, and you can change them in Settings.";
                     font-size: 13px;
                     wrap: word-wrap;
                     color: Palette.foreground.with-alpha(0.8);
