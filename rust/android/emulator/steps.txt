@@ -1,23 +1,111 @@
-# Run 27: faster searches, arrive-by trying only times a train leaves, station search from a
-# list made once. Start, plan leaving after, then arriving by, then type in the From box.
-# tap is in dp from the top of the app (411 x 914 dp screen).
+# Run 28: the looks. For each one: the Trip tab, a plan, the Map and Settings tabs.
+# tap is in dp from the top of the app (411 x 914 dp screen); tapabs from the top of the screen.
 cache
 file last_trip.txt Westall\tUpfield
 file favourites.txt Westall\tUpfield
-file layout.txt 0
-wait 10
+# navy
+file look.txt navy
 start
 wait 40
-tap 199 621
+shot navy-trip
+tap 199 610
 wait 15
-shot planned
-tap 193 398
+shot navy-planned
+swipe 200 700 200 300
 wait 2
-tap 199 621
-wait 15
-shot arriveby
-tap 137 193
-wait 2
-text Fli
+shot navy-planned-more
+tapabs 205 862
+wait 6
+shot navy-map
+tapabs 370 862
 wait 3
-shot typing
+shot navy-settings
+stop
+wait 3
+# board
+file look.txt board
+start
+wait 40
+shot board-trip
+tap 199 610
+wait 15
+shot board-planned
+swipe 200 700 200 300
+wait 2
+shot board-planned-more
+tapabs 205 862
+wait 6
+shot board-map
+tapabs 370 862
+wait 3
+shot board-settings
+stop
+wait 3
+# mapfirst
+file look.txt mapfirst
+start
+wait 40
+shot mapfirst-trip
+swipe 200 820 200 420
+wait 2
+shot mapfirst-scrolled
+stop
+wait 3
+# aurora
+file look.txt aurora
+start
+wait 40
+shot aurora-trip
+tap 199 610
+wait 15
+shot aurora-planned
+swipe 200 700 200 300
+wait 2
+shot aurora-planned-more
+tapabs 205 862
+wait 6
+shot aurora-map
+tapabs 370 862
+wait 3
+shot aurora-settings
+stop
+wait 3
+# bottom
+file look.txt bottom
+start
+wait 40
+shot bottom-trip
+tap 199 610
+wait 15
+shot bottom-planned
+swipe 200 700 200 300
+wait 2
+shot bottom-planned-more
+tapabs 205 862
+wait 6
+shot bottom-map
+tapabs 370 862
+wait 3
+shot bottom-settings
+stop
+wait 3
+# home
+file look.txt home
+start
+wait 40
+shot home-trip
+stop
+wait 3
+# old
+file look.txt old
+start
+wait 40
+shot old-trip
+tap 199 621
+wait 15
+shot old-planned
+tap 120 28
+wait 6
+shot old-map
+stop
+wait 3

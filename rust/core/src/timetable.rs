@@ -612,6 +612,22 @@ pub fn mode_line_name(mode: Mode, short: &str, long: &str, fallback: &str) -> St
     }
 }
 
+/// Melbourne's metro train line colours, by line group, for a timetable whose routes give
+/// none. None for a line that isn't a metro train line.
+pub fn metro_line_color(line: &str) -> Option<u32> {
+    let c = match line.trim().to_ascii_lowercase().as_str() {
+        "alamein" | "belgrave" | "glen waverley" | "lilydale" => 0xFF15_2C6B,
+        "cranbourne" | "pakenham" => 0xFF27_9FD5,
+        "craigieburn" | "sunbury" | "upfield" => 0xFFFF_BE00,
+        "frankston" | "werribee" | "williamstown" | "stony point" => 0xFF02_8430,
+        "hurstbridge" | "mernda" => 0xFFBE_1014,
+        "sandringham" => 0xFFF1_78AF,
+        "flemington racecourse" => 0xFF95_979A,
+        _ => return None,
+    };
+    Some(c)
+}
+
 /// Map colour for a tram or bus line whose route gives none: tram green, bus orange.
 pub fn default_mode_color(mode: Mode) -> Option<u32> {
     match mode {
@@ -979,6 +995,14 @@ pub fn build_with(feed: &Feed, date: Date, links: &[WalkingLink], modes: &[Mode]
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn metro_lines_have_their_group_colours() {
+        use super::metro_line_color;
+        assert_eq!(metro_line_color("Upfield"), Some(0xFFFF_BE00));
+        assert_eq!(metro_line_color(" pakenham "), metro_line_color("Cranbourne"));
+        assert_eq!(metro_line_color("Tram 19"), None);
+    }
+
     use super::*;
     use std::io::{Cursor, Write};
 

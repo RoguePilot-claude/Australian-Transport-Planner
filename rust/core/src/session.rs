@@ -42,6 +42,12 @@ pub struct LegView {
     pub to_platform: String,
     /// The stops in between, in order (none for a walk).
     pub stops: Vec<StopView>,
+    /// The line's short name for a coloured label: "Cranbourne", "Tram 19", "Bus 903" or
+    /// "Replacement bus"; empty for a walk.
+    pub line: String,
+    /// The line's colour as 0xAARRGGBB: the timetable's own, else Melbourne's line colours;
+    /// 0 for a walk.
+    pub color: u32,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -800,13 +806,17 @@ fn leg_view(tt: &Timetable, leg: &Leg) -> LegView {
                 })
                 .collect::<Vec<_>>()
                 .join("\n");
+            let kind = match tt.line_mode(segs[0].0) {
+                crate::gtfs::Mode::Tram => "tram",
+                crate::gtfs::Mode::Bus => "busroute",
+                crate::gtfs::Mode::Train if is_bus(tt, leg) => "bus",
+                crate::gtfs::Mode::Train => "ride",
+            };
+            let (line, color) = line_label(tt, segs[0].0, kind);
             LegView {
-                kind: match tt.line_mode(segs[0].0) {
-                    crate::gtfs::Mode::Tram => "tram",
-                    crate::gtfs::Mode::Bus => "busroute",
-                    crate::gtfs::Mode::Train if is_bus(tt, leg) => "bus",
-                    crate::gtfs::Mode::Train => "ride",
-                },
+                kind,
+                line,
+                color,
                 title: format!(
                     "{}  {} to {}",
                     clock(start),
@@ -850,6 +860,20 @@ fn leg_view(tt: &Timetable, leg: &Leg) -> LegView {
             ..Default::default()
         },
     }
+}
+
+/// A ride's line as a short name and colour, for the coloured labels of the newer looks.
+fn line_label(tt: &Timetable, line: u16, kind: &str) -> (String, u32) {
+    let name = tt.line_name(line);
+    if kind == "bus" {
+        return ("Replacement bus".into(), crate::map::BUS_COLOR);
+    }
+    let own = tt.line_colors.get(line as usize).copied().flatten();
+    let color = own
+        .or_else(|| timetable::metro_line_color(name))
+        .or_else(|| timetable::default_mode_color(tt.line_mode(line)))
+        .unwrap_or(crate::map::DEFAULT_LINE_COLOR);
+    (name.to_string(), color)
 }
 
 /// "Westall (platform 1)", or just the name when the platform isn't known.
@@ -990,6 +1014,8 @@ pub(crate) mod tests {
         assert_eq!(rows[0].changes, "1");
         assert!(rows[0].legs[0].note.contains("Becomes a Sunbury train at Town Hall"), "{:?}", rows[0].legs[0]);
         assert!(rows[0].legs[0].title.ends_with("to West Footscray via Metro Tunnel"), "{:?}", rows[0].legs[0]);
+        // No colours in this feed's routes: Melbourne's own line colours stand in.
+        assert_eq!((rows[0].legs[0].line.as_str(), rows[0].legs[0].color), ("Cranbourne", 0xFF27_9FD5));
         // Every option with a journey comes with its map: here the stations have no position,
         // so there is nothing to place, but the map is still there (and empty).
         assert!(rows.iter().all(|r| r.map.is_some() == r.has_journey));

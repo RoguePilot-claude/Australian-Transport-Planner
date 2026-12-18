@@ -67,8 +67,13 @@ const LOCATION_FILE: &str = "location.txt";
 const WIDGET_TRIP_FILE: &str = "widget_trip.txt";
 /// Home and work, as Settings has them ("home=…" and "work=…").
 const HOME_FILE: &str = "home_work.txt";
-/// Which layout to try: 0 tabs on top, 1 tabs at the bottom, 2 map first, 3 one home screen.
+/// Which layout was tried before there were looks: 0 tabs on top, 1 tabs at the bottom, 2 map
+/// first, 3 one home screen. Read once to carry the choice over to [LOOK_FILE].
 const LAYOUT_FILE: &str = "layout.txt";
+/// The look chosen in Settings, by its name in [LOOKS].
+const LOOK_FILE: &str = "look.txt";
+/// The looks in the order Settings lists them; app.slint numbers them the same way.
+const LOOKS: [&str; 7] = ["navy", "board", "mapfirst", "aurora", "bottom", "home", "old"];
 /// How many trains a plan shows, each with its ways to change.
 const TRAINS_SHOWN: usize = 3;
 /// Live info is refreshed this often while today's options are on screen...
@@ -254,9 +259,8 @@ pub fn run(data_dir: PathBuf, external_dir: Option<PathBuf>) -> Result<(), slint
     let recent_stations = recent::decode(&read(RECENT_FILE));
     let current = CurrentTrip::decode(&read(CURRENT_FILE));
     let location_note = read(LOCATION_FILE);
-    let layout = read(LAYOUT_FILE).trim().parse::<i32>().unwrap_or(0).clamp(0, 3);
-    ui.set_layout(layout);
-    if layout == 3 {
+    ui.set_look(look_from(&read(LOOK_FILE), &read(LAYOUT_FILE)));
+    if ui.get_layout() == 3 {
         ui.set_tab(5);
     }
     let home_work = HomeWork::decode(&read(HOME_FILE));
@@ -877,15 +881,39 @@ fn wire_plans(ui: &AppWindow, app: &Shared) {
     });
 }
 
+/// The look to open with: the one saved, else the layout tried before looks came (Map first and
+/// One home screen carry over, Tabs at the bottom too), else Network Navy, the default.
+fn look_from(saved_look: &str, saved_layout: &str) -> i32 {
+    if let Some(i) = LOOKS.iter().position(|l| *l == saved_look.trim()) {
+        return i as i32;
+    }
+    let name = match saved_layout.trim() {
+        "1" => "bottom",
+        "2" => "mapfirst",
+        "3" => "home",
+        _ => "navy",
+    };
+    LOOKS.iter().position(|l| *l == name).unwrap_or(0) as i32
+}
+
+/// A line's colour for the screen, from 0xAARRGGBB, and the text colour that reads on it.
+fn line_tones(argb: u32) -> (slint::Color, slint::Color) {
+    let c = slint::Color::from_argb_encoded(argb);
+    let lum = 0.299 * c.red() as f32 + 0.587 * c.green() as f32 + 0.114 * c.blue() as f32;
+    let ink = if lum > 160.0 { slint::Color::from_rgb_u8(0x1a, 0x1a, 0x1a) } else { slint::Color::from_rgb_u8(0xff, 0xff, 0xff) };
+    (c, ink)
+}
+
 /// The Settings tab.
 fn wire_settings(ui: &AppWindow, app: &Shared) {
-    // The layout to try, kept for next time.
+    // The look, kept for next time.
     let weak = ui.as_weak();
     let a = app.clone();
-    ui.on_layout_chosen(move |i| {
+    ui.on_look_chosen(move |i| {
         let ui = weak.unwrap();
-        let _ = std::fs::write(a.lock().unwrap().data_dir.join(LAYOUT_FILE), i.to_string());
-        ui.set_layout(i);
+        let Some(name) = LOOKS.get(i as usize) else { return };
+        let _ = std::fs::write(a.lock().unwrap().data_dir.join(LOOK_FILE), name);
+        ui.set_look(i);
         show_home(&ui, &a);
         // Stay on Settings so the choice can be changed again straight away.
         ui.set_tab(3);
@@ -3407,6 +3435,10 @@ fn option_row(v: &OptionView, now: Option<i32>, open: &HashSet<(String, usize)>,
             Some(now) if v.has_journey => depart_in(v.depart_at, now).into(),
             _ => "".into(),
         },
+        depart_mins: match now {
+            Some(now) if v.has_journey && (-60..3 * 3600).contains(&(v.depart_at - now)) => ((v.depart_at - now + 59) / 60).max(0),
+            _ => -1,
+        },
         platform: v.platform.as_str().into(),
         bus_note: v.bus_note.as_str().into(),
         live_summary: v.live_summary.as_str().into(),
@@ -3437,6 +3469,9 @@ fn option_row(v: &OptionView, now: Option<i32>, open: &HashSet<(String, usize)>,
                 .enumerate()
                 .map(|(i, l)| LegRow {
                     kind: l.kind.into(),
+                    line: l.line.as_str().into(),
+                    tone: line_tones(l.color).0,
+                    ink: line_tones(l.color).1,
                     title: l.title.as_str().into(),
                     detail: l.detail.as_str().into(),
                     note: l.note.as_str().into(),
