@@ -2642,21 +2642,9 @@ fn place_results(ui: &AppWindow, app: &Shared, query: &str, result: Result<Vec<P
 fn find_picked(ui: &AppWindow, app: &Shared, i: usize) {
     let Some(f) = app.lock().unwrap().finds.get(i).cloned() else { return };
     match f {
-        Find::Stop(s) => {
-            let at = {
-                let mut g = app.lock().unwrap();
-                g.picked = Some(s);
-                g.place = None;
-                g.stops.as_ref().map(|ix| ix.get(s).at)
-            };
-            show_finds(ui, app, Vec::new());
-            ui.invoke_release_search();
-            ui.set_map_note("".into());
-            show_stop(ui, app);
-            if let Some(at) = at {
-                centre_map(ui, app, at, 1.5);
-            }
-        }
+        Find::Stop(s) => open_found_stop(ui, app, s, true),
+        // The address stays on the map; the stop opens with From here and To here.
+        Find::NearStop(s, _) => open_found_stop(ui, app, s, false),
         Find::Place(p) => {
             {
                 let mut g = app.lock().unwrap();
@@ -2668,26 +2656,31 @@ fn find_picked(ui: &AppWindow, app: &Shared, i: usize) {
             suggest_stops_near(ui, app, p.at, &p.name, false);
             centre_map(ui, app, p.at, 2.0);
         }
-        Find::NearStop(s, _) => {
-            // The address stays on the map; the stop opens with From here and To here.
-            let at = {
-                let mut g = app.lock().unwrap();
-                g.picked = Some(s);
-                g.stops.as_ref().map(|ix| ix.get(s).at)
-            };
-            show_finds(ui, app, Vec::new());
-            ui.invoke_release_search();
-            ui.set_map_note("".into());
-            show_stop(ui, app);
-            if let Some(at) = at {
-                centre_map(ui, app, at, 1.5);
-            }
-        }
         Find::SearchPlaces(q) => {
             ui.invoke_release_search();
             search_places(ui, app, q);
         }
         Find::Note => {}
+    }
+}
+
+/// Opens stop `s` from the search lines and moves the map to it, dropping the searched
+/// place from the map when `drop_place`.
+fn open_found_stop(ui: &AppWindow, app: &Shared, s: u32, drop_place: bool) {
+    let at = {
+        let mut g = app.lock().unwrap();
+        g.picked = Some(s);
+        if drop_place {
+            g.place = None;
+        }
+        g.stops.as_ref().map(|ix| ix.get(s).at)
+    };
+    show_finds(ui, app, Vec::new());
+    ui.invoke_release_search();
+    ui.set_map_note("".into());
+    show_stop(ui, app);
+    if let Some(at) = at {
+        centre_map(ui, app, at, 1.5);
     }
 }
 
