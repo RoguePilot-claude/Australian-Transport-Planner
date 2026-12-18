@@ -1,4 +1,5 @@
-# Run 28: the looks. For each one: the Trip tab, a plan, the Map and Settings tabs.
+# Run 29: Aurora and Network Navy again after making the next-train card fit and the line
+# labels sit together. For each: the Trip tab, a plan, the Map and Settings tabs.
 # tap is in dp from the top of the app (411 x 914 dp screen); tapabs from the top of the screen.
 cache
 file last_trip.txt Westall\tUpfield
@@ -6,60 +7,6 @@ file favourites.txt Westall\tUpfield
 file home_work.txt home=Westall\nwork=Upfield
 wait 30
 find Wait
-# navy
-file look.txt navy
-start
-wait 40
-find Wait
-wait 2
-shot navy-trip
-tap 199 609
-wait 15
-shot navy-planned
-swipe 200 700 200 300
-wait 2
-shot navy-planned-more
-tapabs 205 862
-wait 6
-shot navy-map
-tapabs 370 862
-wait 3
-shot navy-settings
-stop
-wait 3
-# board
-file look.txt board
-start
-wait 40
-find Wait
-wait 2
-shot board-trip
-tap 199 637
-wait 15
-shot board-planned
-swipe 200 700 200 300
-wait 2
-shot board-planned-more
-tapabs 205 862
-wait 6
-shot board-map
-tapabs 370 862
-wait 3
-shot board-settings
-stop
-wait 3
-# mapfirst
-file look.txt mapfirst
-start
-wait 40
-find Wait
-wait 2
-shot mapfirst-trip
-swipe 200 820 200 420
-wait 2
-shot mapfirst-scrolled
-stop
-wait 3
 # aurora
 file look.txt aurora
 start
@@ -81,48 +28,24 @@ wait 3
 shot aurora-settings
 stop
 wait 3
-# bottom
-file look.txt bottom
+# navy
+file look.txt navy
 start
 wait 40
 find Wait
 wait 2
-shot bottom-trip
+shot navy-trip
 tap 199 609
 wait 15
-shot bottom-planned
+shot navy-planned
 swipe 200 700 200 300
 wait 2
-shot bottom-planned-more
+shot navy-planned-more
 tapabs 205 862
 wait 6
-shot bottom-map
+shot navy-map
 tapabs 370 862
 wait 3
-shot bottom-settings
-stop
-wait 3
-# home
-file look.txt home
-start
-wait 40
-find Wait
-wait 2
-shot home-trip
-stop
-wait 3
-# old
-file look.txt old
-start
-wait 40
-find Wait
-wait 2
-shot old-trip
-tap 199 621
-wait 15
-shot old-planned
-tap 120 28
-wait 6
-shot old-map
+shot navy-settings
 stop
 wait 3

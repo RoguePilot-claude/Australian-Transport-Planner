@@ -450,7 +450,7 @@ component LinePill inherits Rectangle {
     min-width: 30px;
     max-width: t.preferred-width + 16px;
     preferred-width: t.preferred-width + 16px;
-    horizontal-stretch: 1;
+    horizontal-stretch: 0;
     border-radius: Look.pill-radius;
     background: root.leg.kind == "walk" ? Look.ink.with-alpha(0.08) : root.leg.tone;
     t := Text {
@@ -520,6 +520,7 @@ component JourneyRow inherits VerticalLayout {
     if root.r.has-journey: HorizontalLayout {
         spacing: 4px;
         for l[j] in root.r.legs: HorizontalLayout {
+            horizontal-stretch: 0;
             spacing: 4px;
             if j > 0: Text { text: "›"; vertical-alignment: center; font-size: 14px; color: Look.ink.with-alpha(0.4); }
             LinePill { leg: l; }
@@ -606,6 +607,7 @@ component NextTrain inherits Rectangle {
             }
         }
         VerticalLayout {
+            horizontal-stretch: 1;
             alignment: center;
             spacing: 4px;
             Text {
@@ -623,7 +625,9 @@ component NextTrain inherits Rectangle {
             }
             Text {
                 text: (Look.caps ? "DEP " : "Leaves ") + (root.r.legs.length > 0 ? root.r.legs[0].depart : "") + (Look.caps ? "  ARR " : " · arrives ") + root.r.arrive;
-                font-size: Look.board ? 15px : 20px;
+                // Wraps rather than widening the page on a narrow phone.
+                wrap: word-wrap;
+                font-size: Look.board ? 15px : 19px;
                 font-weight: 700;
                 color: Look.ink;
             }
