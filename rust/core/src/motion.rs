@@ -3,6 +3,7 @@
 //! position over as long as its last position took to come, instead of jumping. A train new to the map, or one that
 //! moved too far to be the same run (a new trip with the same id), appears at once.
 
+use crate::geo::metres;
 use crate::map::LatLon;
 use std::collections::HashMap;
 
@@ -83,11 +84,6 @@ pub fn bearing(a: LatLon, b: LatLon) -> f64 {
     dx.atan2(dy).to_degrees().rem_euclid(360.0)
 }
 
-/// Straight-line metres between two points (good enough at a city's scale).
-fn metres(a: LatLon, b: LatLon) -> f64 {
-    let kx = 111_320.0 * a.lat.to_radians().cos();
-    ((a.lat - b.lat) * 110_540.0).hypot((a.lon - b.lon) * kx)
-}
 
 #[cfg(test)]
 mod tests {

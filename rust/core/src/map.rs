@@ -3,6 +3,7 @@
 //! Slint app (which has no map widget, so it draws the track itself as paths over the whole
 //! network in grey). Trams and buses are drawn stop to stop.
 
+use crate::geo::M_PER_DEG_LAT;
 use crate::gtfs::Mode;
 use crate::timetable::{is_replacement_bus, Connection, Leg, Timetable};
 use std::collections::HashMap;
@@ -25,8 +26,6 @@ impl LatLon {
 pub const NEAR_METRES: f64 = 250.0;
 const MAX_DETOUR: f64 = 2.5;
 const MAX_EXTRA_METRES: f64 = 1500.0;
-const M_PER_DEG_LAT_Y: f64 = 110_540.0;
-const M_PER_DEG_LAT_X: f64 = 111_320.0;
 /// Tracks are simplified to this when read; a 4,000 point shape becomes about 100.
 pub const SIMPLIFY_METRES: f64 = 10.0;
 
@@ -36,7 +35,7 @@ pub const BUS_COLOR: u32 = 0xFFEF_6C00;
 pub const DEFAULT_LINE_COLOR: u32 = 0xFF00_72CE;
 
 fn kx_at(lat: f64) -> f64 {
-    M_PER_DEG_LAT_X * lat.to_radians().cos()
+    crate::geo::m_per_deg_lon(lat)
 }
 
 /// Douglas-Peucker: drops points that are within `tolerance_metres` of the line through
@@ -48,7 +47,7 @@ pub fn simplify(points: &[(f64, f64)], tolerance_metres: f64) -> Vec<(f64, f64)>
     }
     let kx = kx_at(points[0].0);
     let x: Vec<f64> = points.iter().map(|p| p.1 * kx).collect();
-    let y: Vec<f64> = points.iter().map(|p| p.0 * M_PER_DEG_LAT_Y).collect();
+    let y: Vec<f64> = points.iter().map(|p| p.0 * M_PER_DEG_LAT).collect();
     let mut keep = vec![false; n];
     keep[0] = true;
     keep[n - 1] = true;
@@ -119,7 +118,7 @@ impl TrackShapes {
         let lat0 = if count == 0 { -37.8 } else { shapes.iter().flatten().map(|p| p.lat).sum::<f64>() / count as f64 };
         let kx = kx_at(lat0);
         let xs: Vec<Vec<f64>> = shapes.iter().map(|s| s.iter().map(|p| p.lon * kx).collect()).collect();
-        let ys: Vec<Vec<f64>> = shapes.iter().map(|s| s.iter().map(|p| p.lat * M_PER_DEG_LAT_Y).collect()).collect();
+        let ys: Vec<Vec<f64>> = shapes.iter().map(|s| s.iter().map(|p| p.lat * M_PER_DEG_LAT).collect()).collect();
         let along = xs
             .iter()
             .zip(&ys)
@@ -173,8 +172,8 @@ impl TrackShapes {
     }
 
     fn find(&self, a: LatLon, b: LatLon) -> Option<Vec<LatLon>> {
-        let (ax, ay) = (a.lon * self.kx, a.lat * M_PER_DEG_LAT_Y);
-        let (bx, by) = (b.lon * self.kx, b.lat * M_PER_DEG_LAT_Y);
+        let (ax, ay) = (a.lon * self.kx, a.lat * M_PER_DEG_LAT);
+        let (bx, by) = (b.lon * self.kx, b.lat * M_PER_DEG_LAT);
         let straight = (bx - ax).hypot(by - ay);
         let mut best: Option<(usize, f64, f64)> = None;
         let mut best_cost = f64::MAX;
@@ -239,7 +238,7 @@ impl TrackShapes {
         let mut out = vec![self.point_at(s, from)];
         for k in 0..x.len() {
             if d[k] > from && d[k] < to {
-                out.push(LatLon::new(y[k] / M_PER_DEG_LAT_Y, x[k] / self.kx));
+                out.push(LatLon::new(y[k] / M_PER_DEG_LAT, x[k] / self.kx));
             }
         }
         out.push(self.point_at(s, to));
@@ -258,7 +257,7 @@ impl TrackShapes {
         }
         let seg = d[k + 1] - d[k];
         let t = if seg == 0.0 { 0.0 } else { ((at - d[k]) / seg).clamp(0.0, 1.0) };
-        LatLon::new((y[k] + t * (y[k + 1] - y[k])) / M_PER_DEG_LAT_Y, (x[k] + t * (x[k + 1] - x[k])) / self.kx)
+        LatLon::new((y[k] + t * (y[k + 1] - y[k])) / M_PER_DEG_LAT, (x[k] + t * (x[k + 1] - x[k])) / self.kx)
     }
 }
 
@@ -492,7 +491,7 @@ impl View {
     /// A view of Melbourne, before anything is fitted.
     pub fn new(width: f64, height: f64) -> View {
         let kx = kx_at(-37.8);
-        View { width, height, kx, cx: 144.96 * kx, cy: -37.81 * M_PER_DEG_LAT_Y, scale: 1.0 / 60.0 }
+        View { width, height, kx, cx: 144.96 * kx, cy: -37.81 * M_PER_DEG_LAT, scale: 1.0 / 60.0 }
     }
 
     pub fn resize(&mut self, width: f64, height: f64) {
@@ -514,7 +513,7 @@ impl View {
     pub fn fit(&mut self, bounds: (f64, f64, f64, f64), padding: f64) {
         let (s, w, n, e) = bounds;
         let (x0, x1) = (w * self.kx, e * self.kx);
-        let (y0, y1) = (s * M_PER_DEG_LAT_Y, n * M_PER_DEG_LAT_Y);
+        let (y0, y1) = (s * M_PER_DEG_LAT, n * M_PER_DEG_LAT);
         self.cx = (x0 + x1) / 2.0;
         self.cy = (y0 + y1) / 2.0;
         let room_x = (self.width - 2.0 * padding).max(10.0);
@@ -546,18 +545,18 @@ impl View {
     /// The point at screen position (px, py).
     pub fn unproject(&self, px: f64, py: f64) -> LatLon {
         let (x, y) = self.unproject_m(px, py);
-        LatLon::new(y / M_PER_DEG_LAT_Y, x / self.kx)
+        LatLon::new(y / M_PER_DEG_LAT, x / self.kx)
     }
 
     /// The point in the middle of the map.
     pub fn centre(&self) -> LatLon {
-        LatLon::new(self.cy / M_PER_DEG_LAT_Y, self.cx / self.kx)
+        LatLon::new(self.cy / M_PER_DEG_LAT, self.cx / self.kx)
     }
 
     /// Puts `p` in the middle of the map at `metres_per_pixel` (kept within the zoom limits).
     pub fn centre_on(&mut self, p: LatLon, metres_per_pixel: f64) {
         self.cx = p.lon * self.kx;
-        self.cy = p.lat * M_PER_DEG_LAT_Y;
+        self.cy = p.lat * M_PER_DEG_LAT;
         self.scale = (1.0 / metres_per_pixel.max(1e-6)).clamp(MIN_SCALE, MAX_SCALE);
     }
 
@@ -565,7 +564,7 @@ impl View {
     pub fn project(&self, p: LatLon) -> (f64, f64) {
         (
             self.width / 2.0 + (p.lon * self.kx - self.cx) * self.scale,
-            self.height / 2.0 - (p.lat * M_PER_DEG_LAT_Y - self.cy) * self.scale,
+            self.height / 2.0 - (p.lat * M_PER_DEG_LAT - self.cy) * self.scale,
         )
     }
 

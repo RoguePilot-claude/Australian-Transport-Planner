@@ -2,6 +2,7 @@
 //! under a finger, which are near a spot, and which match a search. Built from the feed's
 //! own stops, so it shows every stop whatever the Settings say to plan with.
 
+use crate::geo;
 use crate::gtfs::{Feed, Mode};
 use crate::map::{LatLon, View};
 use crate::timetable::{display_name, normalise_name};
@@ -24,7 +25,6 @@ pub const BUS_STOPS_BELOW_M_PER_PX: f64 = 7.0;
 pub const MAX_ON_SCREEN: usize = 500;
 
 const CELL_M: f64 = 500.0;
-const M_PER_DEG_LAT: f64 = 110_540.0;
 
 pub struct StopIndex {
     stops: Vec<StopPoint>,
@@ -77,7 +77,7 @@ impl StopIndex {
     }
 
     pub fn new(stops: Vec<StopPoint>) -> StopIndex {
-        let kx = 111_320.0 * (-37.8f64).to_radians().cos();
+        let kx = geo::m_per_deg_lon(geo::MELBOURNE_LAT);
         let mut index = StopIndex { stops, kx, grid: HashMap::new() };
         for (i, s) in index.stops.iter().enumerate() {
             let c = index.cell(s.at);
@@ -98,20 +98,14 @@ impl StopIndex {
         &self.stops[i as usize]
     }
 
-    fn xy(&self, p: LatLon) -> (f64, f64) {
-        (p.lon * self.kx, p.lat * M_PER_DEG_LAT)
-    }
-
     fn cell(&self, p: LatLon) -> (i64, i64) {
-        let (x, y) = self.xy(p);
+        let (x, y) = geo::xy(p);
         ((x / CELL_M).floor() as i64, (y / CELL_M).floor() as i64)
     }
 
-    /// Metres between two points (flat earth, fine across a city).
+    /// Metres between two points; see [geo::metres].
     pub fn metres(&self, a: LatLon, b: LatLon) -> f64 {
-        let (ax, ay) = self.xy(a);
-        let (bx, by) = self.xy(b);
-        (ax - bx).hypot(ay - by)
+        geo::metres(a, b)
     }
 
     /// Stops in the cells that overlap the box (south, west, north, east).
@@ -162,7 +156,7 @@ impl StopIndex {
 
     /// Stops within `radius` metres of `at`, nearest first, at most `max`.
     pub fn near(&self, at: LatLon, radius: f64, max: usize) -> Vec<(u32, f64)> {
-        let dlat = radius / M_PER_DEG_LAT;
+        let dlat = radius / geo::M_PER_DEG_LAT;
         let dlon = radius / self.kx;
         let mut out: Vec<(u32, f64)> = self
             .in_box(at.lat - dlat, at.lon - dlon, at.lat + dlat, at.lon + dlon)

@@ -1,8 +1,10 @@
 //! The router's view of one service day, and the builder that makes it from a [Feed].
 
 use crate::date::Date;
+use crate::geo;
 use crate::gtfs::{Feed, Mode};
 use crate::links::WalkingLink;
+use crate::map::LatLon;
 use crate::{clock, Seconds};
 use std::collections::{BTreeSet, BinaryHeap, HashMap, HashSet};
 use std::cmp::Reverse;
@@ -620,17 +622,14 @@ pub struct TimetableBuild {
     pub warnings: Vec<String>,
 }
 
-/// A station's place in metres east and north, flat around Melbourne: near enough for
-/// walks of a few hundred metres.
+/// A station's place in metres east and north; see [geo::xy].
 fn xy(s: &Station) -> (f64, f64) {
-    const M_PER_DEG_LAT: f64 = 111_320.0;
-    let m_per_deg_lon = M_PER_DEG_LAT * (-37.8f64).to_radians().cos();
-    (s.lon * m_per_deg_lon, s.lat * M_PER_DEG_LAT)
+    geo::xy(LatLon::new(s.lat, s.lon))
 }
 
 /// Metres between two places from [xy].
 fn apart(p: (f64, f64), q: (f64, f64)) -> f64 {
-    ((p.0 - q.0).powi(2) + (p.1 - q.1).powi(2)).sqrt()
+    (p.0 - q.0).hypot(p.1 - q.1)
 }
 
 /// Walks between a tram or bus stop and every served stop or station within

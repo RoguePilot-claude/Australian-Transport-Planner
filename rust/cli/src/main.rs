@@ -137,7 +137,7 @@ fn main() {
         let mut hops: Vec<(u32, u32)> = tt.connections.iter().map(|c| (c.from, c.to)).collect();
         hops.sort_unstable();
         hops.dedup();
-        let metres = |p: LatLon, q: LatLon| ((q.lat - p.lat) * 110_540.0).hypot((q.lon - p.lon) * 88_000.0);
+        let metres = trainplanner_core::geo::metres;
         let mut straight = 0;
         let mut detours: Vec<(f64, String)> = Vec::new();
         for &(a, b) in &hops {
