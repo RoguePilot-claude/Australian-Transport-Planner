@@ -226,15 +226,17 @@ follow the real track; trams and buses are drawn stop to stop.
 - **Stops:** every station shows as a blue dot; tram stops (green) appear once you zoom in a
   little and bus stops (orange) closer still. Tap a stop for its card, then **From here** or
   **To here** to plan with it. A bus stop's card lists the bus routes that call there.
-- **Bus lines:** bus routes show as red lines along their roads once you zoom in to about
-  10 km across, and routes that share a road are merged into one line. **Settings > Bus
-  lines on the map** picks how: *Red shades, shared roads dark red* (each route its own shade
-  of red, a dark red line where routes share a road), *Darker red where more buses run*
-  (one line per road, darker and wider the more routes use it), *Only the routes of a
-  tapped stop*, or *Off*. In every style but Off, tapping a bus stop draws its routes in
-  bright red on a white edge at any zoom. The lines come from the bus timetable's
-  `shapes.txt` and are kept with the timetable, so a timetable saved by an older build needs
-  **Update now** once to get them.
+- **Route lines:** train, tram and bus routes show as thin, light lines along their tracks
+  and roads, in the colour of their stops (blue, green, red), and routes that share a track or
+  road are merged into one line. Train lines always show; tram and bus lines show once you
+  zoom in far enough to see their stops. The **Trains**, **Trams** and **Buses** buttons at
+  the map's left show or hide each kind (with Trains off, the faint grey railway still shows
+  under a planned trip). **Settings > Train, tram and bus lines on the map** picks how they
+  look: *A shade for each route* (shared stretches a little deeper), *Deeper where more
+  routes run*, or *Only the routes of a tapped stop*. Tapping a stop draws its routes
+  brighter on a white edge, at any zoom, and fades the rest; its card lists them. The lines
+  come from each part's `shapes.txt` and are kept with the timetable, so a timetable saved
+  by an older build needs **Update now** once to get them.
 - **Pick a stop:** the **Map** button beside From and To opens the map at the stop already in
   the box, or at where you are, ready to tap one.
 - **You:** with location allowed, a blue map pin (its tip on your spot) shows where you are, with a pale circle for how

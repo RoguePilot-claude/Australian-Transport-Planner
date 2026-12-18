@@ -18,7 +18,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use trainplanner_core::favourites::{self, Favourite};
 use trainplanner_core::live::{read_feed, LiveTrain, LiveFeed, KEY_HEADERS, SERVICE_ALERTS_URL, TRIP_UPDATES_URL, VEHICLE_POSITIONS_URL};
-use trainplanner_core::busnet::{BusMap, BusStyle};
+use trainplanner_core::routelines::{LineMap, LineStyle};
 use trainplanner_core::gtfs::Mode;
 use trainplanner_core::map::{JourneyMap, LatLon, MapLegKind, MapStopRole, TrackShapes, View};
 use trainplanner_core::places::{self, Place};
@@ -204,8 +204,9 @@ struct App {
     loading: bool,
     /// Every stop, for the map, and the one tapped there.
     stops: Option<Arc<StopIndex>>,
-    /// Bus routes' roads for the map, and which routes call at each stop.
-    buses: Option<Arc<BusMap>>,
+    /// Bus, tram and train routes' lines for the map (in that order, trains drawn on top),
+    /// and which routes call at each stop.
+    route_maps: Option<Arc<Vec<LineMap>>>,
     picked: Option<u32>,
     /// A place found by the map's search, marked on the map.
     place: Option<(LatLon, String)>,
@@ -356,7 +357,7 @@ pub fn run(data_dir: PathBuf, external_dir: Option<PathBuf>) -> Result<(), slint
         cache_stamp: None,
         loading: false,
         stops: None,
-        buses: None,
+        route_maps: None,
         picked: None,
         place: None,
         me: None,
@@ -985,7 +986,7 @@ fn wire_settings(ui: &AppWindow, app: &Shared) {
                 8 => s.car_park_alerts = index == 0,
                 9 => s.way_back_from = WAY_BACK_CHOICES.get(index.max(0) as usize).copied().unwrap_or(0),
                 10 => s.app_update_check = index == 0,
-                11 => s.bus_lines = BusStyle::CHOICES.get(index.max(0) as usize).copied().unwrap_or_default(),
+                11 => s.line_style = LineStyle::CHOICES.get(index.max(0) as usize).copied().unwrap_or_default(),
                 _ => s.auto_update = index == 0,
             }
             g.session.set_settings(s);
@@ -1208,6 +1209,26 @@ fn wire_map_view(ui: &AppWindow, app: &Shared) {
             let Some(at) = g.motion.at(&id, now) else { return };
             g.centre_pending = Some((at, 3.0));
             g.follow = Some(id);
+        }
+        draw_map(&ui, &a);
+    });
+    let weak = ui.as_weak();
+    let a = app.clone();
+    ui.on_map_toggle(move |which| {
+        let ui = weak.unwrap();
+        {
+            let mut g = a.lock().unwrap();
+            let mut s = g.session.settings();
+            match which {
+                0 => s.map_trains = !s.map_trains,
+                1 => s.map_trams = !s.map_trams,
+                _ => s.map_buses = !s.map_buses,
+            }
+            g.session.set_settings(s);
+            let _ = std::fs::write(g.data_dir.join(SETTINGS_FILE), s.encode());
+            ui.set_map_show_trains(s.map_trains);
+            ui.set_map_show_trams(s.map_trams);
+            ui.set_map_show_buses(s.map_buses);
         }
         draw_map(&ui, &a);
     });
@@ -1529,8 +1550,11 @@ fn show_settings(ui: &AppWindow, s: &Settings) {
     ui.set_street_map_index(if s.street_map { 0 } else { 1 });
     ui.set_car_park_index(if s.car_park_alerts { 0 } else { 1 });
     ui.set_app_update_check_index(if s.app_update_check { 0 } else { 1 });
-    ui.set_bus_lines_choices(strings(BusStyle::CHOICES.iter().map(|b| b.label().to_string()).collect()));
-    ui.set_bus_lines_index(BusStyle::CHOICES.iter().position(|&b| b == s.bus_lines).unwrap_or(0) as i32);
+    ui.set_line_style_choices(strings(LineStyle::CHOICES.iter().map(|b| b.label().to_string()).collect()));
+    ui.set_line_style_index(LineStyle::CHOICES.iter().position(|&b| b == s.line_style).unwrap_or(0) as i32);
+    ui.set_map_show_trains(s.map_trains);
+    ui.set_map_show_trams(s.map_trams);
+    ui.set_map_show_buses(s.map_buses);
     ui.set_way_back_index(WAY_BACK_CHOICES.iter().position(|&h| h == s.way_back_from).unwrap_or(0) as i32);
     ui.set_options_note(
         format!(
@@ -2183,18 +2207,28 @@ fn draw_map(ui: &AppWindow, app: &Shared) {
     let extras = map_extras(&g);
     let stops = g.stops.clone();
     let picked = g.picked;
-    let buses = g.buses.clone();
-    let bus_style = g.session.settings().bus_lines;
-    let picked_routes = match (picked, &stops, &buses) {
-        (Some(i), Some(ix), Some(b)) if (i as usize) < ix.len() => b.routes_at(&ix.get(i).id),
-        _ => Vec::new(),
+    let route_maps = g.route_maps.clone();
+    let settings = g.session.settings();
+    let picked_id = match (picked, &stops) {
+        (Some(i), Some(ix)) if (i as usize) < ix.len() => Some(ix.get(i).id.clone()),
+        _ => None,
     };
     let street = g.session.settings().street_map;
     let me = g.me.map(|p| (p, g.me_acc));
     drop(g);
     set_me(ui, me, &view);
     ui.set_map_live(live_note.into());
-    let (network, lines, markers) = render(map.as_ref(), &extras, track.as_deref(), &view);
+    let shown = |m: Mode| match m {
+        Mode::Train => settings.map_trains,
+        Mode::Tram => settings.map_trams,
+        Mode::Bus => settings.map_buses,
+    };
+    // The faint grey railway stays under a journey. Otherwise the blue train lines take its
+    // place, and the Trains button hides both (a timetable saved before train lines were
+    // kept still shows the grey).
+    let have_train_lines = route_maps.as_ref().is_some_and(|v| v.iter().any(|m| m.mode() == Mode::Train && !m.is_empty()));
+    let grey = if map.is_some() || (shown(Mode::Train) && !have_train_lines) { track.as_deref() } else { None };
+    let (network, lines, markers) = render(map.as_ref(), &extras, grey, &view);
     // Other trains under yours.
     trains.sort_by_key(|t| t.own);
     ui.set_map_has_train(trains.iter().any(|t| t.own));
@@ -2208,13 +2242,17 @@ fn draw_map(ui: &AppWindow, app: &Shared) {
     ui.set_map_vb_w(0.0);
     ui.set_map_network(network.into());
     ui.set_map_lines(ModelRc::new(VecModel::from(lines)));
-    let bus_rows: Vec<MapLine> = buses
-        .map(|b| b.paths(&view, bus_style, &picked_routes))
-        .unwrap_or_default()
-        .into_iter()
+    let route_rows: Vec<MapLine> = route_maps
+        .iter()
+        .flat_map(|v| v.iter())
+        .filter(|m| shown(m.mode()))
+        .flat_map(|m| {
+            let picked_routes = picked_id.as_deref().map(|id| m.routes_at(id)).unwrap_or_default();
+            m.paths(&view, settings.line_style, &picked_routes)
+        })
         .map(|p| MapLine { path: p.path.into(), color: slint::Color::from_argb_encoded(p.color), width: p.width as f32 })
         .collect();
-    ui.set_map_buses(ModelRc::new(VecModel::from(bus_rows)));
+    ui.set_map_routes(ModelRc::new(VecModel::from(route_rows)));
     ui.set_map_markers(ModelRc::new(VecModel::from(markers)));
     ui.set_map_dots(ModelRc::new(VecModel::from(dot_rows(stops.as_deref(), &view, picked))));
     ui.set_map_scale(scale_text(&view).into());
@@ -2629,7 +2667,7 @@ fn show_stop(ui: &AppWindow, app: &Shared) {
         return;
     };
     let mut detail = stops::kind_label(stop.mode).to_string();
-    let routes = g.buses.as_ref().map(|b| b.routes_text(&stop.id)).unwrap_or_default();
+    let routes = g.route_maps.as_ref().and_then(|v| v.iter().map(|m| m.routes_text(&stop.id)).find(|t| !t.is_empty())).unwrap_or_default();
     if !routes.is_empty() {
         detail = format!("{detail}: {routes}");
     }
@@ -3590,14 +3628,14 @@ fn spawn_load(
             let info = update::info_for(&dir, f);
             let stamp = cache_stamp(&dir);
             let stops = Arc::new(StopIndex::from_feed(f));
-            let buses = Arc::new(BusMap::from_feed(f));
-            (session, warnings, info, stamp, stops, buses)
+            let route_maps = Arc::new([Mode::Bus, Mode::Tram, Mode::Train].into_iter().map(|m| LineMap::from_feed(f, m)).collect::<Vec<_>>());
+            (session, warnings, info, stamp, stops, route_maps)
         });
         let (warnings, due) = {
             let mut g = app.lock().unwrap();
             g.loading = false;
             match prepared {
-                Some((session, warnings, info, stamp, stops, buses)) => {
+                Some((session, warnings, info, stamp, stops, route_maps)) => {
                     g.timetable = info;
                     g.cache_stamp = stamp;
                     // Settings changed while it was built: build again from the new ones.
@@ -3607,7 +3645,7 @@ fn spawn_load(
                         g.session.set_feed(f.clone());
                     }
                     g.stops = Some(stops);
-                    g.buses = Some(buses);
+                    g.route_maps = Some(route_maps);
                     g.picked = None;
                     refresh_saved_stops(&mut g);
                     let due = g.session.settings().auto_update && freshness::needs_update(g.timetable.as_ref(), update::now_unix());
@@ -3624,8 +3662,8 @@ fn spawn_load(
             match feed {
                 Ok(f) => {
                     // A timetable saved before bus lines were kept has none until it's updated.
-                    let old = f.bus_lines.is_empty() && f.routes.iter().any(|r| r.mode == Mode::Bus);
-                    ui.set_bus_lines_note(if old { "Tap Update now under Timetable once to get the bus lines.".into() } else { "".into() });
+                    let old = [Mode::Train, Mode::Tram, Mode::Bus].into_iter().any(|m| f.lines(m).is_empty() && f.routes.iter().any(|r| r.mode == m));
+                    ui.set_line_style_note(if old { "Tap Update now under Timetable once to get all the route lines.".into() } else { "".into() });
                     if fresh {
                         widget::refresh();
                     }

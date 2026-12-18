@@ -191,7 +191,12 @@ pub struct Feed {
     /// Bus routes' roads for the map, merged where routes share a road. Kept after the main
     /// cache record, so older caches still load (with none).
     #[serde(skip)]
-    pub bus_lines: crate::busnet::BusLines,
+    pub bus_lines: crate::routelines::RouteLines,
+    /// The same for trams and trains, kept after the bus lines.
+    #[serde(skip)]
+    pub tram_lines: crate::routelines::RouteLines,
+    #[serde(skip)]
+    pub train_lines: crate::routelines::RouteLines,
 }
 
 #[derive(Debug)]
@@ -379,6 +384,8 @@ impl Feed {
             self.shapes = other.shapes;
         }
         self.bus_lines.absorb(other.bus_lines);
+        self.tram_lines.absorb(other.tram_lines);
+        self.train_lines.absorb(other.train_lines);
     }
 
     /// How many routes of each mode: (trains, trams, buses).
@@ -419,7 +426,12 @@ impl Feed {
         }
 
         let mut route_ix: HashMap<String, u32> = HashMap::new();
+        // Routes on the road (route_type 3 or 7xx), so replacement buses in the train feed
+        // aren't drawn as railway lines.
+        let mut on_road: Vec<bool> = Vec::new();
         read_csv(zip, "routes.txt", true, |h, r| {
+            let rt = h.get(r, "route_type");
+            on_road.push(rt == "3" || (rt.len() == 3 && rt.starts_with('7')));
             let id = h.get(r, "route_id").to_string();
             route_ix.insert(id.clone(), feed.routes.len() as u32);
             let short = h.get(r, "route_short_name");
@@ -466,15 +478,14 @@ impl Feed {
         })?;
 
         let mut trip_ix: HashMap<String, u32> = HashMap::new();
-        // Bus routes' shapes, for the map's bus lines: shape id to route.
-        let mut bus_shapes: HashMap<String, u32> = HashMap::new();
+        // Routes' shapes, for the map's route lines: shape id to route.
+        let mut route_shapes: HashMap<String, u32> = HashMap::new();
         read_csv(zip, "trips.txt", true, |h, r| {
             let Some(&route) = route_ix.get(h.get(r, "route_id")) else { return };
-            if feed.routes[route as usize].mode == Mode::Bus {
-                let shape = h.get(r, "shape_id");
-                if !shape.is_empty() && !bus_shapes.contains_key(shape) {
-                    bus_shapes.insert(shape.to_string(), route);
-                }
+            let road_in_rail = feed.routes[route as usize].mode == Mode::Train && on_road[route as usize];
+            let shape = h.get(r, "shape_id");
+            if !road_in_rail && !shape.is_empty() && !route_shapes.contains_key(shape) {
+                route_shapes.insert(shape.to_string(), route);
             }
             let id = h.get(r, "trip_id").to_string();
             trip_ix.insert(id.clone(), feed.trips.len() as u32);
@@ -511,24 +522,48 @@ impl Feed {
                 to_trip: trip_ix.get(h.get(r, "to_trip_id")).copied(),
             });
         })?;
-        if with_shapes || !bus_shapes.is_empty() {
+        if with_shapes || !route_shapes.is_empty() {
             let mut track = TrackReader::default();
-            let mut buses = crate::busnet::Builder::new();
+            // One builder per mode, by Mode::code.
+            let mut builders = [crate::routelines::Builder::new(), crate::routelines::Builder::new(), crate::routelines::Builder::new()];
+            let mut used = [false; 3];
             read_shape_rows(zip, |id, pts| {
                 if with_shapes {
                     track.add(pts);
                 }
-                if let Some(&route) = bus_shapes.get(id) {
+                if let Some(&route) = route_shapes.get(id) {
+                    let r = &feed.routes[route as usize];
                     let line: Vec<(f64, f64)> = pts.iter().map(|p| (p.1, p.2)).collect();
-                    buses.add_shape(crate::busnet::route_name(&feed.routes[route as usize]), &line);
+                    let m = r.mode.code() as usize;
+                    builders[m].add_shape(crate::routelines::route_name(r), &line);
+                    used[m] = true;
                 }
             })?;
             feed.shapes = track.out;
-            if !bus_shapes.is_empty() {
-                feed.bus_lines = buses.finish();
+            for (m, b) in builders.into_iter().enumerate() {
+                if used[m] {
+                    *feed.lines_mut(Mode::from_code(m as u8)) = b.finish();
+                }
             }
         }
         Ok(feed)
+    }
+
+    /// The map's merged route lines for `mode`.
+    pub fn lines(&self, mode: Mode) -> &crate::routelines::RouteLines {
+        match mode {
+            Mode::Train => &self.train_lines,
+            Mode::Tram => &self.tram_lines,
+            Mode::Bus => &self.bus_lines,
+        }
+    }
+
+    fn lines_mut(&mut self, mode: Mode) -> &mut crate::routelines::RouteLines {
+        match mode {
+            Mode::Train => &mut self.train_lines,
+            Mode::Tram => &mut self.tram_lines,
+            Mode::Bus => &mut self.bus_lines,
+        }
     }
 
     pub fn stop_time_count(&self) -> usize {
@@ -560,8 +595,10 @@ impl Feed {
             // Then what runs on each route; older caches end before it and load as trains.
             let modes: Vec<u8> = self.routes.iter().map(|r| r.mode.code()).collect();
             bincode::serialize_into(&mut w, &modes)?;
-            // Then the bus lines for the map; older caches end before them and have none.
+            // Then the route lines for the map; older caches end before them and have none.
             bincode::serialize_into(&mut w, &self.bus_lines)?;
+            bincode::serialize_into(&mut w, &self.tram_lines)?;
+            bincode::serialize_into(&mut w, &self.train_lines)?;
         }
         std::fs::rename(tmp, path)?;
         Ok(())
@@ -588,6 +625,8 @@ impl Feed {
             }
         }
         feed.bus_lines = bincode::deserialize_from(&mut r).unwrap_or_default();
+        feed.tram_lines = bincode::deserialize_from(&mut r).unwrap_or_default();
+        feed.train_lines = bincode::deserialize_from(&mut r).unwrap_or_default();
         Ok(feed)
     }
 }

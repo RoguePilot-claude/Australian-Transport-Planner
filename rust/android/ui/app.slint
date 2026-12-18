@@ -670,12 +670,41 @@ component SettingChoice inherits Rectangle {
     }
 }
 
+// A button at the map's side that shows or hides one kind of transport: filled in its
+// colour when shown, plain when hidden.
+component ModeToggle inherits Rectangle {
+    in property <string> text;
+    in property <color> tone;
+    in property <bool> on;
+    callback clicked();
+    height: 30px;
+    border-radius: 15px;
+    background: root.on ? root.tone : (ta.pressed ? #eeeeee : #ffffffee);
+    border-width: 1.5px;
+    border-color: root.tone;
+    Text {
+        text: root.text;
+        font-size: 12px;
+        font-weight: 600;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        color: root.on ? #ffffff : root.tone;
+    }
+    ta := TouchArea { clicked => { root.clicked(); } }
+}
+
 // The selected journey over the whole train network (grey), drawn from the timetable's
 // own track shapes, so it needs no internet. Drag to move, pinch or + and - to zoom.
 component JourneyMap inherits Rectangle {
     in property <string> network;
-    // Bus routes' roads in reds, under the railway (see busnet.rs).
-    in property <[MapLine]> buses;
+    // Bus, tram and train routes' lines in light reds, greens and blues (see routelines.rs).
+    in property <[MapLine]> routes;
+    // Which kinds show, and the buttons at the map's left that switch them (0 trains, 1
+    // trams, 2 buses).
+    in property <bool> show-trains: true;
+    in property <bool> show-trams: true;
+    in property <bool> show-buses: true;
+    callback toggle(int);
     in property <[MapLine]> lines;
     in property <[MapMarker]> markers;
     in property <[MapTile]> tiles;
@@ -762,7 +791,7 @@ component JourneyMap inherits Rectangle {
         source-clip-height: t.cs;
         image-fit: fill;
     }
-    for l in root.buses: Path {
+    for l in root.routes: Path {
         x: 0; y: 0;
         width: root.width; height: root.height;
         viewbox-x: root.vb-w > 0 ? root.vb-x : 0;
@@ -944,6 +973,17 @@ component JourneyMap inherits Rectangle {
             }
             double-clicked => { root.zoom-at(2.0, self.mouse-x, self.mouse-y); }
         }
+    }
+    VerticalLayout {
+        x: 8px;
+        y: 8px;
+        width: 64px;
+        height: self.preferred-height;
+        spacing: 6px;
+        alignment: start;
+        ModeToggle { text: "Trains"; tone: #0072ce; on: root.show-trains; clicked => { root.toggle(0); } }
+        ModeToggle { text: "Trams"; tone: #5e9c18; on: root.show-trams; clicked => { root.toggle(1); } }
+        ModeToggle { text: "Buses"; tone: #e67300; on: root.show-buses; clicked => { root.toggle(2); } }
     }
     VerticalLayout {
         x: root.width - 60px;
@@ -1394,7 +1434,11 @@ export component AppWindow inherits Window {
     in property <string> map-title;
     in property <string> map-network;
     in property <[MapLine]> map-lines;
-    in property <[MapLine]> map-buses;
+    in property <[MapLine]> map-routes;
+    in property <bool> map-show-trains: true;
+    in property <bool> map-show-trams: true;
+    in property <bool> map-show-buses: true;
+    callback map-toggle(int);
     in property <[MapMarker]> map-markers;
     in property <[LegendRow]> map-legend;
     in property <string> map-scale;
@@ -1443,9 +1487,9 @@ export component AppWindow inherits Window {
     // Picking a stop for From (1) or To (2) on the map, or 0.
     in-out property <int> pick-target;
     in-out property <int> street-map-index;
-    in property <[string]> bus-lines-choices;
-    in-out property <int> bus-lines-index;
-    in property <string> bus-lines-note;
+    in property <[string]> line-style-choices;
+    in-out property <int> line-style-index;
+    in property <string> line-style-note;
     in-out property <int> car-park-index;
     // A newer build of the app: the notice on the Trip tab ("" for none), the line under
     // Settings > App, whether "Check now" is running, and whether to check by itself.
@@ -2268,7 +2312,11 @@ export component AppWindow inherits Window {
                 vertical-stretch: 1;
                 network: root.map-network;
                 lines: root.map-lines;
-                buses: root.map-buses;
+                routes: root.map-routes;
+                show-trains: root.map-show-trains;
+                show-trams: root.map-show-trams;
+                show-buses: root.map-show-buses;
+                toggle(i) => { root.map-toggle(i); }
                 markers: root.map-markers;
                 tiles: root.map-tiles;
                 dots: root.map-dots;
@@ -2555,13 +2603,13 @@ export component AppWindow inherits Window {
                     chosen(i) => { root.setting-choose(7, i); }
                 }
                 SettingChoice {
-                    title: "Bus lines on the map";
-                    choices: root.bus-lines-choices;
-                    index <=> root.bus-lines-index;
+                    title: "Train, tram and bus lines on the map";
+                    choices: root.line-style-choices;
+                    index <=> root.line-style-index;
                     chosen(i) => { root.setting-choose(11, i); }
                 }
-                if root.bus-lines-note != "": Text {
-                    text: root.bus-lines-note;
+                if root.line-style-note != "": Text {
+                    text: root.line-style-note;
                     font-size: 12px;
                     wrap: word-wrap;
                     color: Look.ink.with-alpha(0.75);

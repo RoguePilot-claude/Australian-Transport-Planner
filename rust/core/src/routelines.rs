@@ -1,7 +1,8 @@
-//! Bus routes for the map. The bus timetable's shapes.txt gives each route's road path;
-//! routes that run along the same road are merged into one line, which knows every route
-//! on it, so the map can draw one clean line per road instead of a tangle of overlapping
-//! routes. Built once when the timetable is read and kept in the timetable cache.
+//! Train, tram and bus routes for the map. Each part of the timetable's shapes.txt gives
+//! its routes' paths; routes that run along the same track or road are merged into one
+//! line, which knows every route on it, so the map can draw one clean line per road instead
+//! of a tangle of overlapping routes. Built once when the timetable is read and kept in the
+//! timetable cache.
 //!
 //! How roads are merged: every shape is walked in steps of [STEP_M], and each step is
 //! snapped to the nearest road point already made within [SNAP_M] (or makes a new one).
@@ -10,6 +11,7 @@
 //! joined into one line and simplified.
 
 use crate::geo;
+use crate::gtfs::Mode;
 use crate::map::{simplify, LatLon, View};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -23,28 +25,28 @@ const SIMPLIFY_M: f64 = 4.0;
 
 /// Every bus road, merged.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-pub struct BusLines {
-    /// Route numbers ("200", "907"), in the order [BusLine::routes] counts them.
+pub struct RouteLines {
+    /// Route numbers ("200", "907"), in the order [RouteLine::routes] counts them.
     pub names: Vec<String>,
-    pub lines: Vec<BusLine>,
+    pub lines: Vec<RouteLine>,
 }
 
 /// A stretch of road and the routes that run along it.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-pub struct BusLine {
+pub struct RouteLine {
     /// (lat, lon) pairs.
     pub points: Vec<(f64, f64)>,
-    /// Indexes into [BusLines::names], sorted.
+    /// Indexes into [RouteLines::names], sorted.
     pub routes: Vec<u16>,
 }
 
-impl BusLines {
+impl RouteLines {
     pub fn is_empty(&self) -> bool {
         self.lines.is_empty()
     }
 
     /// Adds another feed part's bus lines (route numbers already here are reused).
-    pub fn absorb(&mut self, other: BusLines) {
+    pub fn absorb(&mut self, other: RouteLines) {
         if self.lines.is_empty() && self.names.is_empty() {
             *self = other;
             return;
@@ -101,7 +103,7 @@ impl std::hash::Hasher for Quick {
 
 type QuickMap<K, V> = HashMap<K, V, std::hash::BuildHasherDefault<Quick>>;
 
-/// Builds [BusLines] from shapes, one at a time.
+/// Builds [RouteLines] from shapes, one at a time.
 pub struct Builder {
     names: Vec<String>,
     name_ix: HashMap<String, u16>,
@@ -231,7 +233,7 @@ impl Builder {
 
     /// Joins the bits of road into lines: a line runs on through a point where exactly two
     /// bits meet and both have the same routes.
-    pub fn finish(self) -> BusLines {
+    pub fn finish(self) -> RouteLines {
         let mut edges: Vec<((u32, u32), Vec<u16>)> = self
             .edges
             .into_iter()
@@ -295,66 +297,96 @@ impl Builder {
             let fwd = walk(&mut used, start, b);
             let seq: Vec<u32> = back.into_iter().chain([a, b]).chain(fwd).collect();
             let pts: Vec<(f64, f64)> = seq.into_iter().map(to_latlon).collect();
-            lines.push(BusLine { points: simplify(&pts, SIMPLIFY_M), routes: edges[start as usize].1.clone() });
+            lines.push(RouteLine { points: simplify(&pts, SIMPLIFY_M), routes: edges[start as usize].1.clone() });
         }
-        BusLines { names: self.names, lines }
+        RouteLines { names: self.names, lines }
     }
 }
 
-/// How bus lines look on the map.
+/// How route lines look on the map.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum BusStyle {
-    Off,
-    /// Each route in its own shade of red; one dark red line where routes share a road.
+pub enum LineStyle {
+    /// Each route in its own shade of the mode's colour; a deeper line where routes share.
     #[default]
     RouteShades,
-    /// One line per road, darker and wider the more routes share it.
+    /// One line per road or track, deeper and a little wider the more routes share it.
     BusierDarker,
-    /// Only the routes of a tapped bus stop.
+    /// Only the routes of a tapped stop.
     TappedStop,
 }
 
-impl BusStyle {
+impl LineStyle {
     /// In the order the Settings tab lists them.
-    pub const CHOICES: [BusStyle; 4] = [BusStyle::RouteShades, BusStyle::BusierDarker, BusStyle::TappedStop, BusStyle::Off];
+    pub const CHOICES: [LineStyle; 3] = [LineStyle::RouteShades, LineStyle::BusierDarker, LineStyle::TappedStop];
 
     pub fn label(self) -> &'static str {
         match self {
-            BusStyle::RouteShades => "Red shades, shared roads dark red",
-            BusStyle::BusierDarker => "Darker red where more buses run",
-            BusStyle::TappedStop => "Only the routes of a tapped stop",
-            BusStyle::Off => "Off",
+            LineStyle::RouteShades => "A shade for each route",
+            LineStyle::BusierDarker => "Deeper where more routes run",
+            LineStyle::TappedStop => "Only the routes of a tapped stop",
         }
     }
 
     pub fn key(self) -> &'static str {
         match self {
-            BusStyle::RouteShades => "shades",
-            BusStyle::BusierDarker => "busier",
-            BusStyle::TappedStop => "tapped",
-            BusStyle::Off => "off",
+            LineStyle::RouteShades => "shades",
+            LineStyle::BusierDarker => "busier",
+            LineStyle::TappedStop => "tapped",
         }
     }
 
-    pub fn from_key(k: &str) -> Option<BusStyle> {
-        BusStyle::CHOICES.into_iter().find(|s| s.key() == k)
+    pub fn from_key(k: &str) -> Option<LineStyle> {
+        LineStyle::CHOICES.into_iter().find(|s| s.key() == k)
     }
 }
 
-/// Bus lines are drawn once a map pixel is under this many metres (about 10 km across a
-/// phone); further out they would cover the map. A tapped stop's routes show at any zoom.
-pub const LINES_BELOW_M_PER_PX: f64 = 30.0;
+/// A mode's colours on the map: light, thin lines in the colour of its stops (trains blue,
+/// trams green, buses red), so they show where routes go without covering the street map.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Palette {
+    /// Single routes' shades, by route number.
+    pub shades: [u32; 4],
+    /// Where routes share, in [LineStyle::RouteShades].
+    pub shared: u32,
+    /// One route, two, three or four, five or more, in [LineStyle::BusierDarker].
+    pub busier: [u32; 4],
+    /// A tapped stop's routes, drawn over the rest on a white edge.
+    pub picked: u32,
+    /// Lines show once a map pixel is under this many metres: when the mode's stops do.
+    pub below_m_per_px: f64,
+}
 
-/// Single routes' shades of red, by route number.
-pub const SHADES: [u32; 4] = [0xFFFF_6E6E, 0xFFE5_3935, 0xFFB7_1C1C, 0xFFFF_8A65];
-/// Where routes share a road, in [BusStyle::RouteShades].
-pub const SHARED: u32 = 0xFF7F_0000;
-/// The tapped stop's routes, drawn over the rest on a white edge.
-pub const PICKED: u32 = 0xFFD5_0000;
+impl Palette {
+    pub fn of(mode: Mode) -> Palette {
+        match mode {
+            Mode::Train => Palette {
+                shades: [0xFF8F_B9E6, 0xFF74_A6DE, 0xFFA6_C6EC, 0xFF80_AEE2],
+                shared: 0xFF56_8FD2,
+                busier: [0xFFA6_C6EC, 0xFF80_AEE2, 0xFF5E_95D6, 0xFF3F_7AC0],
+                picked: 0xFF0D_47A1,
+                below_m_per_px: f64::INFINITY,
+            },
+            Mode::Tram => Palette {
+                shades: [0xFFA5_D488, 0xFF8C_C56C, 0xFFB7_DC9E, 0xFF97_CB78],
+                shared: 0xFF72_B048,
+                busier: [0xFFB7_DC9E, 0xFF97_CB78, 0xFF7A_B556, 0xFF5E_9C38],
+                picked: 0xFF2E_7D32,
+                below_m_per_px: crate::stops::TRAM_STOPS_BELOW_M_PER_PX,
+            },
+            Mode::Bus => Palette {
+                shades: [0xFFF6_A5A5, 0xFFF2_8B82, 0xFFF8_B4A6, 0xFFEE_9090],
+                shared: 0xFFE5_7373,
+                busier: [0xFFF8_B4B4, 0xFFF2_8B82, 0xFFE5_6B6B, 0xFFD0_4E4E],
+                picked: 0xFFD5_0000,
+                below_m_per_px: crate::stops::BUS_STOPS_BELOW_M_PER_PX,
+            },
+        }
+    }
+}
 
 /// One path to draw: ARGB colour, width in pixels and SVG path data.
 #[derive(Clone, Debug, PartialEq)]
-pub struct BusPath {
+pub struct LinePath {
     pub color: u32,
     pub width: f64,
     pub path: String,
@@ -371,8 +403,8 @@ struct Strokes {
 }
 
 impl Strokes {
-    fn new(lines: &[(Vec<LatLon>, Vec<u16>)], style: BusStyle) -> Strokes {
-        let key = |i: usize| look(style, &lines[i].1);
+    fn new(lines: &[(Vec<LatLon>, Vec<u16>)], style: LineStyle, pal: &Palette) -> Strokes {
+        let key = |i: usize| look(style, pal, &lines[i].1);
         let end_key = |p: LatLon| ((p.lat * 1e7).round() as i64, (p.lon * 1e7).round() as i64);
         let mut at: HashMap<(i64, i64), Vec<u32>> = HashMap::new();
         for (i, (pts, _)) in lines.iter().enumerate() {
@@ -455,8 +487,10 @@ fn cells_along(pts: &[LatLon]) -> Vec<(i64, i64)> {
     cells
 }
 
-/// The bus lines ready for the map: which are on screen, and which routes stop where.
-pub struct BusMap {
+/// One mode's lines ready for the map: which are on screen, and which routes stop where.
+pub struct LineMap {
+    mode: Mode,
+    palette: Palette,
     /// The stretches between junctions and their routes, for a tapped stop's routes.
     lines: Vec<(Vec<LatLon>, Vec<u16>)>,
     grid: HashMap<(i64, i64), Vec<u32>>,
@@ -467,11 +501,11 @@ pub struct BusMap {
     stop_routes: HashMap<String, Vec<u16>>,
 }
 
-impl BusMap {
-    /// From the feed's bus lines, with the routes that call at each stop.
-    pub fn from_feed(feed: &crate::Feed) -> BusMap {
-        let b = &feed.bus_lines;
-        let mut map = BusMap::new(b);
+impl LineMap {
+    /// From the feed's lines for `mode`, with the routes that call at each stop.
+    pub fn from_feed(feed: &crate::Feed, mode: Mode) -> LineMap {
+        let b = feed.lines(mode);
+        let mut map = LineMap::new(b, mode);
         if b.is_empty() {
             return map;
         }
@@ -480,7 +514,7 @@ impl BusMap {
         let route_no: Vec<Option<u16>> = feed
             .routes
             .iter()
-            .map(|r| (r.mode == crate::gtfs::Mode::Bus).then(|| index.get(route_name(r)).copied()).flatten())
+            .map(|r| (r.mode == mode).then(|| index.get(route_name(r)).copied()).flatten())
             .collect();
         let mut at: Vec<Vec<u16>> = vec![Vec::new(); feed.stops.len()];
         for (t, trip) in feed.trips.iter().enumerate() {
@@ -501,7 +535,8 @@ impl BusMap {
         map
     }
 
-    pub fn new(b: &BusLines) -> BusMap {
+    pub fn new(b: &RouteLines, mode: Mode) -> LineMap {
+        let palette = Palette::of(mode);
         let lines: Vec<(Vec<LatLon>, Vec<u16>)> =
             b.lines.iter().map(|l| (l.points.iter().map(|p| LatLon::new(p.0, p.1)).collect(), l.routes.clone())).collect();
         let mut grid: HashMap<(i64, i64), Vec<u32>> = HashMap::new();
@@ -510,9 +545,9 @@ impl BusMap {
                 grid.entry(c).or_default().push(i as u32);
             }
         }
-        let shades = Strokes::new(&lines, BusStyle::RouteShades);
-        let busier = Strokes::new(&lines, BusStyle::BusierDarker);
-        BusMap { lines, grid, names: b.names.clone(), shades, busier, stop_routes: HashMap::new() }
+        let shades = Strokes::new(&lines, LineStyle::RouteShades, &palette);
+        let busier = Strokes::new(&lines, LineStyle::BusierDarker, &palette);
+        LineMap { mode, palette, lines, grid, names: b.names.clone(), shades, busier, stop_routes: HashMap::new() }
     }
 
     pub fn is_empty(&self) -> bool {
@@ -528,26 +563,37 @@ impl BusMap {
         self.names.get(route as usize).map(String::as_str).unwrap_or("")
     }
 
-    /// "Buses 200, 207 and 302" for a stop, or "" if none stop there.
+    pub fn mode(&self) -> Mode {
+        self.mode
+    }
+
+    /// "Buses 200, 207 and 302", "Tram 19" or "Craigieburn and Upfield lines" for a stop, or
+    /// "" if none stop there.
     pub fn routes_text(&self, stop: &str) -> String {
         let names: Vec<&str> = self.routes_at(stop).iter().map(|&r| self.name(r)).collect();
-        match names.len() {
-            0 => String::new(),
-            1 => format!("Bus {}", names[0]),
-            n => format!("Buses {} and {}", names[..n - 1].join(", "), names[n - 1]),
+        let list = match names.len() {
+            0 => return String::new(),
+            1 => names[0].to_string(),
+            n => format!("{} and {}", names[..n - 1].join(", "), names[n - 1]),
+        };
+        let many = names.len() > 1;
+        match self.mode {
+            Mode::Bus => format!("{} {list}", if many { "Buses" } else { "Bus" }),
+            Mode::Tram => format!("{} {list}", if many { "Trams" } else { "Tram" }),
+            Mode::Train => format!("{list} {}", if many { "lines" } else { "line" }),
         }
     }
 
     /// What to draw in `style`, with the routes in `picked` (a tapped stop's) on top.
-    pub fn paths(&self, view: &View, style: BusStyle, picked: &[u16]) -> Vec<BusPath> {
+    pub fn paths(&self, view: &View, style: LineStyle, picked: &[u16]) -> Vec<LinePath> {
         let margin = view.width.max(view.height) / 2.0;
-        let close = view.metres_per_pixel() < LINES_BELOW_M_PER_PX;
+        let close = view.metres_per_pixel() < self.palette.below_m_per_px;
         let strokes = match style {
-            BusStyle::RouteShades if close => Some(&self.shades),
-            BusStyle::BusierDarker if close => Some(&self.busier),
+            LineStyle::RouteShades if close => Some(&self.shades),
+            LineStyle::BusierDarker if close => Some(&self.busier),
             _ => None,
         };
-        let show_picked = style != BusStyle::Off && !picked.is_empty();
+        let show_picked = !picked.is_empty();
         // Paths by (colour, width), in drawing order.
         let mut groups: Vec<((u32, u32), String)> = Vec::new();
         let add = |groups: &mut Vec<((u32, u32), String)>, color: u32, width: f64, path: &str| {
@@ -566,7 +612,7 @@ impl BusMap {
         if let Some(s) = strokes {
             let step = if view.metres_per_pixel() > 12.0 { 2.0 } else { 1.5 };
             // With a stop tapped, the other lines fade so its routes stand out.
-            let fade = |c: u32| if show_picked { (c & 0x00FF_FFFF) | 0x5500_0000 } else { c };
+            let fade = |c: u32| if show_picked { (c & 0x00FF_FFFF) | 0x6600_0000 } else { c };
             for i in near(&s.grid, s.strokes.len(), view, margin) {
                 let (pts, color, width) = &s.strokes[i as usize];
                 add(&mut groups, fade(*color), *width, &view.path_within(pts, margin, step));
@@ -580,13 +626,13 @@ impl BusMap {
                 .map(|i| view.path_within(&self.lines[i as usize].0, margin, 1.0))
                 .collect();
             for p in &paths {
-                add(&mut groups, 0xFFFF_FFFF, 8.0, p);
+                add(&mut groups, 0xFFFF_FFFF, 6.0, p);
             }
             for p in &paths {
-                add(&mut groups, PICKED, 4.5, p);
+                add(&mut groups, self.palette.picked, 3.0, p);
             }
         }
-        groups.into_iter().map(|((color, w), path)| BusPath { color, width: w as f64 / 10.0, path }).collect()
+        groups.into_iter().map(|((color, w), path)| LinePath { color, width: w as f64 / 10.0, path }).collect()
     }
 }
 
@@ -626,17 +672,17 @@ fn cell(p: LatLon) -> (i64, i64) {
 }
 
 /// The colour and width of a line with these routes.
-fn look(style: BusStyle, routes: &[u16]) -> (u32, f64) {
+fn look(style: LineStyle, pal: &Palette, routes: &[u16]) -> (u32, f64) {
     match style {
-        BusStyle::BusierDarker => match routes.len() {
-            0 | 1 => (0xFFF2_8B82, 3.0),
-            2 => (0xFFE5_3935, 4.0),
-            3 | 4 => (0xFFB7_1C1C, 5.0),
-            _ => (0xFF6D_0000, 6.0),
+        LineStyle::BusierDarker => match routes.len() {
+            0 | 1 => (pal.busier[0], 1.8),
+            2 => (pal.busier[1], 2.2),
+            3 | 4 => (pal.busier[2], 2.6),
+            _ => (pal.busier[3], 3.0),
         },
         _ => match routes {
-            [r] => (SHADES[*r as usize % SHADES.len()], 3.5),
-            _ => (SHARED, 5.0),
+            [r] => (pal.shades[*r as usize % pal.shades.len()], 2.0),
+            _ => (pal.shared, 2.8),
         },
     }
 }
@@ -695,10 +741,10 @@ mod tests {
 
     #[test]
     fn absorb_renumbers_routes() {
-        let mut a = BusLines { names: vec!["5".into()], lines: vec![BusLine { points: vec![at(0.0, 0.0), at(10.0, 0.0)], routes: vec![0] }] };
-        let b = BusLines {
+        let mut a = RouteLines { names: vec!["5".into()], lines: vec![RouteLine { points: vec![at(0.0, 0.0), at(10.0, 0.0)], routes: vec![0] }] };
+        let b = RouteLines {
             names: vec!["9".into(), "5".into()],
-            lines: vec![BusLine { points: vec![at(0.0, 50.0), at(10.0, 50.0)], routes: vec![0, 1] }],
+            lines: vec![RouteLine { points: vec![at(0.0, 50.0), at(10.0, 50.0)], routes: vec![0, 1] }],
         };
         a.absorb(b);
         assert_eq!(a.names, vec!["5", "9"]);
@@ -710,24 +756,30 @@ mod tests {
         let mut b = Builder::new();
         b.add_shape("200", &[at(0.0, 0.0), at(1000.0, 0.0)]);
         b.add_shape("207", &[at(0.0, 0.0), at(600.0, 0.0), at(600.0, 800.0)]);
-        let map = BusMap::new(&b.finish());
+        let lines = b.finish();
+        let map = LineMap::new(&lines, Mode::Bus);
+        let pal = Palette::of(Mode::Bus);
         let mut view = View::new(400.0, 800.0);
         let c = at(500.0, 200.0);
         view.centre_on(LatLon::new(c.0, c.1), 5.0);
-        let shades = map.paths(&view, BusStyle::RouteShades, &[]);
-        assert!(shades.iter().any(|p| p.color == SHARED));
-        assert!(shades.iter().all(|p| !p.path.is_empty()));
-        let busier = map.paths(&view, BusStyle::BusierDarker, &[]);
-        assert!(busier.iter().any(|p| p.color == 0xFFE5_3935 && p.width == 4.0));
-        assert!(map.paths(&view, BusStyle::Off, &[0]).is_empty());
-        assert!(map.paths(&view, BusStyle::TappedStop, &[]).is_empty());
-        // Only route 207 (index 1): a white edge and the red line over it.
-        let picked = map.paths(&view, BusStyle::TappedStop, &[1]);
-        assert_eq!(picked.iter().map(|p| p.color).collect::<Vec<_>>(), vec![0xFFFF_FFFF, PICKED]);
-        // Zoomed far out, only a tapped stop's routes show.
-        view.centre_on(LatLon::new(c.0, c.1), 80.0);
-        assert!(map.paths(&view, BusStyle::RouteShades, &[]).is_empty());
-        assert_eq!(map.paths(&view, BusStyle::RouteShades, &[0]).len(), 2);
+        let shades = map.paths(&view, LineStyle::RouteShades, &[]);
+        assert!(shades.iter().any(|p| p.color == pal.shared));
+        assert!(shades.iter().all(|p| !p.path.is_empty() && p.width <= 3.0));
+        let busier = map.paths(&view, LineStyle::BusierDarker, &[]);
+        assert!(busier.iter().any(|p| p.color == pal.busier[1] && p.width == 2.2));
+        assert!(map.paths(&view, LineStyle::TappedStop, &[]).is_empty());
+        // Only route 207 (index 1): a white edge and the line over it.
+        let picked = map.paths(&view, LineStyle::TappedStop, &[1]);
+        assert_eq!(picked.iter().map(|p| p.color).collect::<Vec<_>>(), vec![0xFFFF_FFFF, pal.picked]);
+        // Bus lines go once the bus stops do (zoomed out past 7 m a pixel), but a tapped
+        // stop's routes stay.
+        view.centre_on(LatLon::new(c.0, c.1), 10.0);
+        assert!(map.paths(&view, LineStyle::RouteShades, &[]).is_empty());
+        assert_eq!(map.paths(&view, LineStyle::RouteShades, &[0]).len(), 2);
+        // Trains show at every zoom, as their stations do.
+        let trains = LineMap::new(&lines, Mode::Train);
+        view.centre_on(LatLon::new(c.0, c.1), 150.0);
+        assert!(!trains.paths(&view, LineStyle::RouteShades, &[]).is_empty());
     }
 
     #[test]
@@ -735,6 +787,7 @@ mod tests {
         let mut v = vec!["302", "12", "200", "601A", "6"];
         v.sort_by(|a, b| route_order(a, b));
         assert_eq!(v, vec!["6", "12", "200", "302", "601A"]);
-        assert_eq!(BusStyle::from_key("busier"), Some(BusStyle::BusierDarker));
+        assert_eq!(LineStyle::from_key("busier"), Some(LineStyle::BusierDarker));
+        assert_eq!(LineStyle::from_key("off"), None);
     }
 }

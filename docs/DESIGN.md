@@ -194,14 +194,15 @@ row identical to the fastest trip is kept and flagged so you still see it.
   also fetched every two minutes while a pinned trip is under way today.
 - Map tab: a search box (stops offline, streets and places on tap), Near me, the
   OpenStreetMap street map under the network, and every station, tram stop and bus stop
-  as dots that appear by zoom level (at most 500 at once), and bus routes as red lines
-  (`core/src/busnet.rs`): when the bus timetable is read, each route's shapes are walked in
-  5 m steps and snapped to road points within 15 m made by earlier shapes, so routes on the
-  same road share points and the bits of road between them; stretches between junctions with
-  the same routes become one line (about 50,000 lines, 3 MB in the cache). The map joins
-  lines that look the same in the chosen style into longer strokes, finds them through a
-  1 km grid and draws them only under 30 m a pixel, apart from a tapped stop's routes. Tapping a stop opens a card with
-  From here and To here. The Map button beside From and To opens this tab to pick a stop.
+  as dots that appear by zoom level (at most 500 at once), and train, tram and bus routes as
+  light blue, green and red lines (`core/src/routelines.rs`): when each part of the timetable
+  is read, each route's shapes are walked in 5 m steps and snapped to points within 15 m made
+  by earlier shapes, so routes on the same track or road share points and the bits between
+  them; stretches between junctions with the same routes become one line (buses: about
+  50,000 lines, 3 MB in the cache). Replacement buses in the train feed are left out. The
+  map joins lines that look the same in the chosen style into longer strokes, finds them
+  through a 1 km grid and draws a mode's lines only at zooms where its stops show (trains
+  always), apart from a tapped stop's routes. Buttons at the map's left hide each mode.
   Tiles are fetched one at a time by a background thread, kept on disk for at least 7 days
   with ETag checks, and a missing tile is drawn from a zoomed part of an ancestor tile.
 - Saved and Settings tabs. Settings holds the timetable (Update now, Import zip,

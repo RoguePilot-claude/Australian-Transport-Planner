@@ -30,8 +30,8 @@ jobs:
           for i in $(seq 1 60); do [ -s "$RUNNER_TEMP/gtfs.zip" ] && ! pgrep -x curl > /dev/null && break; sleep 5; done
           ./rust/target/release/trainplanner "$RUNNER_TEMP/gtfs.zip" Westall Upfield 17:50 "$(TZ=Australia/Melbourne date +%F)" --bench 2>&1 | tee bench.txt
           grep bench: bench.txt >> "$GITHUB_STEP_SUMMARY"
-      - name: Bus lines
+      - name: Route lines
         run: |
-          cd rust && cargo build -q --release -p trainplanner-core --example busmap
-          ./target/release/examples/busmap "$RUNNER_TEMP/gtfs.zip" 2>&1 | tee busmap.txt
-          grep bench: busmap.txt >> "$GITHUB_STEP_SUMMARY"
+          cd rust && cargo build -q --release -p trainplanner-core --example routelines
+          ./target/release/examples/routelines "$RUNNER_TEMP/gtfs.zip" 2>&1 | tee routelines.txt
+          grep bench: routelines.txt >> "$GITHUB_STEP_SUMMARY"
