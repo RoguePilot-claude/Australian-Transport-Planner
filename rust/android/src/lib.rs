@@ -18,7 +18,7 @@ use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use trainplanner_core::favourites::{self, Favourite};
-use trainplanner_core::live::{read_feed, LiveFeed, KEY_HEADERS, SERVICE_ALERTS_URL, TRIP_UPDATES_URL, VEHICLE_POSITIONS_URL};
+use trainplanner_core::live::{read_feed, LiveTrain, LiveFeed, KEY_HEADERS, SERVICE_ALERTS_URL, TRIP_UPDATES_URL, VEHICLE_POSITIONS_URL};
 use trainplanner_core::gtfs::Mode;
 use trainplanner_core::map::{JourneyMap, LatLon, MapLegKind, MapStopRole, TrackShapes, View};
 use trainplanner_core::places::{self, Place};
@@ -29,7 +29,8 @@ use trainplanner_core::freshness::{self, TimetableInfo};
 use trainplanner_core::home::{self, HomeWork};
 use trainplanner_core::recent;
 use trainplanner_core::settings::{Modes, Settings, CUTOFF_CHOICES, EXTRA_CHANGE_CHOICES, WALK_CHOICES, WAY_BACK_CHOICES};
-use trainplanner_core::session::{OptionView, Session};
+use trainplanner_core::motion::Motion;
+use trainplanner_core::session::{OptionView, Session, TrainInfo};
 use trainplanner_core::{clock, entered_time, parse_clock, time_entry, Date as Day, Feed};
 use std::collections::HashSet;
 
@@ -73,6 +74,8 @@ const TRAINS_SHOWN: usize = 3;
 /// Live info is refreshed this often while today's options are on screen...
 const LIVE_EVERY: Duration = Duration::from_secs(120);
 /// ...for this long after planning, to save data when the app is left open.
+/// How often to ask for positions while a live train is tapped on the map.
+const PICKED_POSITIONS_SECS: u64 = 3;
 const LIVE_FOR: Duration = Duration::from_secs(60 * 60);
 /// Live delays older than this aren't used to plan.
 const LIVE_PLAN_FOR: Duration = Duration::from_secs(10 * 60);
@@ -126,7 +129,15 @@ struct App {
     /// The view the map's paths were last drawn for, and the live trains drawn then. While a
     /// finger moves the map, those paths are moved with a view box instead of drawn again.
     drawn: Option<View>,
-    drawn_trains: Vec<(f64, f64, bool)>,
+    /// The live trains on the map now, where each glides to, and the clock their glides go by.
+    drawn_trains: Vec<LiveTrain>,
+    motion: Motion,
+    motion_clock: Instant,
+    /// Whether trains were still gliding at the last frame, so the last frame gets drawn.
+    gliding: bool,
+    /// The live train tapped on the map, and what its card says.
+    picked_train: Option<String>,
+    train_info: Option<TrainInfo>,
     /// The options on screen, the date they're for and when they were planned.
     views: Vec<OptionView>,
     plan_date: Option<Day>,
@@ -152,6 +163,12 @@ struct App {
     pin_pick: Option<trainplanner_core::live::TrainPick>,
     /// When train positions alone were last asked for, for the map while you ride.
     positions_at: Option<Instant>,
+    /// A positions download is under way; after a failed one, ask less often until then.
+    positions_busy: bool,
+    positions_slow_until: Option<Instant>,
+    /// The last two times the tapped train's position was taken (epoch seconds), to show
+    /// how often it really changes.
+    picked_stamps: (u64, u64),
     map_pinned: bool,
     /// The legs whose stops are opened: (option name, or PIN for the pinned trip; leg).
     open_legs: HashSet<(String, usize)>,
@@ -290,8 +307,16 @@ pub fn run(data_dir: PathBuf, external_dir: Option<PathBuf>) -> Result<(), slint
         fit_pending: false,
         drawn: None,
         drawn_trains: Vec::new(),
+        motion: Motion::default(),
+        motion_clock: Instant::now(),
+        gliding: false,
+        picked_train: None,
+        train_info: None,
         pin_pick: None,
         positions_at: None,
+        positions_busy: false,
+        positions_slow_until: None,
+        picked_stamps: (0, 0),
         views: Vec::new(),
         plan_date: None,
         planned_at: None,
@@ -1096,8 +1121,9 @@ pub fn run(data_dir: PathBuf, external_dir: Option<PathBuf>) -> Result<(), slint
         let ui = weak.unwrap();
         {
             let mut g = a.lock().unwrap();
-            let Some(&(lat, lon, _)) = g.drawn_trains.iter().find(|t| t.2) else { return };
-            g.centre_pending = Some((LatLon::new(lat, lon), 3.0));
+            let now = g.motion_clock.elapsed().as_secs_f64();
+            let Some(at) = g.drawn_trains.iter().find(|t| t.own).and_then(|t| g.motion.at(&t.trip_id, now)) else { return };
+            g.centre_pending = Some((at, 3.0));
         }
         draw_map(&ui, &a);
     });
@@ -1115,11 +1141,19 @@ pub fn run(data_dir: PathBuf, external_dir: Option<PathBuf>) -> Result<(), slint
         let ui = weak.unwrap();
         {
             let mut g = a.lock().unwrap();
-            let hit = g.stops.as_ref().and_then(|ix| ix.at_point(&g.view, x as f64, y as f64, 26.0));
-            g.picked = hit;
+            // A train first: it sits over the stops.
+            let train = train_at(&g, x as f64, y as f64, 26.0);
+            if train != g.picked_train {
+                g.picked_stamps = (0, 0);
+                // Ask for its position straight away.
+                g.positions_at = Instant::now().checked_sub(Duration::from_secs(60));
+            }
+            g.picked_train = train.clone();
+            g.picked = if train.is_some() { None } else { g.stops.as_ref().and_then(|ix| ix.at_point(&g.view, x as f64, y as f64, 26.0)) };
         }
         show_finds(&ui, &a, Vec::new());
         show_stop(&ui, &a);
+        show_train(&ui, &a);
         draw_map(&ui, &a);
     });
     let weak = ui.as_weak();
@@ -1265,6 +1299,43 @@ pub fn run(data_dir: PathBuf, external_dir: Option<PathBuf>) -> Result<(), slint
     });
     let weak = ui.as_weak();
     let a = app.clone();
+    ui.on_train_closed(move || {
+        let ui = weak.unwrap();
+        a.lock().unwrap().picked_train = None;
+        show_train(&ui, &a);
+        refresh_me(&ui, &a);
+    });
+    // A stop picked on a tapped train's card: plan from the train's next stop to it, leaving
+    // when the train does, so the first option is that train.
+    let weak = ui.as_weak();
+    let a = app.clone();
+    ui.on_train_stop_picked(move |i| {
+        let ui = weak.unwrap();
+        let trip = {
+            let mut g = a.lock().unwrap();
+            let Some(info) = g.train_info.clone() else { return };
+            let (Some(first), Some(to)) = (info.stops.first(), usize::try_from(i).ok().and_then(|i| info.stops.get(i))) else { return };
+            if i == 0 {
+                return;
+            }
+            g.picked_train = None;
+            (first.1.clone(), to.1.clone(), first.2)
+        };
+        ui.set_from_text(trip.0.into());
+        ui.set_to_text(trip.1.into());
+        ui.set_time_text(clock(trip.2).into());
+        ui.set_day_offset(0);
+        refresh_date_label(&ui);
+        ui.set_arrive_by(false);
+        ui.set_from_matches(strings(vec![]));
+        ui.set_to_matches(strings(vec![]));
+        ui.set_pick_target(0);
+        show_train(&ui, &a);
+        ui.set_tab(0);
+        plan(&ui, &a);
+    });
+    let weak = ui.as_weak();
+    let a = app.clone();
     ui.on_use_stop(move |which| {
         let ui = weak.unwrap();
         let name = {
@@ -1303,7 +1374,20 @@ pub fn run(data_dir: PathBuf, external_dir: Option<PathBuf>) -> Result<(), slint
         });
     }
 
+    // Many times a second while the Map tab shows: live trains glide to their new positions.
+    let glide_timer = slint::Timer::default();
+    {
+        let weak = ui.as_weak();
+        let a = app.clone();
+        glide_timer.start(slint::TimerMode::Repeated, Duration::from_millis(80), move || {
+            if let Some(ui) = weak.upgrade() {
+                glide_tick(&ui, &a);
+            }
+        });
+    }
+
     let result = ui.run();
+    drop(glide_timer);
     drop(loc_timer);
     drop(ticker);
     result
@@ -1951,23 +2035,31 @@ fn draw_map(ui: &AppWindow, app: &Shared) {
         (Some(_), Some(_)) if g.map_pinned && g.current.as_ref().is_some_and(|c| c.date == today) => g.pin_pick.clone(),
         _ => None,
     };
-    let (trains, seen) = match (&pick, &g.live) {
-        (Some(p), Some(feed)) => (p.trains(feed), p.own_seen_at(feed)),
+    let (mut trains, seen) = match (&pick, &g.live) {
+        (Some(p), Some(feed)) => (p.live(feed), p.own_seen_at(feed)),
         _ => (Vec::new(), None),
     };
+    // Each train glides from where it's drawn to its newest position.
+    let glide_now = g.motion_clock.elapsed().as_secs_f64();
+    g.motion.update(trains.iter().map(|t| (t.trip_id.as_str(), LatLon::new(t.lat, t.lon))), glide_now);
+    if g.picked_train.as_ref().is_some_and(|id| !trains.iter().any(|t| &t.trip_id == id)) {
+        g.picked_train = None;
+        g.train_info = None;
+        ui.set_train_title("".into());
+    }
     let live_note = if trains.is_empty() {
         String::new()
     } else {
         // How old your train's position is: the feed only says where it was then.
         let age = seen.map(|s| (epoch_now() - s as i64).max(0));
         let at = g.positions_got.or(g.live_got).map(|t| now - t.elapsed().as_secs() as i32).unwrap_or(now);
-        let own = trains.iter().any(|t| t.2);
+        let own = trains.iter().any(|t| t.own);
         format!(
-            "Live trains at {}: {}grey dots are other trains on these lines.",
+            "Live at {}: {}grey ones are others on these lines. Triangles are trains, squares trams, pentagons buses, pointing the way they go. Tap one for its stops.",
             clock(at.max(0)),
             match age {
-                Some(a) if a >= 20 => format!("the blue dot is where your train was {} ago, ", if a < 120 { format!("{a} s") } else { format!("{} min", a / 60) }),
-                _ if own => "the blue dot is your train, ".to_string(),
+                Some(a) if a >= 20 => format!("blue is where your train was {} ago, ", if a < 120 { format!("{a} s") } else { format!("{} min", a / 60) }),
+                _ if own => "blue is your train, ".to_string(),
                 _ => String::new(),
             }
         )
@@ -1980,16 +2072,15 @@ fn draw_map(ui: &AppWindow, app: &Shared) {
     drop(g);
     set_me(ui, me, &view);
     ui.set_map_live(live_note.into());
-    let (network, lines, mut markers) = render(map.as_ref(), &extras, track.as_deref(), &view);
+    let (network, lines, markers) = render(map.as_ref(), &extras, track.as_deref(), &view);
     // Other trains under yours.
-    let mut trains = trains;
-    trains.sort_by_key(|t| t.2);
-    add_trains(&mut markers, &trains, &view);
-    ui.set_map_has_train(trains.iter().any(|t| t.2));
+    trains.sort_by_key(|t| t.own);
+    ui.set_map_has_train(trains.iter().any(|t| t.own));
     {
         let mut g = app.lock().unwrap();
         g.drawn = Some(view);
         g.drawn_trains = trains;
+        show_vehicles(ui, &g, &view);
     }
     ui.set_map_has_me(me.is_some());
     ui.set_map_vb_w(0.0);
@@ -2114,16 +2205,92 @@ fn dot_rows(stops: Option<&StopIndex>, view: &View, picked: Option<u32>) -> Vec<
     rows
 }
 
-/// Live train dots (yours on top) as map markers, for those on or near the screen.
-fn add_trains(markers: &mut Vec<MapMarker>, trains: &[(f64, f64, bool)], view: &View) {
-    for &(lat, lon, own) in trains {
-        let (x, y) = view.project(LatLon::new(lat, lon));
-        if x < -20.0 || y < -20.0 || x > view.width + 20.0 || y > view.height + 20.0 {
-            continue;
-        }
-        let role = if own { 4 } else { 5 };
-        markers.push(MapMarker { x: x as f32, y: y as f32, label: SharedString::new(), role, show_label: false, label_x: 0.0, label_y: 0.0 });
+/// Where each live train is drawn at `now` on the glide clock.
+fn train_spots(g: &App, now: f64) -> Vec<(&LiveTrain, LatLon)> {
+    g.drawn_trains.iter().filter_map(|t| g.motion.at(&t.trip_id, now).map(|at| (t, at))).collect()
+}
+
+/// The live train under the point (x, y) on the map, within `reach` pixels.
+fn train_at(g: &App, x: f64, y: f64, reach: f64) -> Option<String> {
+    let now = g.motion_clock.elapsed().as_secs_f64();
+    train_spots(g, now)
+        .into_iter()
+        .map(|(t, at)| {
+            let (tx, ty) = g.view.project(at);
+            (t, (tx - x).hypot(ty - y))
+        })
+        .filter(|(_, d)| *d <= reach)
+        .min_by(|a, b| a.1.total_cmp(&b.1))
+        .map(|(t, _)| t.trip_id.clone())
+}
+
+/// Live trains as shapes on the map (yours on top): a triangle for a train, a square for a
+/// tram and a pentagon for a bus, each pointing the way it's going.
+fn show_vehicles(ui: &AppWindow, g: &App, view: &View) {
+    let now = g.motion_clock.elapsed().as_secs_f64();
+    let rows: Vec<MapVehicle> = train_spots(g, now)
+        .into_iter()
+        .filter_map(|(t, at)| {
+            let (x, y) = view.project(at);
+            if x < -30.0 || y < -30.0 || x > view.width + 30.0 || y > view.height + 30.0 {
+                return None;
+            }
+            // Which way it has been seen moving, else which way the feed says it faces.
+            let heading = g.motion.heading(&t.trip_id).or(t.bearing.map(f64::from));
+            let size = if t.own { 1.3 } else { 1.0 };
+            Some(MapVehicle {
+                x: x as f32,
+                y: y as f32,
+                path: vehicle_path(t.mode, heading, size).into(),
+                own: t.own,
+                picked: g.picked_train.as_deref() == Some(t.trip_id.as_str()),
+            })
+        })
+        .collect();
+    ui.set_map_vehicles(ModelRc::new(VecModel::from(rows)));
+}
+
+/// The outline of a vehicle's shape in a 40 by 40 box with the vehicle at its centre,
+/// turned to `heading` (degrees clockwise from north; pointing up when not known).
+fn vehicle_path(mode: Mode, heading: Option<f64>, size: f64) -> String {
+    let mut shapes: Vec<Vec<(f64, f64)>> = match mode {
+        Mode::Train => vec![vec![(0.0, -11.0), (7.5, 7.0), (0.0, 3.5), (-7.5, 7.0)]],
+        Mode::Tram => vec![vec![(-6.5, -6.5), (6.5, -6.5), (6.5, 6.5), (-6.5, 6.5)]],
+        Mode::Bus => vec![(0..5).map(|k| (-90.0 + 72.0 * k as f64).to_radians()).map(|a| (7.5 * a.cos(), 7.5 * a.sin())).collect()],
+    };
+    // The square and the pentagon get a small arrowhead in front.
+    if mode != Mode::Train && heading.is_some() {
+        let base = if mode == Mode::Tram { -8.0 } else { -9.0 };
+        shapes.push(vec![(-4.5, base), (0.0, base - 5.5), (4.5, base)]);
     }
+    let (sin, cos) = heading.unwrap_or(0.0).to_radians().sin_cos();
+    let mut out = String::new();
+    for shape in shapes {
+        for (k, &(px, py)) in shape.iter().enumerate() {
+            let (px, py) = (px * size, py * size);
+            let (x, y) = (px * cos - py * sin + 20.0, px * sin + py * cos + 20.0);
+            out += &format!("{} {x:.1} {y:.1} ", if k == 0 { "M" } else { "L" });
+        }
+        out += "Z ";
+    }
+    out
+}
+
+/// Moves the live trains a step along their glides, while any are on the move and the map
+/// shows. Called many times a second.
+fn glide_tick(ui: &AppWindow, app: &Shared) {
+    let on_map = ui.get_tab() == 1 || ui.get_layout() == 2;
+    let mut g = app.lock().unwrap();
+    if !on_map || g.drawn.is_none() || g.drawn_trains.is_empty() {
+        return;
+    }
+    let moving = g.motion.moving(g.motion_clock.elapsed().as_secs_f64());
+    // One more frame once they stop, so each ends where the feed put it.
+    if moving || g.gliding {
+        let view = g.view;
+        show_vehicles(ui, &g, &view);
+    }
+    g.gliding = moving;
 }
 
 /// While a finger moves the map: shift and scale the paths drawn before with a view box and
@@ -2137,7 +2304,6 @@ fn move_map(ui: &AppWindow, app: &Shared, settle: &slint::Timer) {
                 drawn,
                 g.view,
                 shown_map(&g),
-                g.drawn_trains.clone(),
                 map_extras(&g),
                 g.stops.clone(),
                 g.picked,
@@ -2146,7 +2312,7 @@ fn move_map(ui: &AppWindow, app: &Shared, settle: &slint::Timer) {
             _ => None,
         }
     };
-    let Some((drawn, view, map, trains, extras, stops, picked, me)) = quick else {
+    let Some((drawn, view, map, extras, stops, picked, me)) = quick else {
         draw_map(ui, app);
         return;
     };
@@ -2155,9 +2321,9 @@ fn move_map(ui: &AppWindow, app: &Shared, settle: &slint::Timer) {
     ui.set_map_vb_y(by as f32);
     ui.set_map_vb_h(bh as f32);
     ui.set_map_vb_w(bw as f32);
-    let mut markers = place_markers(map.as_ref(), &extras, &view);
-    add_trains(&mut markers, &trains, &view);
+    let markers = place_markers(map.as_ref(), &extras, &view);
     ui.set_map_markers(ModelRc::new(VecModel::from(markers)));
+    show_vehicles(ui, &app.lock().unwrap(), &view);
     ui.set_map_dots(ModelRc::new(VecModel::from(dot_rows(stops.as_deref(), &view, picked))));
     ui.set_map_scale(scale_text(&view).into());
     set_me(ui, me, &view);
@@ -2303,6 +2469,48 @@ fn show_stop(ui: &AppWindow, app: &Shared) {
     }
     ui.set_stop_name(stop.name.into());
     ui.set_stop_detail(detail.into());
+}
+
+/// The card for the live train tapped on the map: what it is, how it's running, and its
+/// stops left, any of which plans a trip on it.
+fn show_train(ui: &AppWindow, app: &Shared) {
+    let mut guard = app.lock().unwrap();
+    let g = &mut *guard;
+    let (today, now) = local_now();
+    let info = g.picked_train.clone().and_then(|id| {
+        let mut info = g.session.train_info(today, &id, now, g.live.as_ref())?;
+        if g.drawn_trains.iter().any(|t| t.trip_id == id && t.own) {
+            info.detail = format!("Your train. {}", info.detail);
+        }
+        // How fresh its position is, and how often the feed has been moving it.
+        let seen = g.live.as_ref().and_then(|f| f.vehicles.iter().find(|v| v.trip_id == id)).map(|v| v.timestamp).filter(|&t| t > 0);
+        if let Some(t) = seen {
+            let age = (epoch_now() - t as i64).max(0);
+            info.detail += &format!(". Position from {age} s ago");
+            let (a, b) = g.picked_stamps;
+            if a > 0 && b > a {
+                info.detail += &format!(", new about every {} s", b - a);
+            }
+        }
+        Some(info)
+    });
+    if g.picked_train.is_some() && info.is_none() {
+        // A train the timetable doesn't know: say what little the feed does.
+        ui.set_train_title("Live train".into());
+        ui.set_train_detail("It isn't in the timetable loaded on this phone, so its stops aren't known.".into());
+        ui.set_train_stops(ModelRc::new(VecModel::from(Vec::<TrainStop>::new())));
+        g.train_info = None;
+        return;
+    }
+    let rows: Vec<TrainStop> = info
+        .iter()
+        .flat_map(|i| i.stops.iter())
+        .map(|s| TrainStop { name: s.0.clone().into(), time: clock(s.2).into() })
+        .collect();
+    ui.set_train_title(info.as_ref().map(|i| i.title.clone()).unwrap_or_default().into());
+    ui.set_train_detail(info.as_ref().map(|i| i.detail.clone()).unwrap_or_default().into());
+    ui.set_train_stops(ModelRc::new(VecModel::from(rows)));
+    g.train_info = info;
 }
 
 /// What a line under the map's search box stands for.
@@ -2632,14 +2840,20 @@ fn location_tick(ui: &AppWindow, app: &Shared) {
         }
         return;
     }
-    // Trains on the map move: ask for their positions every 20 s while they show.
+    // Trains on the map move: ask for their positions every 20 s while they show, and as
+    // often as the feed allows while one is tapped. The feed takes 24 calls a minute for
+    // metro trains, shared with delays and alerts, so every 3 s leaves room for those.
+    let fast = g.picked_train.is_some() && g.positions_slow_until.is_none_or(|t| Instant::now() >= t);
+    let every = Duration::from_secs(if fast { PICKED_POSITIONS_SECS } else { 20 });
     let positions_due = !g.live_key.is_empty()
         && !g.live_busy
+        && !g.positions_busy
         && !g.drawn_trains.is_empty()
         && g.live_got.is_some_and(|t| t.elapsed() < LIVE_FOR)
-        && g.positions_at.or(g.live_at).is_none_or(|t| t.elapsed() >= Duration::from_secs(20));
+        && g.positions_at.or(g.live_at).is_none_or(|t| t.elapsed() >= every);
     if positions_due {
         g.positions_at = Some(Instant::now());
+        g.positions_busy = true;
         let key = g.live_key.clone();
         let weak = ui.as_weak();
         let a = app.clone();
@@ -2647,15 +2861,29 @@ fn location_tick(ui: &AppWindow, app: &Shared) {
             let got = download_positions(&key);
             let _ = weak.upgrade_in_event_loop(move |ui| match got {
                 Ok(vehicles) => {
-                    {
+                    let picked = {
                         let mut g = a.lock().unwrap();
+                        g.positions_busy = false;
+                        let stamp = g.picked_train.as_ref().and_then(|id| vehicles.iter().find(|v| &v.trip_id == id)).map(|v| v.timestamp);
+                        if let Some(t) = stamp.filter(|&t| t > 0 && t != g.picked_stamps.1) {
+                            g.picked_stamps = (g.picked_stamps.1, t);
+                        }
                         let Some(feed) = g.live.as_mut() else { return };
                         feed.vehicles = vehicles;
                         g.positions_got = Some(Instant::now());
-                    }
+                        g.picked_train.is_some()
+                    };
                     draw_map(&ui, &a);
+                    if picked {
+                        show_train(&ui, &a);
+                    }
                 }
-                Err(e) => log::warn!("train positions: {e}"),
+                Err(e) => {
+                    log::warn!("train positions: {e}");
+                    let mut g = a.lock().unwrap();
+                    g.positions_busy = false;
+                    g.positions_slow_until = Some(Instant::now() + Duration::from_secs(60));
+                }
             });
         });
     }
@@ -2716,12 +2944,11 @@ fn refresh_me(ui: &AppWindow, app: &Shared) {
     }
     let view = g.view;
     let map = shown_map(&g);
-    let trains = g.drawn_trains.clone();
     let extras = map_extras(&g);
     let me = g.me.map(|p| (p, g.me_acc));
+    show_vehicles(ui, &g, &view);
     drop(g);
-    let mut markers = place_markers(map.as_ref(), &extras, &view);
-    add_trains(&mut markers, &trains, &view);
+    let markers = place_markers(map.as_ref(), &extras, &view);
     ui.set_map_markers(ModelRc::new(VecModel::from(markers)));
     set_me(ui, me, &view);
 }

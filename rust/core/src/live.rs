@@ -2,6 +2,7 @@
 //! feeds, and what they mean for a planned trip. The feeds are Protocol Buffers; the few
 //! fields used here are read by a small decoder, so the core needs no extra crates.
 
+use crate::gtfs::Mode;
 use crate::timetable::{Connection, Journey, Leg, Timetable};
 use crate::{clock, Seconds};
 use std::collections::{HashMap, HashSet};
@@ -310,7 +311,20 @@ pub fn journey_live_with(j: &Journey, tt: &Timetable, feed: &LiveFeed, times_are
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct TrainPick {
     own: HashSet<String>,
-    routes: HashSet<String>,
+    /// Route ids of the journey's lines, and what runs on each.
+    routes: HashMap<String, Mode>,
+}
+
+/// A live vehicle to draw: which trip it runs, where it is, whether you ride it, what it is
+/// and which way it faces (degrees clockwise from north, if the feed says).
+#[derive(Clone, Debug, PartialEq)]
+pub struct LiveTrain {
+    pub trip_id: String,
+    pub lat: f64,
+    pub lon: f64,
+    pub own: bool,
+    pub mode: Mode,
+    pub bearing: Option<f32>,
 }
 
 impl TrainPick {
@@ -323,22 +337,33 @@ impl TrainPick {
                 lines.extend(tt.ride_segments(l).iter().map(|s| s.0));
             }
         }
-        let routes = tt.route_line.iter().filter(|(_, l)| lines.contains(l)).map(|(r, _)| r.clone()).collect();
+        let routes = tt.route_line.iter().filter(|(_, l)| lines.contains(l)).map(|(r, &l)| (r.clone(), tt.line_mode(l))).collect();
         TrainPick { own, routes }
     }
 
     /// (lat, lon, whether it's one you ride on) for each of the feed's trains to show.
     pub fn trains(&self, feed: &LiveFeed) -> Vec<(f64, f64, bool)> {
+        self.live(feed).into_iter().map(|t| (t.lat, t.lon, t.own)).collect()
+    }
+
+    /// The feed's vehicles to show: those you ride on and others on the same lines.
+    pub fn live(&self, feed: &LiveFeed) -> Vec<LiveTrain> {
         feed.vehicles
             .iter()
             .filter_map(|v| {
-                if self.own.contains(&v.trip_id) {
-                    Some((v.lat, v.lon, true))
-                } else if self.routes.contains(&v.route_id) {
-                    Some((v.lat, v.lon, false))
-                } else {
-                    None
+                let own = self.own.contains(&v.trip_id);
+                let mode = self.routes.get(&v.route_id).copied();
+                if !own && mode.is_none() {
+                    return None;
                 }
+                Some(LiveTrain {
+                    trip_id: v.trip_id.clone(),
+                    lat: v.lat,
+                    lon: v.lon,
+                    own,
+                    mode: mode.unwrap_or_default(),
+                    bearing: v.bearing,
+                })
             })
             .collect()
     }

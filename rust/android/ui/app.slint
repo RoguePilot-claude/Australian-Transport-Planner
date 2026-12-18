@@ -132,6 +132,22 @@ export struct MapMarker {
     label-y: length,
 }
 
+// A live train, tram or bus on the map: its outline (in a 40 by 40 box around (x, y)),
+// whether you ride it and whether it was tapped.
+export struct MapVehicle {
+    x: length,
+    y: length,
+    path: string,
+    own: bool,
+    picked: bool,
+}
+
+// A stop a tapped train has still to make, and when it gets there.
+export struct TrainStop {
+    name: string,
+    time: string,
+}
+
 // A street map tile and where it goes. Part of a bigger tile (cx, cy, cs: the square of its
 // pixels to show) stands in while a closer one is fetched.
 export struct MapTile {
@@ -320,6 +336,7 @@ component JourneyMap inherits Rectangle {
     in property <[MapMarker]> markers;
     in property <[MapTile]> tiles;
     in property <[MapDot]> dots;
+    in property <[MapVehicle]> vehicles;
     // "© OpenStreetMap contributors" while the street map shows.
     in property <string> credit;
     // Where you are: the dot's centre and the circle of how far off it may be (0 = none).
@@ -440,9 +457,9 @@ component JourneyMap inherits Rectangle {
         border-color: d.picked ? #202124 : #ffffff;
         border-width: d.picked ? 3px : 1.5px;
     }
-    // Roles: 0 start, 1 end, 2 change, 3 stop on the way, 4 your train (live), 5 another
-    // train on the same lines (live), 6 you, 7 a place found by the search, 8 the stop
-    // tapped (its name only; the stop's own dot is drawn above).
+    // Roles: 0 start, 1 end, 2 change, 3 stop on the way, 6 you, 7 a place found by the
+    // search, 8 the stop tapped (its name only; the stop's own dot is drawn above). Live
+    // trains are drawn after these, as shapes.
     for m in root.markers: Rectangle {
         visible: m.role != 8;
         property <length> r: m.role == 3 ? 3.5px : m.role == 5 ? 4.5px : m.role == 2 || m.role == 4 || m.role == 6 ? 7px : 8px;
@@ -452,6 +469,16 @@ component JourneyMap inherits Rectangle {
         background: m.role == 0 ? #1b5e20 : m.role == 1 ? #b71c1c : m.role == 4 ? #1565c0 : m.role == 5 ? #5f6368 : m.role == 6 ? #1a73e8 : m.role == 7 ? #6a1b9a : #ffffff;
         border-color: m.role >= 4 ? #ffffff : #202124;
         border-width: m.role == 2 || m.role == 4 ? 2.5px : m.role == 6 ? 3px : 1px;
+    }
+    for v in root.vehicles: Path {
+        x: v.x - 20px; y: v.y - 20px;
+        width: 40px; height: 40px;
+        viewbox-x: 0; viewbox-y: 0;
+        viewbox-width: 40; viewbox-height: 40;
+        commands: v.path;
+        fill: v.own ? #1565c0 : #455a64;
+        stroke: v.picked ? #ffab00 : #ffffff;
+        stroke-width: v.picked ? 3px : 1.5px;
     }
     for m in root.markers: Rectangle {
         visible: m.show-label;
@@ -981,6 +1008,11 @@ export component AppWindow inherits Window {
     in property <string> map-live;
     in property <[MapTile]> map-tiles;
     in property <[MapDot]> map-dots;
+    in property <[MapVehicle]> map-vehicles;
+    // The card of the live train tapped on the map; no title means none.
+    in property <string> train-title;
+    in property <string> train-detail;
+    in property <[TrainStop]> train-stops;
     in property <string> map-credit;
     // Under the search box: stops and places found, and a line such as "Tap a stop...".
     in-out property <string> search-text;
@@ -1097,6 +1129,9 @@ export component AppWindow inherits Window {
     // The stop nearest to you for From (1) or To (2), suggested on the map.
     callback nearest-stop(int);
     callback stop-closed();
+    callback train-closed();
+    // A stop on the tapped train's card: plan a trip on that train to it.
+    callback train-stop-picked(int);
     // Use the tapped stop as From (1) or To (2).
     callback use-stop(int);
     callback toggle-favourite();
@@ -1193,6 +1228,10 @@ export component AppWindow inherits Window {
         }
         if root.tab == 1 && root.map-finds.length > 0 {
             root.clear-finds();
+            return true;
+        }
+        if root.tab == 1 && root.train-title != "" {
+            root.train-closed();
             return true;
         }
         if root.tab == 1 && root.stop-name != "" {
@@ -1768,6 +1807,7 @@ export component AppWindow inherits Window {
                 markers: root.map-markers;
                 tiles: root.map-tiles;
                 dots: root.map-dots;
+                vehicles: root.map-vehicles;
                 credit: root.map-credit;
                 me-x: root.map-me-x;
                 me-y: root.map-me-y;
@@ -1789,6 +1829,52 @@ export component AppWindow inherits Window {
                 me => { root.map-me(); }
                 train => { root.map-train(); }
                 tapped(x, y) => { root.map-tapped(x, y); }
+            }
+            if root.train-title != "": Card {
+                VerticalLayout {
+                    padding: 12px;
+                    spacing: 6px;
+                    HorizontalLayout {
+                        spacing: 8px;
+                        VerticalLayout {
+                            horizontal-stretch: 1;
+                            alignment: center;
+                            Text { text: root.train-title; font-weight: 600; wrap: word-wrap; color: Palette.foreground; }
+                            Text { text: root.train-detail; font-size: 12px; wrap: word-wrap; color: Palette.foreground.with-alpha(0.75); }
+                        }
+                        VerticalLayout {
+                            alignment: center;
+                            Button { text: "Close"; clicked => { root.train-closed(); } }
+                        }
+                    }
+                    if root.train-stops.length > 1: Text {
+                        text: "Tap a stop to plan a trip on it from " + root.train-stops[0].name + ".";
+                        font-size: 12px;
+                        wrap: word-wrap;
+                        color: Palette.foreground.with-alpha(0.75);
+                    }
+                    if root.train-stops.length > 1: ScrollView {
+                        height: min(160px, root.train-stops.length * 34px);
+                        VerticalLayout {
+                            for s[i] in root.train-stops: TouchArea {
+                                height: 34px;
+                                enabled: i > 0;
+                                clicked => { root.train-stop-picked(i); }
+                                HorizontalLayout {
+                                    spacing: 8px;
+                                    Text {
+                                        horizontal-stretch: 1;
+                                        text: i == 0 ? s.name + " (next)" : s.name;
+                                        vertical-alignment: center;
+                                        overflow: elide;
+                                        color: i == 0 ? Palette.foreground.with-alpha(0.6) : #1565c0;
+                                    }
+                                    Text { text: s.time; vertical-alignment: center; color: Palette.foreground.with-alpha(0.75); }
+                                }
+                            }
+                        }
+                    }
+                }
             }
             if root.stop-name != "": Card {
                 VerticalLayout {

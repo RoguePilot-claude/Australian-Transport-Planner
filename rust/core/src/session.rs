@@ -3,7 +3,7 @@
 //! onto Slint; tests drive them directly.
 
 use crate::links::WalkingLink;
-use crate::live::{journey_live_with, trains_for, with_live, LiveFeed, LiveLevel, TrainPick};
+use crate::live::{journey_live_with, realtime_trip_ids, trains_for, with_live, LiveFeed, LiveLevel, TrainPick};
 use crate::map::{journey_map, JourneyMap, TrackShapes};
 use crate::planner::Planner;
 use crate::settings::{self, Settings};
@@ -76,6 +76,18 @@ pub struct OptionView {
     pub train: usize,
     pub first_of_train: bool,
     pub others: usize,
+}
+
+/// What the map says about a live train that was tapped.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TrainInfo {
+    /// Such as "Upfield train to Upfield".
+    pub title: String,
+    /// How it's running and its next stop.
+    pub detail: String,
+    /// The stops it has still to make, first the next one: the name to show, the exact name
+    /// to plan with, and when it leaves (arrives, for the last).
+    pub stops: Vec<(String, String, Seconds)>,
 }
 
 #[derive(Clone)]
@@ -674,6 +686,45 @@ impl Session {
         trains_for(j, tt, feed).into_iter().map(|(v, own)| (v.lat, v.lon, own)).collect()
     }
 
+    /// About the live train running trip `trip_id` (an id from the positions feed) on
+    /// `date`, as of `now`: what it is, how it's running and the stops it has left to make.
+    pub fn train_info(&mut self, date: Date, trip_id: &str, now: Seconds, feed: Option<&LiveFeed>) -> Option<TrainInfo> {
+        self.ensure(date)?;
+        let (tt, _) = self.plan_tt(date)?;
+        let t = tt.trips.iter().position(|t| realtime_trip_ids(&t.gtfs_id).contains(&trip_id))?;
+        let trip = &tt.trips[t];
+        let rides: Vec<_> = tt.trip_connections[t].iter().map(|&i| tt.connections[i as usize]).collect();
+        let last = *rides.last()?;
+        // Each stop still to leave, then the last stop if it's still to come.
+        let mut stops: Vec<(u32, Seconds)> = Vec::new();
+        for c in rides.iter().filter(|c| c.departure >= now) {
+            if stops.last().is_none_or(|s| s.0 != c.from) {
+                stops.push((c.from, c.departure));
+            }
+        }
+        if last.arrival >= now {
+            stops.push((last.to, last.arrival));
+        }
+        let line = rides.iter().find(|c| c.arrival >= now).unwrap_or(&last).line;
+        let at = stops.first().map_or(last.arrival, |s| s.1);
+        let headsign = trip.parts.iter().rev().find(|p| p.0 <= at).map_or(trip.headsign.as_str(), |p| p.1.as_str());
+        let kind = vehicle_name(tt.line_name(line));
+        let title = if headsign.is_empty() { kind } else { format!("{kind} to {}", timetable::display_name(headsign)) };
+        let name = |s: u32| timetable::display_name(&tt.stations[s as usize].name);
+        let mut detail = Vec::new();
+        match feed.and_then(|f| f.delays.get(trip_id)).and_then(|d| d.next) {
+            Some(d) if d >= 60 => detail.push(format!("Running {} min late", (d + 30) / 60)),
+            Some(d) if d <= -60 => detail.push(format!("Running {} min early", (30 - d) / 60)),
+            Some(_) => detail.push("Running on time".to_string()),
+            None => {}
+        }
+        match stops.first() {
+            None => detail.push(format!("Its run ended at {}", name(last.to))),
+            Some(&(s, time)) => detail.push(format!("Next stop {} at {}", name(s), clock(time))),
+        }
+        Some(TrainInfo { title, detail: detail.join(". "), stops: stops.into_iter().map(|(s, time)| (name(s), tt.stations[s as usize].name.clone(), time)).collect() })
+    }
+
     /// Lays live news over the options of the last plan (same order as [Session::plan]
     /// returned them). Clears it when `feed` is None.
     pub fn apply_live(&mut self, views: &mut [OptionView], feed: Option<&LiveFeed>) {
@@ -871,6 +922,29 @@ pub(crate) mod tests {
             transfers: vec![Transfer { from_stop: 1, to_stop: 1, kind: 4, min_seconds: None, from_trip: Some(0), to_trip: Some(1) }],
             shapes: vec![],
         }
+    }
+
+    #[test]
+    fn a_tapped_train_says_where_it_goes_and_its_stops_left() {
+        let mut s = Session::default();
+        s.set_feed(Arc::new(feed()));
+        let d = Date::from_ymd(2026, 12, 14);
+        let hm = |h: i32, m: i32| h * 3600 + m * 60;
+        // The Cranbourne train runs on as the Sunbury one; either id finds it.
+        let i = s.train_info(d, "c1", hm(8, 10), None).unwrap();
+        assert!(i.title.contains(" to "), "{}", i.title);
+        assert_eq!(i.stops.iter().map(|s| s.0.as_str()).collect::<Vec<_>>(), ["Town Hall", "Arden"]);
+        assert_eq!(i.stops[0].2, hm(8, 30));
+        assert_eq!(s.resolve(d, &i.stops[0].1).as_deref(), Some("Town Hall"));
+        assert!(i.detail.contains("Next stop Town Hall at"), "{}", i.detail);
+        assert!(s.train_info(d, "s1", hm(8, 10), None).is_some());
+        let mut live = LiveFeed::default();
+        live.delays.insert("u1".into(), crate::live::TripDelay { next: Some(180), ..Default::default() });
+        let u = s.train_info(d, "u1", hm(8, 50), Some(&live)).unwrap();
+        assert_eq!(u.title, "Upfield train to Upfield");
+        assert!(u.detail.starts_with("Running 3 min late"), "{}", u.detail);
+        assert_eq!(u.stops.len(), 2);
+        assert!(s.train_info(d, "nope", hm(8, 50), None).is_none());
     }
 
     #[test]
