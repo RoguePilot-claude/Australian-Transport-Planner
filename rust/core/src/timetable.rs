@@ -803,7 +803,9 @@ pub fn build_with(feed: &Feed, date: Date, links: &[WalkingLink], modes: &[Mode]
 
     let mut footpaths = Vec::new();
     let mut min_change: HashMap<u32, Seconds> = HashMap::new();
-    for tr in &feed.transfers {
+    // Station-wide rows only: one for two given trips, or one saying a transfer is not
+    // possible (3) or in-seat (4, 5), says nothing about changing between other trains.
+    for tr in feed.transfers.iter().filter(|t| t.from_trip.is_none() && t.to_trip.is_none() && t.kind <= 2) {
         let a = index_of(tr.from_stop, &mut stations);
         let b = index_of(tr.to_stop, &mut stations);
         let Some(secs) = tr.min_seconds else { continue };
@@ -933,5 +935,32 @@ T1,A,08:00:00,08:00:00,1\nT1,C,08:05:00,08:05:00,2\nT2,B,08:10:00,08:10:00,1\nT2
         let tt = Timetable::new(st, vec![], vec![], vec![], &[(0, 1, 60), (1, 0, 300)], None);
         assert_eq!(tt.walk_seconds(0, 1), Some(60));
         assert_eq!(tt.walk_seconds(1, 0), Some(300));
+    }
+
+    /// Only a station-wide transfer row sets a station's change time. A row for two given
+    /// trips, or one saying a transfer is not possible, says nothing about other trains.
+    #[test]
+    fn only_station_wide_transfers_set_the_change_time() {
+        let feed = Feed::read_zip(Cursor::new(zip_of(&[
+            ("stops.txt", "stop_id,stop_name,stop_lat,stop_lon\nA,Alpha,-37.900,145.000\nB,Beta,-37.950,145.000\n"),
+            ("routes.txt", "route_id,route_short_name,route_long_name,route_type\nR1,One,One Line,2\n"),
+            ("trips.txt", "route_id,service_id,trip_id\nR1,S,T1\nR1,S,T2\n"),
+            (
+                "stop_times.txt",
+                "trip_id,stop_id,arrival_time,departure_time,stop_sequence\n\
+T1,A,08:00:00,08:00:00,1\nT1,B,08:10:00,08:10:00,2\nT2,B,08:20:00,08:20:00,1\nT2,A,08:30:00,08:30:00,2\n",
+            ),
+            ("calendar.txt", "service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday,start_date,end_date\nS,1,1,1,1,1,1,1,20261201,20261231\n"),
+            (
+                "transfers.txt",
+                "from_stop_id,to_stop_id,transfer_type,min_transfer_time,from_trip_id,to_trip_id\n\
+B,B,2,600,T1,T2\nA,A,3,900,,\nB,B,2,240,,\n",
+            ),
+        ])))
+        .unwrap();
+        let tt = build(&feed, Date::from_ymd(2026, 12, 14), &[]).timetable;
+        let id = |n: &str| tt.station_by_name(n).unwrap() as usize;
+        assert_eq!(tt.min_change[id("Alpha")], DEFAULT_MIN_CHANGE, "not-possible row");
+        assert_eq!(tt.min_change[id("Beta")], 240, "trip-to-trip row");
     }
 }
