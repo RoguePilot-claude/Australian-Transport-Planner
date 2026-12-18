@@ -277,7 +277,7 @@ impl<'a> Planner<'a> {
         }
         let origin_lines = tt.lines_without_changing_from(origin);
         for &s in &from_origin {
-            for line in tt.lines_at(s) {
+            for &line in tt.lines_at(s) {
                 // Replacement buses run instead of trains; the router still uses them. Trams
                 // and buses are found by the changes above.
                 let name = tt.line_name(line);

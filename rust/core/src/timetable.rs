@@ -433,14 +433,15 @@ impl Timetable {
         self.footpaths_from[from as usize].iter().find(|f| f.to == to).map(|f| f.seconds)
     }
 
-    pub fn trips_serving(&self, station: u32) -> BTreeSet<u32> {
-        self.station_trips[station as usize].iter().copied().collect()
+    /// Trips that stop at `station`, in order.
+    pub fn trips_serving(&self, station: u32) -> &[u32] {
+        &self.station_trips[station as usize]
     }
 
     /// Stations served by at least one trip that also serves `station`.
     pub fn stations_sharing_a_trip_with(&self, station: u32) -> BTreeSet<u32> {
         let mut out = BTreeSet::new();
-        for t in self.trips_serving(station) {
+        for &t in self.trips_serving(station) {
             for &ci in &self.trip_connections[t as usize] {
                 let c = &self.connections[ci as usize];
                 out.insert(c.from);
@@ -450,16 +451,16 @@ impl Timetable {
         out
     }
 
-    /// Lines whose trains leave `station`.
-    pub fn lines_at(&self, station: u32) -> BTreeSet<u16> {
-        self.station_lines[station as usize].iter().copied().collect()
+    /// Lines whose trains leave `station`, in order.
+    pub fn lines_at(&self, station: u32) -> &[u16] {
+        &self.station_lines[station as usize]
     }
 
     /// Every line you can be on without changing after boarding at `station`, including the
     /// line a train turns into further along (Cranbourne carrying on as Sunbury).
     pub fn lines_without_changing_from(&self, station: u32) -> BTreeSet<u16> {
         let mut out = BTreeSet::new();
-        for t in self.trips_serving(station) {
+        for &t in self.trips_serving(station) {
             for &ci in &self.trip_connections[t as usize] {
                 out.insert(self.connections[ci as usize].line);
             }
@@ -474,7 +475,6 @@ impl Timetable {
         t.parts.iter().rev().find(|p| p.0 <= start).map(|p| p.1.as_str()).unwrap_or(&t.headsign)
     }
 
-    /// The lines a ride is on, in order, each with the station where that part starts.
     /// The stops a ride passes between where it's boarded and left, with when it gets to
     /// each (arrival time).
     pub fn stops_between(&self, ride: &Leg) -> Vec<(u32, Seconds)> {
@@ -487,6 +487,7 @@ impl Timetable {
             .collect()
     }
 
+    /// The lines a ride is on, in order, each with the station where that part starts.
     pub fn ride_segments(&self, ride: &Leg) -> Vec<(u16, u32)> {
         let Leg::Ride { trip, start, end, from, .. } = *ride else { return Vec::new() };
         let mut out: Vec<(u16, u32)> = Vec::new();
@@ -619,16 +620,26 @@ pub struct TimetableBuild {
     pub warnings: Vec<String>,
 }
 
+/// A station's place in metres east and north, flat around Melbourne: near enough for
+/// walks of a few hundred metres.
+fn xy(s: &Station) -> (f64, f64) {
+    const M_PER_DEG_LAT: f64 = 111_320.0;
+    let m_per_deg_lon = M_PER_DEG_LAT * (-37.8f64).to_radians().cos();
+    (s.lon * m_per_deg_lon, s.lat * M_PER_DEG_LAT)
+}
+
+/// Metres between two places from [xy].
+fn apart(p: (f64, f64), q: (f64, f64)) -> f64 {
+    ((p.0 - q.0).powi(2) + (p.1 - q.1).powi(2)).sqrt()
+}
+
 /// Walks between a tram or bus stop and every served stop or station within
 /// [WALK_RADIUS_METRES], at most [MAX_WALKS_PER_STOP] from each, the nearest first. Walks
 /// between two train stations come from transfers.txt, the walking links and
 /// [nearby_station_walks].
 /// `served` is (any service stops there, a train does) for each station.
 fn nearby_walks(stations: &[Station], served: &[(bool, bool)]) -> Vec<(u32, u32, Seconds)> {
-    const M_PER_DEG_LAT: f64 = 111_320.0;
-    let m_per_deg_lon = M_PER_DEG_LAT * (-37.8f64).to_radians().cos();
     let r = WALK_RADIUS_METRES;
-    let xy = |s: &Station| (s.lon * m_per_deg_lon, s.lat * M_PER_DEG_LAT);
     let cell = |(x, y): (f64, f64)| ((x / r).floor() as i64, (y / r).floor() as i64);
     let mut grid: HashMap<(i64, i64), Vec<u32>> = HashMap::new();
     let usable = |i: usize| served[i].0 && stations[i].has_position();
@@ -652,8 +663,7 @@ fn nearby_walks(stations: &[Station], served: &[(bool, bool)]) -> Vec<(u32, u32,
                     if j as usize == i {
                         continue;
                     }
-                    let q = xy(&stations[j as usize]);
-                    let d = ((p.0 - q.0).powi(2) + (p.1 - q.1).powi(2)).sqrt();
+                    let d = apart(p, xy(&stations[j as usize]));
                     if d <= r {
                         near.push((d, j));
                     }
@@ -673,17 +683,13 @@ fn nearby_walks(stations: &[Station], served: &[(bool, bool)]) -> Vec<(u32, u32,
 /// platform and onto the other. The feed's own walks and the walking links are better
 /// figures, so the caller keeps these only for pairs that have neither.
 fn nearby_station_walks(stations: &[Station], served: &[(bool, bool)]) -> Vec<(u32, u32, Seconds)> {
-    const M_PER_DEG_LAT: f64 = 111_320.0;
     const PLATFORMS_S: Seconds = 120;
-    let m_per_deg_lon = M_PER_DEG_LAT * (-37.8f64).to_radians().cos();
-    let xy = |s: &Station| (s.lon * m_per_deg_lon, s.lat * M_PER_DEG_LAT);
     let trains: Vec<u32> = (0..stations.len()).filter(|&i| served[i].1 && stations[i].has_position()).map(|i| i as u32).collect();
     let mut out = Vec::new();
     for (k, &a) in trains.iter().enumerate() {
         let p = xy(&stations[a as usize]);
         for &b in &trains[k + 1..] {
-            let q = xy(&stations[b as usize]);
-            let d = ((p.0 - q.0).powi(2) + (p.1 - q.1).powi(2)).sqrt();
+            let d = apart(p, xy(&stations[b as usize]));
             if d <= WALK_RADIUS_METRES {
                 out.push((a, b, walk_seconds_for(d) + PLATFORMS_S));
             }
@@ -822,7 +828,7 @@ pub fn build_with(feed: &Feed, date: Date, links: &[WalkingLink], modes: &[Mode]
             // (from stop time, to stop time, line)
             let mut hops = Vec::new();
             let mut parts = Vec::new();
-            let mut prev_last = None;
+            let mut prev_last: Option<crate::gtfs::StopTime> = None;
             for &part in &chain {
                 let times = &feed.stop_times[part as usize];
                 if times.is_empty() {
@@ -831,7 +837,6 @@ pub fn build_with(feed: &Feed, date: Date, links: &[WalkingLink], modes: &[Mode]
                 let line = route_line[feed.trips[part as usize].route as usize];
                 parts.push((times[0].departure + offset, feed.trips[part as usize].headsign.clone()));
                 if let Some(p) = prev_last {
-                    let p: crate::gtfs::StopTime = p;
                     if feed.station_of(p.stop) != feed.station_of(times[0].stop) {
                         hops.push((p, times[0], line));
                     }

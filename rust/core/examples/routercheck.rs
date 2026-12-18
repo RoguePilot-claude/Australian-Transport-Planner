@@ -132,7 +132,7 @@ fn main() {
         for _ in 0..4000 {
             let (o, d) = (rnd(n) as u32, rnd(n) as u32);
             let t = (4 * 3600 + rnd(21 * 3600)) as i32;
-            let line = if rnd(5) == 0 { tt.lines_at(o).into_iter().next() } else { None };
+            let line = if rnd(5) == 0 { tt.lines_at(o).first().copied() } else { None };
             if o == d {
                 continue;
             }
