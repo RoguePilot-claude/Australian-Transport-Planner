@@ -14,7 +14,6 @@
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use trainplanner_core::favourites::{self, Favourite};
@@ -138,6 +137,10 @@ struct App {
     gliding: bool,
     /// The live train tapped on the map, and what its card says.
     picked_train: Option<String>,
+    /// The live train the map keeps in the middle, until the map is dragged.
+    follow: Option<String>,
+    /// Of the trains you ride, the one you're on or boarding next, as last drawn.
+    my_train: Option<String>,
     train_info: Option<TrainInfo>,
     /// The options on screen, the date they're for and when they were planned.
     views: Vec<OptionView>,
@@ -312,6 +315,8 @@ pub fn run(data_dir: PathBuf, external_dir: Option<PathBuf>) -> Result<(), slint
         motion_clock: Instant::now(),
         gliding: false,
         picked_train: None,
+        follow: None,
+        my_train: None,
         train_info: None,
         pin_pick: None,
         positions_at: None,
@@ -1109,6 +1114,8 @@ fn wire_map_view(ui: &AppWindow, app: &Shared) {
                         g.view.pan(0.0, (h - 40.0) - y);
                     }
                 }
+                // And a followed train in the middle of what's left.
+                keep_followed_in_middle(&mut g);
             }
         }
         draw_map(&ui, &a);
@@ -1117,16 +1124,17 @@ fn wire_map_view(ui: &AppWindow, app: &Shared) {
     let a = app.clone();
     // Dragging and pinching move the map drawn before; it is drawn again, sharp and filled
     // in to the edges, once the fingers have been still for a moment.
-    let settle = Rc::new(slint::Timer::default());
-    let s = settle.clone();
     ui.on_map_pan(move |dx, dy| {
         let ui = weak.unwrap();
-        a.lock().unwrap().view.pan(dx as f64, dy as f64);
-        move_map(&ui, &a, &s);
+        {
+            let mut g = a.lock().unwrap();
+            g.follow = None;
+            g.view.pan(dx as f64, dy as f64);
+        }
+        move_map(&ui, &a);
     });
     let weak = ui.as_weak();
     let a = app.clone();
-    let s = settle.clone();
     ui.on_map_zoom(move |f| {
         let ui = weak.unwrap();
         {
@@ -1134,18 +1142,22 @@ fn wire_map_view(ui: &AppWindow, app: &Shared) {
             let (w, h) = (g.view.width, g.view.height);
             g.view.zoom(f as f64, w / 2.0, h / 2.0);
         }
-        move_map(&ui, &a, &s);
+        move_map(&ui, &a);
     });
     let weak = ui.as_weak();
     let a = app.clone();
-    let s = settle.clone();
     ui.on_map_zoom_at(move |f, x, y| {
         let ui = weak.unwrap();
         if !f.is_finite() || f <= 0.0 {
             return;
         }
-        a.lock().unwrap().view.zoom(f as f64, x as f64, y as f64);
-        move_map(&ui, &a, &s);
+        {
+            let mut g = a.lock().unwrap();
+            // A followed train stays in the middle: zoom about it.
+            let (x, y) = if g.follow.is_some() { (g.view.width / 2.0, g.view.height / 2.0) } else { (x as f64, y as f64) };
+            g.view.zoom(f as f64, x, y);
+        }
+        move_map(&ui, &a);
     });
     let weak = ui.as_weak();
     let a = app.clone();
@@ -1154,6 +1166,7 @@ fn wire_map_view(ui: &AppWindow, app: &Shared) {
         {
             let mut g = a.lock().unwrap();
             let Some(p) = g.me else { return };
+            g.follow = None;
             g.centre_pending = Some((p, 2.0));
         }
         draw_map(&ui, &a);
@@ -1165,8 +1178,10 @@ fn wire_map_view(ui: &AppWindow, app: &Shared) {
         {
             let mut g = a.lock().unwrap();
             let now = g.motion_clock.elapsed().as_secs_f64();
-            let Some(at) = g.drawn_trains.iter().find(|t| t.own).and_then(|t| g.motion.at(&t.trip_id, now)) else { return };
+            let Some(id) = g.my_train.clone() else { return };
+            let Some(at) = g.motion.at(&id, now) else { return };
             g.centre_pending = Some((at, 3.0));
+            g.follow = Some(id);
         }
         draw_map(&ui, &a);
     });
@@ -1174,7 +1189,11 @@ fn wire_map_view(ui: &AppWindow, app: &Shared) {
     let a = app.clone();
     ui.on_map_fit(move || {
         let ui = weak.unwrap();
-        a.lock().unwrap().fit_pending = true;
+        {
+            let mut g = a.lock().unwrap();
+            g.fit_pending = true;
+            g.follow = None;
+        }
         draw_map(&ui, &a);
     });
 
@@ -1192,7 +1211,9 @@ fn wire_map_view(ui: &AppWindow, app: &Shared) {
                 g.positions_at = Instant::now().checked_sub(Duration::from_secs(60));
             }
             g.picked_train = train.clone();
+            g.follow = train.clone();
             g.picked = if train.is_some() { None } else { g.stops.as_ref().and_then(|ix| ix.at_point(&g.view, x as f64, y as f64, 26.0)) };
+            keep_followed_in_middle(&mut g);
         }
         show_finds(&ui, &a, Vec::new());
         show_stop(&ui, &a);
@@ -1354,7 +1375,11 @@ fn wire_map_picks(ui: &AppWindow, app: &Shared) {
     let a = app.clone();
     ui.on_train_closed(move || {
         let ui = weak.unwrap();
-        a.lock().unwrap().picked_train = None;
+        {
+            let mut g = a.lock().unwrap();
+            g.picked_train = None;
+            g.follow = None;
+        }
         show_train(&ui, &a);
         refresh_me(&ui, &a);
     });
@@ -2105,6 +2130,10 @@ fn draw_map(ui: &AppWindow, app: &Shared) {
         g.train_info = None;
         ui.set_train_title("".into());
     }
+    if g.follow.as_ref().is_some_and(|id| !trains.iter().any(|t| &t.trip_id == id)) {
+        g.follow = None;
+    }
+    g.my_train = pick.as_ref().and_then(|p| p.current(&trains, now)).map(|t| t.trip_id.clone());
     let live_note = if trains.is_empty() {
         String::new()
     } else {
@@ -2171,6 +2200,9 @@ fn map_extras(g: &App) -> Vec<(LatLon, String, i32)> {
 }
 
 thread_local! {
+    /// Draws the map again, sharp and filled in to the edges, once it has been still for a
+    /// moment after a drag, a pinch or a followed train's move.
+    static SETTLE: slint::Timer = slint::Timer::default();
     /// Street map tiles read from their files, kept while they're likely to be drawn again.
     static TILE_IMAGES: std::cell::RefCell<std::collections::HashMap<TileKey, slint::Image>> = Default::default();
 }
@@ -2344,17 +2376,39 @@ fn glide_tick(ui: &AppWindow, app: &Shared) {
     }
     let moving = g.motion.moving(g.motion_clock.elapsed().as_secs_f64());
     // One more frame once they stop, so each ends where the feed put it.
-    if moving || g.gliding {
-        let view = g.view;
-        show_vehicles(ui, &g, &view);
-    }
+    let frame = moving || g.gliding;
     g.gliding = moving;
+    if !frame {
+        return;
+    }
+    if g.follow.is_some() && keep_followed_in_middle(&mut g) {
+        // The map moves with the train, the quick way a drag does.
+        drop(g);
+        move_map(ui, app);
+        return;
+    }
+    let view = g.view;
+    show_vehicles(ui, &g, &view);
+}
+
+/// Moves the map so the train it follows is in the middle, at the same zoom. True if it
+/// moved.
+fn keep_followed_in_middle(g: &mut App) -> bool {
+    let now = g.motion_clock.elapsed().as_secs_f64();
+    let Some(at) = g.follow.as_ref().and_then(|id| g.motion.at(id, now)) else { return false };
+    let (x, y) = g.view.project(at);
+    let (dx, dy) = (g.view.width / 2.0 - x, g.view.height / 2.0 - y);
+    if dx.abs() < 0.5 && dy.abs() < 0.5 {
+        return false;
+    }
+    g.view.pan(dx, dy);
+    true
 }
 
 /// While a finger moves the map: shift and scale the paths drawn before with a view box and
 /// put the markers, stops and tiles where they now are, which is quick, then draw
 /// everything again once the map has been still for a moment.
-fn move_map(ui: &AppWindow, app: &Shared, settle: &slint::Timer) {
+fn move_map(ui: &AppWindow, app: &Shared) {
     let quick = {
         let g = app.lock().unwrap();
         match g.drawn {
@@ -2388,10 +2442,12 @@ fn move_map(ui: &AppWindow, app: &Shared, settle: &slint::Timer) {
     show_tiles(ui, app, false);
     let weak = ui.as_weak();
     let a = app.clone();
-    settle.start(slint::TimerMode::SingleShot, Duration::from_millis(150), move || {
-        if let Some(ui) = weak.upgrade() {
-            draw_map(&ui, &a);
-        }
+    SETTLE.with(|t| {
+        t.start(slint::TimerMode::SingleShot, Duration::from_millis(150), move || {
+            if let Some(ui) = weak.upgrade() {
+                draw_map(&ui, &a);
+            }
+        })
     });
 }
 
@@ -2549,6 +2605,9 @@ fn show_train(ui: &AppWindow, app: &Shared) {
             if a > 0 && b > a {
                 info.detail += &format!(", new about every {} s", b - a);
             }
+        }
+        if info.stops.len() > 1 {
+            info.detail += ". Tap a stop to plan to it";
         }
         Some(info)
     });

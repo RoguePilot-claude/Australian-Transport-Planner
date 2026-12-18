@@ -297,11 +297,16 @@ pub fn journey_live(j: &Journey, tt: &Timetable, feed: &LiveFeed, times_are_live
     OptionLive { legs, summary: parts.join(". "), level, cancelled, missed_change: missed, live_arrival, alerts }
 }
 
+/// How long after a ride is due at its stop it still counts as the train you're on.
+const CURRENT_GRACE: Seconds = 3 * 60;
+
 /// Which live trains go on a journey's map: its own trips, and other trains on its lines.
 /// Kept apart from the journey so newer positions can be picked without planning again.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct TrainPick {
     own: HashSet<String>,
+    /// The trips you ride, in order, each with when you get off it.
+    rides: Vec<(Vec<String>, Seconds)>,
     /// Route ids of the journey's lines, and what runs on each.
     routes: HashMap<String, Mode>,
 }
@@ -321,15 +326,30 @@ pub struct LiveTrain {
 impl TrainPick {
     pub fn new(j: &Journey, tt: &Timetable) -> TrainPick {
         let mut own = HashSet::new();
+        let mut rides = Vec::new();
         let mut lines: HashSet<u16> = HashSet::new();
         for l in j.rides() {
-            if let Leg::Ride { trip, .. } = *l {
-                own.extend(realtime_trip_ids(&tt.trips[trip as usize].gtfs_id).map(str::to_string));
+            if let Leg::Ride { trip, end, .. } = *l {
+                let ids: Vec<String> = realtime_trip_ids(&tt.trips[trip as usize].gtfs_id).map(str::to_string).collect();
+                own.extend(ids.iter().cloned());
+                rides.push((ids, end));
                 lines.extend(tt.ride_segments(l).iter().map(|s| s.0));
             }
         }
         let routes = tt.route_line.iter().filter(|(_, l)| lines.contains(l)).map(|(r, &l)| (r.clone(), tt.line_mode(l))).collect();
-        TrainPick { own, routes }
+        TrainPick { own, rides, routes }
+    }
+
+    /// Of the trains you ride that are on the map, the one you're on or boarding next at
+    /// `now` (seconds into the day of the trip): the first not yet due where you get off, a
+    /// few minutes' grace allowed for running late. Once all are due, the last one shown.
+    pub fn current<'a>(&self, shown: &'a [LiveTrain], now: Seconds) -> Option<&'a LiveTrain> {
+        let on_map = |ids: &Vec<String>| shown.iter().find(|t| t.own && ids.contains(&t.trip_id));
+        self.rides
+            .iter()
+            .filter(|(_, end)| now <= end + CURRENT_GRACE)
+            .find_map(|(ids, _)| on_map(ids))
+            .or_else(|| self.rides.iter().rev().find_map(|(ids, _)| on_map(ids)))
     }
 
     /// The feed's vehicles to show: those you ride on and others on the same lines.
@@ -675,6 +695,26 @@ pub(crate) mod tests {
 
     fn hm(h: i32, m: i32) -> i32 {
         h * 3600 + m * 60
+    }
+
+    #[test]
+    fn the_train_button_finds_the_train_you_are_on_or_boarding_next() {
+        let pick = TrainPick {
+            own: ["a", "b"].iter().map(|s| s.to_string()).collect(),
+            rides: vec![(vec!["a".into()], hm(10, 0)), (vec!["b".into()], hm(10, 30))],
+            routes: HashMap::new(),
+        };
+        let train = |id: &str| LiveTrain { trip_id: id.into(), lat: 0.0, lon: 0.0, own: true, mode: Mode::Train, bearing: None };
+        let both = [train("b"), train("a")];
+        let on = |now| pick.current(&both, now).map(|t| t.trip_id.as_str());
+        assert_eq!(on(hm(9, 50)), Some("a"));
+        // A few minutes late into the change, still on the first train.
+        assert_eq!(on(hm(10, 2)), Some("a"));
+        assert_eq!(on(hm(10, 10)), Some("b"));
+        // Both due: the last one.
+        assert_eq!(on(hm(11, 0)), Some("b"));
+        // The first not on the map yet: the next one that is.
+        assert_eq!(pick.current(&[train("b")], hm(9, 50)).map(|t| t.trip_id.as_str()), Some("b"));
     }
 
     // Westall -(Cranbourne)-> Town Hall, walk 4 min to Flinders Street, Upfield train on.

@@ -1830,10 +1830,11 @@ export component AppWindow inherits Window {
                 train => { root.map-train(); }
                 tapped(x, y) => { root.map-tapped(x, y); }
             }
+            // Kept small, so the map above it keeps room for the train in its middle.
             if root.train-title != "": Card {
                 VerticalLayout {
-                    padding: 12px;
-                    spacing: 6px;
+                    padding: 8px;
+                    spacing: 4px;
                     HorizontalLayout {
                         spacing: 8px;
                         VerticalLayout {
@@ -1847,17 +1848,11 @@ export component AppWindow inherits Window {
                             Button { text: "Close"; clicked => { root.train-closed(); } }
                         }
                     }
-                    if root.train-stops.length > 1: Text {
-                        text: "Tap a stop to plan a trip on it from " + root.train-stops[0].name + ".";
-                        font-size: 12px;
-                        wrap: word-wrap;
-                        color: Palette.foreground.with-alpha(0.75);
-                    }
                     if root.train-stops.length > 1: ScrollView {
-                        height: min(160px, root.train-stops.length * 34px);
+                        height: min(96px, root.train-stops.length * 32px);
                         VerticalLayout {
                             for s[i] in root.train-stops: TouchArea {
-                                height: 34px;
+                                height: 32px;
                                 enabled: i > 0;
                                 clicked => { root.train-stop-picked(i); }
                                 HorizontalLayout {
