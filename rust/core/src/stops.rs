@@ -31,6 +31,9 @@ pub const MAX_ON_SCREEN: usize = 500;
 
 const CELL_M: f64 = 500.0;
 
+/// How far the nearest tram stop can be and still be suggested near a spot.
+const TRAM_REACH_M: f64 = 2000.0;
+
 pub struct StopIndex {
     stops: Vec<StopPoint>,
     kx: f64,
@@ -181,21 +184,43 @@ impl StopIndex {
 
     /// The stops to suggest near an address or near you, nearest first: only kinds planning
     /// uses (`modes`), within 1.5 km, or 5 km when none is that close, and one stop per name
-    /// (a road's two sides are one choice), at most `max`.
+    /// (a road's two sides are one choice), at most `max`. The nearest train station is always
+    /// among them, however far, and so is the nearest tram stop unless it's over 2 km away.
     pub fn suggest_near(&self, at: LatLon, modes: &[Mode], max: usize) -> Vec<(u32, f64)> {
+        let mut found: Vec<(u32, f64)> = Vec::new();
         for radius in [1500.0, 5000.0] {
             let mut seen = std::collections::HashSet::new();
-            let found: Vec<(u32, f64)> = self
+            found = self
                 .near(at, radius, usize::MAX)
                 .into_iter()
                 .filter(|&(i, _)| modes.contains(&self.get(i).mode) && seen.insert(self.get(i).name.clone()))
                 .take(max)
                 .collect();
             if !found.is_empty() {
-                return found;
+                break;
             }
         }
-        Vec::new()
+        let must: Vec<(u32, f64)> = [(Mode::Train, f64::INFINITY), (Mode::Tram, TRAM_REACH_M)]
+            .into_iter()
+            .filter(|(m, _)| modes.contains(m))
+            .filter_map(|(m, within)| self.nearest_of(at, m).filter(|n| n.1 <= within))
+            .collect();
+        // Room for them: the farthest others go.
+        found.retain(|f| !must.iter().any(|n| self.get(n.0).name == self.get(f.0).name));
+        found.truncate(max.saturating_sub(must.len()));
+        found.extend(must);
+        found.sort_by(|a, b| a.1.total_cmp(&b.1));
+        found
+    }
+
+    /// The nearest stop of one kind, and how far it is, however far.
+    fn nearest_of(&self, at: LatLon, mode: Mode) -> Option<(u32, f64)> {
+        self.stops
+            .iter()
+            .enumerate()
+            .filter(|(_, s)| s.mode == mode)
+            .map(|(i, s)| (i as u32, geo::metres(at, s.at)))
+            .min_by(|a, b| a.1.total_cmp(&b.1))
     }
 
     /// Stops whose name matches `query`: names starting with it first, then names with a
@@ -283,7 +308,13 @@ mod tests {
         assert_eq!(w, vec!["Westall", "Westall Station/Westall Rd"]);
         // Nothing within 1.5 km: looks out to 5 km.
         assert_eq!(names(ix.suggest_near(LatLon::new(-37.9100, 145.1386), &[Mode::Train], 6)), vec!["Westall"]);
-        assert!(ix.suggest_near(LatLon::new(-36.0, 146.0), &[Mode::Train], 6).is_empty());
+        // The nearest station always, however far; a tram stop only within 2 km.
+        assert_eq!(names(ix.suggest_near(LatLon::new(-38.3, 145.3), &[Mode::Train, Mode::Tram], 6)), vec!["Westall"]);
+        let bus_side = LatLon::new(-37.9386, 145.1500);
+        assert_eq!(names(ix.suggest_near(bus_side, &[Mode::Bus], 6)), vec!["Westall Station/Westall Rd"]);
+        assert_eq!(names(ix.suggest_near(bus_side, &[Mode::Train, Mode::Bus], 1)), vec!["Westall"]);
+        let city = LatLon::new(-37.8100, 144.9640);
+        assert_eq!(names(ix.suggest_near(city, &[Mode::Train, Mode::Tram], 6)), vec!["13-Federation Square/Swanston St", "Flinders Street"]);
         assert_eq!(distance_label(347.0), "350 m");
         assert_eq!(distance_label(1234.0), "1.2 km");
     }
