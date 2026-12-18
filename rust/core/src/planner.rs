@@ -132,11 +132,11 @@ impl<'a> Planner<'a> {
         }
         // A change pinned at the destination itself: the trip already ends there.
         if from == destination && !legs.is_empty() {
-            return Some(Journey { legs });
+            return Some(Journey { legs: join_same_train(legs) });
         }
         let last = self.router.earliest_arrival(from, destination, ready, line)?;
         legs.extend(last.legs);
-        Some(Journey { legs })
+        Some(Journey { legs: join_same_train(legs) })
     }
 
     /// Changes worth offering: a station where a train from the origin meets a train to the
@@ -321,6 +321,22 @@ impl<'a> Planner<'a> {
         }
         rows
     }
+}
+
+/// A pinned change where the next ride is the very train you got off (Sunbury trains run on
+/// as Pakenham trains at Town Hall): you don't change at all, so show it as one ride.
+fn join_same_train(legs: Vec<Leg>) -> Vec<Leg> {
+    let mut out: Vec<Leg> = Vec::with_capacity(legs.len());
+    for leg in legs {
+        if let (Some(Leg::Ride { to, end, trip, stops, .. }), Leg::Ride { from: f2, to: t2, end: e2, trip: tr2, stops: s2, .. }) = (out.last_mut(), leg) {
+            if *trip == tr2 && *to == f2 {
+                (*to, *end, *stops) = (t2, e2, *stops + s2);
+                continue;
+            }
+        }
+        out.push(leg);
+    }
+    out
 }
 
 #[cfg(test)]
