@@ -92,9 +92,22 @@ pub struct TrainInfo {
     pub title: String,
     /// How it's running and its next stop.
     pub detail: String,
+    /// Where it's going, such as "to East Pakenham"; empty when the timetable doesn't say.
+    pub to: String,
+    /// The line it runs as now ("Pakenham"), and that line's colour (ARGB).
+    pub line: String,
+    pub color: u32,
+    /// Short: "8 min late", "2 min early", "On time", or empty with no live times.
+    pub status: String,
+    /// 0 no live times, 1 on time, 2 late or early.
+    pub level: u8,
+    /// Where it ends and when, and how many stops it has left, such as
+    /// "Arrives East Pakenham 01:42, 14 stops". Empty once its run has ended.
+    pub facts: String,
     /// The stops it has still to make, first the next one: the name to show, the exact name
-    /// to plan with, and when it leaves (arrives, for the last).
-    pub stops: Vec<(String, String, Seconds)>,
+    /// to plan with, when it leaves (arrives, for the last), and its platform there (empty
+    /// when the timetable doesn't say).
+    pub stops: Vec<(String, String, Seconds, String)>,
 }
 
 #[derive(Clone)]
@@ -726,34 +739,59 @@ impl Session {
         let trip = &tt.trips[t];
         let rides: Vec<_> = tt.trip_connections[t].iter().map(|&i| tt.connections[i as usize]).collect();
         let last = *rides.last()?;
-        // Each stop still to leave, then the last stop if it's still to come.
-        let mut stops: Vec<(u32, Seconds)> = Vec::new();
+        // Each stop still to leave, then the last stop if it's still to come, with the
+        // platform at each.
+        let platform = |i: u16| tt.platform_names.get(i as usize).cloned().unwrap_or_default();
+        let mut stops: Vec<(u32, Seconds, String)> = Vec::new();
         for c in rides.iter().filter(|c| c.departure >= now) {
             if stops.last().is_none_or(|s| s.0 != c.from) {
-                stops.push((c.from, c.departure));
+                stops.push((c.from, c.departure, platform(c.platforms[0])));
             }
         }
         if last.arrival >= now {
-            stops.push((last.to, last.arrival));
+            stops.push((last.to, last.arrival, platform(last.platforms[1])));
         }
         let line = rides.iter().find(|c| c.arrival >= now).unwrap_or(&last).line;
         let at = stops.first().map_or(last.arrival, |s| s.1);
         let headsign = trip.parts.iter().rev().find(|p| p.0 <= at).map_or(trip.headsign.as_str(), |p| p.1.as_str());
         let kind = vehicle_name(tt.line_name(line));
-        let title = if headsign.is_empty() { kind } else { format!("{kind} to {}", timetable::display_name(headsign)) };
+        let to = if headsign.is_empty() { String::new() } else { format!("to {}", timetable::display_name(headsign)) };
+        let title = if to.is_empty() { kind } else { format!("{kind} {to}") };
         let name = |s: u32| timetable::display_name(&tt.stations[s as usize].name);
         let mut detail = Vec::new();
-        match feed.and_then(|f| f.delays.get(trip_id)).and_then(|d| d.next) {
-            Some(d) if d >= 60 => detail.push(format!("Running {} min late", (d + 30) / 60)),
-            Some(d) if d <= -60 => detail.push(format!("Running {} min early", (30 - d) / 60)),
-            Some(_) => detail.push("Running on time".to_string()),
-            None => {}
+        let (status, level) = match feed.and_then(|f| f.delays.get(trip_id)).and_then(|d| d.next) {
+            Some(d) if d >= 60 => (format!("{} min late", (d + 30) / 60), 2),
+            Some(d) if d <= -60 => (format!("{} min early", (30 - d) / 60), 2),
+            Some(_) => ("On time".to_string(), 1),
+            None => (String::new(), 0),
+        };
+        if !status.is_empty() {
+            detail.push(format!("Running {}", status.to_lowercase()));
         }
         match stops.first() {
             None => detail.push(format!("Its run ended at {}", name(last.to))),
-            Some(&(s, time)) => detail.push(format!("Next stop {} at {}", name(s), clock(time))),
+            Some(&(s, time, _)) => detail.push(format!("Next stop {} at {}", name(s), clock(time))),
         }
-        Some(TrainInfo { title, detail: detail.join(". "), stops: stops.into_iter().map(|(s, time)| (name(s), tt.stations[s as usize].name.clone(), time)).collect() })
+        let facts = match stops.len() {
+            0 => String::new(),
+            1 => "Its last stop is next".to_string(),
+            n => {
+                let &(end, at, _) = stops.last().unwrap();
+                format!("Arrives {} {}, {} stops", name(end), clock(at), n)
+            }
+        };
+        let (line_name, color) = line_label(tt, line, "ride");
+        Some(TrainInfo {
+            title,
+            detail: detail.join(". "),
+            to,
+            line: line_name,
+            color,
+            status,
+            level,
+            facts,
+            stops: stops.into_iter().map(|(s, time, p)| (name(s), tt.stations[s as usize].name.clone(), time, p)).collect(),
+        })
     }
 
     /// Lays live news over the options of the last plan (same order as [Session::plan]
@@ -991,9 +1029,12 @@ pub(crate) mod tests {
         let mut live = LiveFeed::default();
         live.delays.insert("u1".into(), crate::live::TripDelay { next: Some(180), ..Default::default() });
         let u = s.train_info(d, "u1", hm(8, 50), Some(&live)).unwrap();
-        assert_eq!(u.title, "Upfield train to Upfield");
+        assert_eq!((u.title.as_str(), u.to.as_str()), ("Upfield train to Upfield", "to Upfield"));
         assert!(u.detail.starts_with("Running 3 min late"), "{}", u.detail);
+        assert_eq!((u.status.as_str(), u.level, u.line.as_str()), ("3 min late", 2, "Upfield"));
         assert_eq!(u.stops.len(), 2);
+        assert!(u.facts.starts_with("Arrives Upfield ") && u.facts.ends_with(", 2 stops"), "{}", u.facts);
+        assert_eq!((i.status.as_str(), i.level), ("", 0));
         assert!(s.train_info(d, "nope", hm(8, 50), None).is_none());
     }
 

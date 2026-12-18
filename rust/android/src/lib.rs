@@ -2619,41 +2619,61 @@ fn show_train(ui: &AppWindow, app: &Shared) {
     let mut guard = app.lock().unwrap();
     let g = &mut *guard;
     let (today, now) = local_now();
-    let info = g.picked_train.clone().and_then(|id| {
-        let mut info = g.session.train_info(today, &id, now, g.live.as_ref())?;
-        if g.drawn_trains.iter().any(|t| t.trip_id == id && t.own) {
-            info.detail = format!("Your train. {}", info.detail);
+    let id = g.picked_train.clone();
+    // What the positions feed says of the train itself: its cars, and how fresh its position is.
+    let mut feed_bits: Vec<String> = Vec::new();
+    if id.as_ref().is_some_and(|id| g.drawn_trains.iter().any(|t| &t.trip_id == id && t.own)) {
+        feed_bits.push("Your train".into());
+    }
+    if let Some(v) = id.as_ref().and_then(|id| g.live.as_ref().and_then(|f| f.vehicles.iter().find(|v| &v.trip_id == id))) {
+        if !v.label.is_empty() {
+            feed_bits.push(format!("Cars {}", v.label));
         }
-        // How fresh its position is, and how often the feed has been moving it.
-        let seen = g.live.as_ref().and_then(|f| f.vehicles.iter().find(|v| v.trip_id == id)).map(|v| v.timestamp).filter(|&t| t > 0);
-        if let Some(t) = seen {
-            let age = (update::now_unix() - t as i64).max(0);
-            info.detail += &format!(". Position from {age} s ago");
+        if v.timestamp > 0 {
+            let age = (update::now_unix() - v.timestamp as i64).max(0);
             let (a, b) = g.picked_stamps;
-            if a > 0 && b > a {
-                info.detail += &format!(", new about every {} s", b - a);
-            }
+            feed_bits.push(if a > 0 && b > a { format!("seen {age} s ago, updates every ~{} s", b - a) } else { format!("seen {age} s ago") });
         }
-        if info.stops.len() > 1 {
-            info.detail += ". Tap a stop to plan to it";
-        }
-        Some(info)
-    });
+    }
+    let info = id.and_then(|id| g.session.train_info(today, &id, now, g.live.as_ref()));
     if g.picked_train.is_some() && info.is_none() {
         // A train the timetable doesn't know: say what little the feed does.
         ui.set_train_title("Live train".into());
-        ui.set_train_detail("It isn't in the timetable loaded on this phone, so its stops aren't known.".into());
+        ui.set_train_to("".into());
+        ui.set_train_line("".into());
+        ui.set_train_status("".into());
+        ui.set_train_level(0);
+        ui.set_train_detail("".into());
+        ui.set_train_facts("It isn't in the timetable on this phone, so its stops aren't known.".into());
+        ui.set_train_feed(feed_bits.join(", ").into());
         ui.set_train_stops(ModelRc::new(VecModel::from(Vec::<TrainStop>::new())));
         g.train_info = None;
         return;
     }
+    if info.as_ref().is_some_and(|i| i.stops.len() > 1) {
+        feed_bits.push("tap a stop to plan to it".into());
+    }
     let rows: Vec<TrainStop> = info
         .iter()
         .flat_map(|i| i.stops.iter())
-        .map(|s| TrainStop { name: s.0.clone().into(), time: clock(s.2).into() })
+        .map(|s| TrainStop { name: s.0.clone().into(), time: clock(s.2).into(), platform: s.3.clone().into() })
         .collect();
-    ui.set_train_title(info.as_ref().map(|i| i.title.clone()).unwrap_or_default().into());
-    ui.set_train_detail(info.as_ref().map(|i| i.detail.clone()).unwrap_or_default().into());
+    let (tone, ink) = line_tones(info.as_ref().map_or(0xff00_0000, |i| i.color));
+    let text = |f: fn(&TrainInfo) -> &String| -> slint::SharedString { info.as_ref().map(|i| f(i).clone()).unwrap_or_default().into() };
+    ui.set_train_title(text(|i| &i.title));
+    ui.set_train_to(text(|i| &i.to));
+    ui.set_train_line(text(|i| &i.line));
+    ui.set_train_tone(tone);
+    ui.set_train_ink(ink);
+    ui.set_train_status(text(|i| &i.status));
+    ui.set_train_level(info.as_ref().map_or(0, |i| i.level as i32));
+    ui.set_train_detail(text(|i| &i.detail));
+    ui.set_train_facts(text(|i| &i.facts));
+    let mut feed = feed_bits.join(", ");
+    if let Some(c) = feed.get(..1) {
+        feed = c.to_uppercase() + &feed[1..];
+    }
+    ui.set_train_feed(if info.is_some() { feed.into() } else { "".into() });
     ui.set_train_stops(ModelRc::new(VecModel::from(rows)));
     g.train_info = info;
 }

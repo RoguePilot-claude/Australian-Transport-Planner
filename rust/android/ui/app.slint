@@ -256,6 +256,7 @@ export struct MapVehicle {
 export struct TrainStop {
     name: string,
     time: string,
+    platform: string, // its platform there, or empty
 }
 
 // A street map tile and where it goes. Part of a bigger tile (cx, cy, cs: the square of its
@@ -1355,6 +1356,17 @@ export component AppWindow inherits Window {
     in property <string> train-title;
     in property <string> train-detail;
     in property <[TrainStop]> train-stops;
+    // The tapped train's card: its line in its colours, where it's going, how it's running
+    // (train-level: 0 no live times, 1 on time, 2 late or early), where and when it ends,
+    // and what the feed says of the train itself.
+    in property <string> train-line;
+    in property <color> train-tone;
+    in property <color> train-ink;
+    in property <string> train-to;
+    in property <string> train-status;
+    in property <int> train-level;
+    in property <string> train-facts;
+    in property <string> train-feed;
     in property <string> map-credit;
     // Under the search box: stops and places found, and a line such as "Tap a stop...".
     in-out property <string> search-text;
@@ -2098,6 +2110,7 @@ export component AppWindow inherits Window {
                 }
             }
             if root.location-ask != 0: Card {
+                vertical-stretch: 0;
                 VerticalLayout {
                     padding: 12px;
                     spacing: 8px;
@@ -2205,29 +2218,81 @@ export component AppWindow inherits Window {
                 train => { root.map-train(); }
                 tapped(x, y) => { root.map-tapped(x, y); }
             }
-            // Kept small, so the map above it keeps room for the train in its middle.
+            // Kept small, so the map above it keeps room for the train in its middle: it takes
+            // only the height it needs (a Card would otherwise share the spare height with the
+            // map), and its stops scroll in at most three rows.
             if root.train-title != "": Card {
+                vertical-stretch: 0;
                 VerticalLayout {
                     padding: 8px;
-                    spacing: 4px;
+                    padding-top: 6px;
+                    padding-bottom: 6px;
+                    spacing: 2px;
                     HorizontalLayout {
-                        spacing: 8px;
-                        VerticalLayout {
-                            horizontal-stretch: 1;
+                        spacing: 6px;
+                        if root.train-line != "": VerticalLayout {
                             alignment: center;
-                            Text { text: root.train-title; font-weight: 600; wrap: word-wrap; color: Look.ink; }
-                            Text { text: root.train-detail; font-size: 12px; wrap: word-wrap; color: Look.ink.with-alpha(0.75); }
+                            Rectangle {
+                                height: 22px;
+                                min-width: 30px;
+                                preferred-width: lt.preferred-width + 16px;
+                                max-width: lt.preferred-width + 16px;
+                                horizontal-stretch: 0;
+                                border-radius: Look.pill-radius;
+                                background: root.train-tone;
+                                lt := Text {
+                                    x: 8px;
+                                    width: parent.width - 16px;
+                                    text: Look.caps ? root.train-line.to-uppercase() : root.train-line;
+                                    font-size: 12px;
+                                    font-weight: 700;
+                                    vertical-alignment: center;
+                                    overflow: elide;
+                                    color: root.train-ink;
+                                }
+                            }
                         }
-                        VerticalLayout {
-                            alignment: center;
-                            Btn { text: "Close"; clicked => { root.train-closed(); } }
+                        Text {
+                            horizontal-stretch: 1;
+                            text: root.train-line != "" && root.train-to != "" ? root.train-to : root.train-title;
+                            font-weight: 600;
+                            vertical-alignment: center;
+                            overflow: elide;
+                            color: Look.ink;
+                        }
+                        if root.train-status != "": Text {
+                            text: root.train-status;
+                            font-size: 12px;
+                            font-weight: 600;
+                            vertical-alignment: center;
+                            color: Tone.level(root.train-level);
+                        }
+                        Rectangle {
+                            width: 32px;
+                            height: 28px;
+                            border-radius: 14px;
+                            background: xta.pressed ? Look.ink.with-alpha(0.12) : Look.ink.with-alpha(0.05);
+                            Text { text: "×"; font-size: 20px; color: Look.ink.with-alpha(0.75); horizontal-alignment: center; vertical-alignment: center; }
+                            xta := TouchArea { clicked => { root.train-closed(); } }
                         }
                     }
-                    if root.train-stops.length > 1: ScrollView {
-                        height: min(96px, root.train-stops.length * 32px);
+                    if root.train-facts != "" || root.train-detail != "": Text {
+                        text: root.train-facts != "" ? root.train-facts : root.train-detail;
+                        font-size: 12px;
+                        wrap: word-wrap;
+                        color: Look.ink;
+                    }
+                    if root.train-feed != "": Text {
+                        text: root.train-feed;
+                        font-size: 11px;
+                        wrap: word-wrap;
+                        color: Look.ink.with-alpha(0.65);
+                    }
+                    if root.train-stops.length > 0: ScrollView {
+                        height: min(78px, root.train-stops.length * 26px);
                         VerticalLayout {
                             for s[i] in root.train-stops: TouchArea {
-                                height: 32px;
+                                height: 26px;
                                 enabled: i > 0;
                                 clicked => { root.train-stop-picked(i); }
                                 HorizontalLayout {
@@ -2237,9 +2302,17 @@ export component AppWindow inherits Window {
                                         text: i == 0 ? s.name + " (next)" : s.name;
                                         vertical-alignment: center;
                                         overflow: elide;
-                                        color: i == 0 ? Look.ink.with-alpha(0.6) : Look.link;
+                                        font-size: 13px;
+                                        font-weight: i == 0 ? 600 : 400;
+                                        color: i == 0 ? Look.ink : Look.link;
                                     }
-                                    Text { text: s.time; vertical-alignment: center; color: Look.ink.with-alpha(0.75); }
+                                    if s.platform != "": Text {
+                                        text: "Plat " + s.platform;
+                                        font-size: 11px;
+                                        vertical-alignment: center;
+                                        color: Look.ink.with-alpha(0.6);
+                                    }
+                                    Text { text: s.time; font-size: 13px; vertical-alignment: center; color: Look.ink.with-alpha(0.8); }
                                 }
                             }
                         }
@@ -2247,6 +2320,7 @@ export component AppWindow inherits Window {
                 }
             }
             if root.stop-name != "": Card {
+                vertical-stretch: 0;
                 VerticalLayout {
                     padding: 12px;
                     spacing: 8px;
