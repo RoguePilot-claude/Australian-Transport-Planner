@@ -404,6 +404,37 @@ pub fn run(data_dir: PathBuf, external_dir: Option<PathBuf>) -> Result<(), slint
         }
     }
 
+    wire_timetable(&ui, &app);
+    wire_trip_boxes(&ui, &app);
+    wire_home_work(&ui, &app);
+    wire_when(&ui, &app);
+    wire_plans(&ui, &app);
+    wire_settings(&ui, &app);
+    wire_options(&ui, &app);
+    wire_map_view(&ui, &app);
+    wire_map_search(&ui, &app);
+    wire_location(&ui, &app);
+    wire_map_picks(&ui, &app);
+
+    // Every 30 s: keep "leaves in" current and live info fresh. Every second: open the
+    // pinned trip when asked and follow the phone on the map. Many times a second while the
+    // Map tab shows: live trains glide to their new positions.
+    let ticker = every(&ui, &app, Duration::from_secs(30), half_minute_tick);
+    let loc_timer = every(&ui, &app, Duration::from_secs(1), |ui, app| {
+        open_pinned_if_asked(ui, app);
+        location_tick(ui, app);
+    });
+    let glide_timer = every(&ui, &app, Duration::from_millis(80), glide_tick);
+
+    let result = ui.run();
+    drop(glide_timer);
+    drop(loc_timer);
+    drop(ticker);
+    result
+}
+
+/// Downloading or importing a timetable.
+fn wire_timetable(ui: &AppWindow, app: &Shared) {
     let weak = ui.as_weak();
     let a = app.clone();
     ui.on_download(move || {
@@ -436,66 +467,99 @@ pub fn run(data_dir: PathBuf, external_dir: Option<PathBuf>) -> Result<(), slint
         ui.set_progress(-1.0);
         spawn_load(&ui, &a, move |progress| update::import_and_save(&zip, &dir, progress), true);
     });
+}
 
+/// The From and To boxes: matches as you type, recent stations, picking one, and swapping them.
+fn wire_trip_boxes(ui: &AppWindow, app: &Shared) {
     let weak = ui.as_weak();
     let a = app.clone();
-    ui.on_from_edited(move |text| {
+    ui.on_from_edited(move |text| box_edited(&weak.unwrap(), &a, 1, &text));
+    let weak = ui.as_weak();
+    let a = app.clone();
+    ui.on_to_edited(move |text| box_edited(&weak.unwrap(), &a, 2, &text));
+    let weak = ui.as_weak();
+    let a = app.clone();
+    ui.on_from_focused(move || box_focused(&weak.unwrap(), &a, 1));
+    let weak = ui.as_weak();
+    let a = app.clone();
+    ui.on_to_focused(move || box_focused(&weak.unwrap(), &a, 2));
+    let weak = ui.as_weak();
+    let a = app.clone();
+    ui.on_from_picked(move |name| box_picked(&weak.unwrap(), &a, 1, name));
+    let weak = ui.as_weak();
+    let a = app.clone();
+    ui.on_to_picked(move |name| box_picked(&weak.unwrap(), &a, 2, name));
+    let weak = ui.as_weak();
+    let a = app.clone();
+    ui.on_swap(move || {
         let ui = weak.unwrap();
-        let date = selected_date(&ui);
-        let m = trip_matches(&a, date, &text);
-        ui.set_from_matches(strings(m));
+        let (f, t) = (ui.get_from_text(), ui.get_to_text());
+        ui.set_from_text(t);
+        ui.set_to_text(f);
         show_favourites(&ui, &a);
     });
-    let weak = ui.as_weak();
-    let a = app.clone();
-    ui.on_to_edited(move |text| {
-        let ui = weak.unwrap();
-        let date = selected_date(&ui);
-        let m = trip_matches(&a, date, &text);
-        ui.set_to_matches(strings(m));
-        show_favourites(&ui, &a);
-    });
-    // Tapping into a station box offers the last few stations planned.
-    let weak = ui.as_weak();
-    let a = app.clone();
-    ui.on_from_focused(move || {
-        let ui = weak.unwrap();
-        let list = recent::suggestions(&a.lock().unwrap().recent, &ui.get_from_text());
+}
+
+/// The From box (`which` 1) or the To box (2), as the screen numbers them.
+fn box_text(ui: &AppWindow, which: i32) -> SharedString {
+    if which == 1 {
+        ui.get_from_text()
+    } else {
+        ui.get_to_text()
+    }
+}
+
+fn set_box_text(ui: &AppWindow, which: i32, text: SharedString) {
+    if which == 1 {
+        ui.set_from_text(text);
+    } else {
+        ui.set_to_text(text);
+    }
+}
+
+/// The list under the From box (`which` 1) or the To box (2).
+fn set_box_matches(ui: &AppWindow, which: i32, list: Vec<String>) {
+    if which == 1 {
         ui.set_from_matches(strings(list));
-        ui.set_to_matches(strings(vec![]));
-    });
-    let weak = ui.as_weak();
-    let a = app.clone();
-    ui.on_to_focused(move || {
-        let ui = weak.unwrap();
-        let list = recent::suggestions(&a.lock().unwrap().recent, &ui.get_to_text());
+    } else {
         ui.set_to_matches(strings(list));
-        ui.set_from_matches(strings(vec![]));
-    });
-    let weak = ui.as_weak();
-    let a = app.clone();
-    ui.on_from_picked(move |name| {
-        let ui = weak.unwrap();
-        if let Some(q) = places::address_query(&name) {
-            search_address(&ui, &a, 1, q.to_string());
-            return;
-        }
-        ui.set_from_text(name);
-        ui.set_from_matches(strings(vec![]));
-        show_favourites(&ui, &a);
-    });
-    let weak = ui.as_weak();
-    let a = app.clone();
-    ui.on_to_picked(move |name| {
-        let ui = weak.unwrap();
-        if let Some(q) = places::address_query(&name) {
-            search_address(&ui, &a, 2, q.to_string());
-            return;
-        }
-        ui.set_to_text(name);
-        ui.set_to_matches(strings(vec![]));
-        show_favourites(&ui, &a);
-    });
+    }
+}
+
+/// Closes the lists under both trip boxes.
+fn hide_box_matches(ui: &AppWindow) {
+    set_box_matches(ui, 1, Vec::new());
+    set_box_matches(ui, 2, Vec::new());
+}
+
+/// Typing in a trip box lists the stations and stops that match.
+fn box_edited(ui: &AppWindow, app: &Shared, which: i32, text: &str) {
+    let m = trip_matches(app, selected_date(ui), text);
+    set_box_matches(ui, which, m);
+    show_favourites(ui, app);
+}
+
+/// Tapping into a trip box offers the last few stations planned.
+fn box_focused(ui: &AppWindow, app: &Shared, which: i32) {
+    let list = recent::suggestions(&app.lock().unwrap().recent, &box_text(ui, which));
+    set_box_matches(ui, which, list);
+    set_box_matches(ui, 3 - which, Vec::new());
+}
+
+/// A line under a trip box was tapped: a station goes in the box, an address is looked up
+/// on the map.
+fn box_picked(ui: &AppWindow, app: &Shared, which: i32, name: SharedString) {
+    if let Some(q) = places::address_query(&name) {
+        search_address(ui, app, which, q.to_string());
+        return;
+    }
+    set_box_text(ui, which, name);
+    set_box_matches(ui, which, Vec::new());
+    show_favourites(ui, app);
+}
+
+/// Home and work on the Settings tab, and the button that plans between them.
+fn wire_home_work(ui: &AppWindow, app: &Shared) {
     // Home and work on the Settings tab.
     let weak = ui.as_weak();
     let a = app.clone();
@@ -603,15 +667,10 @@ pub fn run(data_dir: PathBuf, external_dir: Option<PathBuf>) -> Result<(), slint
         ui.set_to_text(t.into());
         show_favourites(&ui, &a);
     });
-    let weak = ui.as_weak();
-    let a = app.clone();
-    ui.on_swap(move || {
-        let ui = weak.unwrap();
-        let (f, t) = (ui.get_from_text(), ui.get_to_text());
-        ui.set_from_text(t);
-        ui.set_to_text(f);
-        show_favourites(&ui, &a);
-    });
+}
+
+/// The time and day to plan for.
+fn wire_when(ui: &AppWindow, app: &Shared) {
     let weak = ui.as_weak();
     let a = app.clone();
     ui.on_now(move || {
@@ -682,12 +741,15 @@ pub fn run(data_dir: PathBuf, external_dir: Option<PathBuf>) -> Result<(), slint
             ui.set_time_text(tidy.into());
         }
     });
+}
+
+/// Planning, stepping through trains, saved trips, and planning again around a pinned trip.
+fn wire_plans(ui: &AppWindow, app: &Shared) {
     let weak = ui.as_weak();
     let a = app.clone();
     ui.on_plan(move || {
         let ui = weak.unwrap();
-        ui.set_from_matches(strings(vec![]));
-        ui.set_to_matches(strings(vec![]));
+        hide_box_matches(&ui);
         plan(&ui, &a);
     });
     let weak = ui.as_weak();
@@ -807,6 +869,10 @@ pub fn run(data_dir: PathBuf, external_dir: Option<PathBuf>) -> Result<(), slint
         plan(&ui, &a);
         show_favourites(&ui, &a);
     });
+}
+
+/// The Settings tab.
+fn wire_settings(ui: &AppWindow, app: &Shared) {
     // The layout to try, kept for next time.
     let weak = ui.as_weak();
     let a = app.clone();
@@ -918,38 +984,10 @@ pub fn run(data_dir: PathBuf, external_dir: Option<PathBuf>) -> Result<(), slint
         }
         widget::refresh();
     });
+}
 
-    // Every 30 s: keep "leaves in" current, and every LIVE_EVERY refresh live info for
-    // today's options.
-    let ticker = slint::Timer::default();
-    {
-        let weak = ui.as_weak();
-        let a = app.clone();
-        ticker.start(slint::TimerMode::Repeated, Duration::from_secs(30), move || {
-            let Some(ui) = weak.upgrade() else { return };
-            refresh_rows(&ui, &a);
-            reload_if_saved(&ui, &a);
-            show_timetable(&ui, &a);
-            show_pin(&ui, &a);
-            show_home(&ui, &a);
-            let due = {
-                let g = a.lock().unwrap();
-                let (today, now) = local_now();
-                // Today's options planned in the last hour, or a pinned trip under way today.
-                let planned = g.plan_date == Some(today) && g.planned_at.is_some_and(|t| t.elapsed() < LIVE_FOR);
-                let riding = g.current.as_ref().is_some_and(|c| c.date == today && c.is_current(today, now));
-                !g.live_key.is_empty()
-                    && g.session.settings().live_auto
-                    && !g.live_busy
-                    && (planned || riding)
-                    && g.live_at.is_none_or(|t| t.elapsed() >= LIVE_EVERY)
-            };
-            if due {
-                fetch_live(&ui, &a);
-            }
-        });
-    }
-
+/// Choosing, pinning and unpinning an option, and opening its legs.
+fn wire_options(ui: &AppWindow, app: &Shared) {
     let weak = ui.as_weak();
     let a = app.clone();
     ui.on_select(move |i| {
@@ -1040,6 +1078,10 @@ pub fn run(data_dir: PathBuf, external_dir: Option<PathBuf>) -> Result<(), slint
             refresh_rows(&ui, &a);
         }
     });
+}
+
+/// Moving the map: resizing, dragging, zooming, centring and tapping it.
+fn wire_map_view(ui: &AppWindow, app: &Shared) {
     let weak = ui.as_weak();
     let a = app.clone();
     ui.on_map_resized(move |w, h| {
@@ -1156,6 +1198,10 @@ pub fn run(data_dir: PathBuf, external_dir: Option<PathBuf>) -> Result<(), slint
         show_train(&ui, &a);
         draw_map(&ui, &a);
     });
+}
+
+/// The search box over the map.
+fn wire_map_search(ui: &AppWindow, app: &Shared) {
     let weak = ui.as_weak();
     let a = app.clone();
     ui.on_map_search_edited(move |text| {
@@ -1188,12 +1234,15 @@ pub fn run(data_dir: PathBuf, external_dir: Option<PathBuf>) -> Result<(), slint
         let ui = weak.unwrap();
         show_finds(&ui, &a, Vec::new());
     });
+}
+
+/// Where the phone is: the nearest stop, near me, and the card asking for location.
+fn wire_location(ui: &AppWindow, app: &Shared) {
     let weak = ui.as_weak();
     let a = app.clone();
     ui.on_nearest_stop(move |target| {
         let ui = weak.unwrap();
-        ui.set_from_matches(strings(vec![]));
-        ui.set_to_matches(strings(vec![]));
+        hide_box_matches(&ui);
         ui.set_pick_target(target);
         show_finds(&ui, &a, Vec::new());
         {
@@ -1258,6 +1307,10 @@ pub fn run(data_dir: PathBuf, external_dir: Option<PathBuf>) -> Result<(), slint
         let ui = weak.unwrap();
         location_tick(&ui, &a);
     });
+}
+
+/// Picking a stop or a train on the map to plan with.
+fn wire_map_picks(ui: &AppWindow, app: &Shared) {
     let weak = ui.as_weak();
     let a = app.clone();
     ui.on_pick_on_map(move |target| {
@@ -1327,8 +1380,7 @@ pub fn run(data_dir: PathBuf, external_dir: Option<PathBuf>) -> Result<(), slint
         ui.set_day_offset(0);
         refresh_date_label(&ui);
         ui.set_arrive_by(false);
-        ui.set_from_matches(strings(vec![]));
-        ui.set_to_matches(strings(vec![]));
+        hide_box_matches(&ui);
         ui.set_pick_target(0);
         show_train(&ui, &a);
         ui.set_tab(0);
@@ -1350,47 +1402,52 @@ pub fn run(data_dir: PathBuf, external_dir: Option<PathBuf>) -> Result<(), slint
         } else {
             ui.set_from_text(name.into());
         }
-        ui.set_from_matches(strings(vec![]));
-        ui.set_to_matches(strings(vec![]));
+        hide_box_matches(&ui);
         ui.set_pick_target(0);
         ui.set_map_note("".into());
         show_stop(&ui, &a);
         show_favourites(&ui, &a);
         ui.set_tab(0);
     });
+}
 
-    // Every second: the Current tab opens when the widget or a notification was tapped for
-    // the pinned trip, the blue dot follows you while the Map tab is open, and the card asking
-    // for location shows when it should.
-    let loc_timer = slint::Timer::default();
-    {
-        let weak = ui.as_weak();
-        let a = app.clone();
-        loc_timer.start(slint::TimerMode::Repeated, Duration::from_secs(1), move || {
-            if let Some(ui) = weak.upgrade() {
-                open_pinned_if_asked(&ui, &a);
-                location_tick(&ui, &a);
-            }
-        });
+/// Every 30 s: keep "leaves in" current, and every LIVE_EVERY refresh live info for today's
+/// options and a pinned trip under way.
+fn half_minute_tick(ui: &AppWindow, a: &Shared) {
+    refresh_rows(ui, a);
+    reload_if_saved(ui, a);
+    show_timetable(ui, a);
+    show_pin(ui, a);
+    show_home(ui, a);
+    let due = {
+        let g = a.lock().unwrap();
+        let (today, now) = local_now();
+        // Today's options planned in the last hour, or a pinned trip under way today.
+        let planned = g.plan_date == Some(today) && g.planned_at.is_some_and(|t| t.elapsed() < LIVE_FOR);
+        let riding = g.current.as_ref().is_some_and(|c| c.date == today && c.is_current(today, now));
+        !g.live_key.is_empty()
+            && g.session.settings().live_auto
+            && !g.live_busy
+            && (planned || riding)
+            && g.live_at.is_none_or(|t| t.elapsed() >= LIVE_EVERY)
+    };
+    if due {
+        fetch_live(ui, a);
     }
+}
 
-    // Many times a second while the Map tab shows: live trains glide to their new positions.
-    let glide_timer = slint::Timer::default();
-    {
-        let weak = ui.as_weak();
-        let a = app.clone();
-        glide_timer.start(slint::TimerMode::Repeated, Duration::from_millis(80), move || {
-            if let Some(ui) = weak.upgrade() {
-                glide_tick(&ui, &a);
-            }
-        });
-    }
-
-    let result = ui.run();
-    drop(glide_timer);
-    drop(loc_timer);
-    drop(ticker);
-    result
+/// Starts a timer that calls `tick` every `period` while the window is open. Keep it alive
+/// for as long as it should run.
+fn every(ui: &AppWindow, app: &Shared, period: Duration, tick: impl Fn(&AppWindow, &Shared) + 'static) -> slint::Timer {
+    let timer = slint::Timer::default();
+    let weak = ui.as_weak();
+    let app = app.clone();
+    timer.start(slint::TimerMode::Repeated, period, move || {
+        if let Some(ui) = weak.upgrade() {
+            tick(&ui, &app);
+        }
+    });
+    timer
 }
 
 /// The choice at `index` in `choices`, or `current` when the index is out of range.
@@ -3446,8 +3503,7 @@ fn trip_matches(app: &Shared, date: Day, text: &str) -> Vec<String> {
 /// From the Trip tab: searches addresses for `query` and shows them on the Map tab, where
 /// picking one lists the stops near it for From (1) or To (2).
 fn search_address(ui: &AppWindow, app: &Shared, target: i32, query: String) {
-    ui.set_from_matches(strings(vec![]));
-    ui.set_to_matches(strings(vec![]));
+    hide_box_matches(ui);
     ui.set_pick_target(target);
     ui.set_search_text(query.as_str().into());
     ui.set_map_note("".into());
