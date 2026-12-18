@@ -54,7 +54,21 @@ class Planner(private val tt: Timetable) {
         var from = origin
         var readyAt = departAfter
         var line: String? = null
+        if (origin == destination) return null
         for (ic in interchanges) {
+            if (from == ic.alightAt) {
+                // Already there (a change pinned at the origin, or the same station twice): no
+                // ride to route, and no change time since no train was left. "Change at the
+                // origin onto line X" just means "board line X here".
+                if (ic.isWalk) {
+                    val secs = tt.walkSeconds(ic.alightAt, ic.boardAt) ?: return null
+                    legs += Leg.Walk(ic.alightAt, ic.boardAt, readyAt, readyAt + secs)
+                    readyAt += secs
+                }
+                from = ic.boardAt
+                line = ic.boardLine ?: line
+                continue
+            }
             val part = router.earliestArrival(from, ic.alightAt, readyAt, firstLine = line) ?: return null
             legs += part.legs
             if (ic.isWalk) {
@@ -67,6 +81,8 @@ class Planner(private val tt: Timetable) {
             from = ic.boardAt
             line = ic.boardLine
         }
+        // A change pinned at the destination itself: the trip already ends there.
+        if (from == destination && legs.isNotEmpty()) return Journey(legs)
         val last = router.earliestArrival(from, destination, readyAt, firstLine = line) ?: return null
         legs += last.legs
         return Journey(legs)
