@@ -706,7 +706,7 @@ mod tests {
         let stations = names
             .iter()
             .enumerate()
-            .map(|(i, n)| Station { gtfs_id: format!("s{i}"), name: n.to_string(), lat: -37.8 - 0.01 * (4 - i) as f64, lon: 144.95 })
+            .map(|(i, n)| Station { gtfs_id: format!("s{i}"), name: n.to_string(), area: String::new(), lat: -37.8 - 0.01 * (4 - i) as f64, lon: 144.95 })
             .collect();
         let lines = vec!["Cranbourne".to_string(), "Sunbury".to_string(), "Upfield".to_string()];
         let trip = |line: u16, h: &str| TripInfo { gtfs_id: h.into(), line, headsign: h.into(), parts: vec![] };

@@ -5,6 +5,7 @@
 use crate::links::WalkingLink;
 use crate::live::{journey_live, realtime_trip_ids, with_live, LiveFeed, LiveLevel, TrainPick};
 use crate::map::{journey_map, JourneyMap, TrackShapes};
+use crate::names::{Labels, StopRef};
 use crate::planner::Planner;
 use crate::settings::{self, Settings};
 use crate::timetable::{self, is_bus, replacement_buses, vehicle_name, Journey, Leg, Timetable};
@@ -109,8 +110,9 @@ pub struct Session {
     /// The planning timetable with the extra change time and walking pace applied, for the
     /// day and whether it was built from live times.
     tuned: Option<(Date, bool, Arc<Timetable>)>,
-    /// Names for search, and the timetable they were made from.
-    names: Option<(Arc<Timetable>, SearchNames)>,
+    /// Stop names for search and for telling stops apart, and the timetable they were made
+    /// from.
+    names: Option<(Arc<Timetable>, Arc<StopNames>)>,
 }
 
 /// What [Session::build] gives: the options' views, the journeys behind them, and whether
@@ -119,8 +121,13 @@ type Planned = (Vec<OptionView>, Vec<Option<Journey>>, bool);
 
 const NO_TIMETABLE: &str = "Load a timetable first";
 
-/// Every served station's name once: (not a train station, name, name in lower case).
-type SearchNames = Arc<Vec<(bool, String, String)>>;
+/// What the app calls each stop, made once per timetable.
+struct StopNames {
+    labels: Labels,
+    /// Every served station's label once: (not a train station, label, label in lower case),
+    /// train stations first. Search runs on each key typed.
+    search: Vec<(bool, String, String)>,
+}
 
 impl Default for Session {
     fn default() -> Self {
@@ -275,11 +282,6 @@ impl Session {
         self.built.as_ref().map(|b| &b.2[..])
     }
 
-    fn tt(&mut self, date: Date) -> Option<&Timetable> {
-        self.ensure(date)?;
-        self.built.as_ref().map(|b| &*b.1)
-    }
-
     /// Stations whose name matches `query`: names starting with it first, then names
     /// containing it. Empty when the query is blank or already names a station exactly.
     pub fn search(&mut self, date: Date, query: &str, max: usize) -> Vec<String> {
@@ -287,7 +289,10 @@ impl Session {
         if q.is_empty() {
             return Vec::new();
         }
-        let names = self.names(date);
+        let Some(names) = self.names(date) else {
+            return Vec::new();
+        };
+        let names = &names.search;
         if names.iter().any(|n| n.2 == q) {
             return Vec::new();
         }
@@ -304,41 +309,91 @@ impl Session {
         }
     }
 
-    /// Every served station's name once, train stations first, with its lower case, made once
-    /// per timetable: search runs on each key typed. Any day's timetable will do, so picking
-    /// another day doesn't build that day's before a name can be typed.
-    fn names(&mut self, date: Date) -> SearchNames {
+    /// The stops' names for the timetable built, made once per timetable. Any day's
+    /// timetable will do for search, so picking another day doesn't build that day's before
+    /// a name can be typed; planning builds its own day first.
+    fn names(&mut self, date: Date) -> Option<Arc<StopNames>> {
         if self.built.is_none() {
             self.ensure(date);
         }
-        let Some((_, tt, _)) = &self.built else { return Arc::default() };
+        let (_, tt, _) = self.built.as_ref()?;
         if let Some((t, names)) = &self.names {
             if Arc::ptr_eq(t, tt) {
-                return names.clone();
+                return Some(names.clone());
             }
         }
-        // (not a train station, name): train stations sort first among equal matches.
-        let mut served: Vec<(bool, String, String)> = (0..tt.stations.len() as u32)
+        let labels = Labels::new(tt);
+        let mut search: Vec<(bool, String, String)> = (0..tt.stations.len() as u32)
             .filter(|&i| tt.is_served(i))
             .map(|i| {
-                let name = tt.station(i).name.clone();
-                (!tt.is_train_station(i), name.clone(), name.to_lowercase())
+                let label = labels.of(i).to_string();
+                (!tt.is_train_station(i), label.clone(), label.to_lowercase())
             })
             .collect();
-        served.sort_unstable();
+        search.sort_unstable();
         let mut seen = std::collections::HashSet::new();
-        served.retain(|n| seen.insert(n.1.clone()));
-        let names = Arc::new(served);
+        search.retain(|n| seen.insert(n.1.clone()));
+        let names = Arc::new(StopNames { labels, search });
         self.names = Some((tt.clone(), names.clone()));
-        names
+        Some(names)
+    }
+
+    /// The feed's id of the stop that `text` plans from: the stop a label names, or the
+    /// first stop with that name. None when nothing is called that.
+    fn stop_id(&mut self, date: Date, text: &str) -> Option<String> {
+        let names = self.names(date)?;
+        let tt = &self.built.as_ref()?.1;
+        let i = names
+            .labels
+            .find(text)
+            .or_else(|| tt.station_by_name(text.trim()))?;
+        Some(tt.station(i).gtfs_id.clone())
     }
 
     /// The station or stop `text` names, as planning finds it, for Settings' home and work.
     /// [Session::search] can't be used to check a name: it lists nothing for a name that's
     /// already exact, which is what picking from the list gives.
     pub fn station_named(&mut self, date: Date, text: &str) -> Option<String> {
-        let tt = self.tt(date)?;
-        tt.station_by_name(text.trim()).map(|i| tt.station(i).name.clone())
+        self.stop(date, text).map(|r| r.name)
+    }
+
+    /// The stop `text` names, with its id, to save: None when nothing is called that.
+    pub fn stop(&mut self, date: Date, text: &str) -> Option<StopRef> {
+        let id = self.stop_id(date, text)?;
+        let name = self.label_for_id(&id)?;
+        Some(StopRef { name, id })
+    }
+
+    /// What the app calls the stop with the feed's id `id` today, if the timetable built
+    /// has it.
+    pub fn label_for_id(&mut self, id: &str) -> Option<String> {
+        let date = self.built.as_ref()?.0;
+        let names = self.names(date)?;
+        let tt = &self.built.as_ref()?.1;
+        tt.station_by_id(id).map(|i| names.labels.of(i).to_string())
+    }
+
+    /// Brings a saved stop up to date with the timetable built: its id is filled in from
+    /// its name when it has none, and its name is what the app calls that stop now. True
+    /// when either changed. A stop the timetable doesn't know is left as it is.
+    pub fn refresh_stop(&mut self, r: &mut StopRef) -> bool {
+        let Some(date) = self.built.as_ref().map(|b| b.0) else {
+            return false;
+        };
+        let found = match self.label_for_id(&r.id) {
+            Some(name) if !r.id.is_empty() => Some(StopRef {
+                name,
+                id: r.id.clone(),
+            }),
+            _ => self.stop(date, &r.name),
+        };
+        match found {
+            Some(f) if f != *r => {
+                *r = f;
+                true
+            }
+            _ => false,
+        }
     }
 
     /// Plans from `from` to `to` leaving after `time`: the fastest trip, then every place to
@@ -581,6 +636,7 @@ impl Session {
     ) -> Result<Planned, String> {
         let shapes = self.shapes.clone();
         self.ensure(date).ok_or(NO_TIMETABLE)?;
+        let ids = (self.stop_id(date, from), self.stop_id(date, to));
         let times_live = self.plan_tt(date).ok_or(NO_TIMETABLE)?.1;
         let tune = self.settings.changes_timetable();
         if tune && !matches!(&self.tuned, Some((d, l, _)) if *d == date && *l == times_live) {
@@ -592,8 +648,11 @@ impl Session {
             Some((_, _, t)) if tune => &**t,
             _ => self.plan_tt(date).ok_or(NO_TIMETABLE)?.0,
         };
-        let a = tt.station_by_name(from).ok_or_else(|| format!("No station called \"{from}\""))?;
-        let b = tt.station_by_name(to).ok_or_else(|| format!("No station called \"{to}\""))?;
+        let find = |id: Option<String>, text: &str| {
+            id.and_then(|id| tt.station_by_id(&id))
+                .ok_or_else(|| format!("No station called \"{text}\""))
+        };
+        let (a, b) = (find(ids.0, from)?, find(ids.1, to)?);
         if a == b {
             return Err("From and To are the same station".into());
         }
@@ -963,6 +1022,31 @@ pub(crate) mod tests {
         let sat = Date::from_ymd(2026, 12, 19);
         let rows = s.plan(sat, "Westall", "Upfield", 8 * 3600).unwrap_or_default();
         assert!(rows.is_empty() || !rows[0].has_journey);
+    }
+
+    #[test]
+    fn saved_stops_keep_their_ids() {
+        use crate::names::StopRef;
+        let mut s = Session::default();
+        s.set_feed(Arc::new(feed()));
+        let d = Date::from_ymd(2026, 12, 14);
+        assert_eq!(
+            s.stop(d, "westall station"),
+            Some(StopRef::new("Westall", "W"))
+        );
+        assert_eq!(s.stop(d, "Nowhere"), None);
+        // Saved before ids were kept: the id is filled in from the name.
+        let mut old = StopRef::named("town hall");
+        assert!(s.refresh_stop(&mut old));
+        assert_eq!(old, StopRef::new("Town Hall", "T"));
+        assert!(!s.refresh_stop(&mut old));
+        // Renamed in the feed: found by its id, shown by its new name.
+        let mut renamed = StopRef::new("Arden Street", "A");
+        assert!(s.refresh_stop(&mut renamed));
+        assert_eq!(renamed, StopRef::new("Arden", "A"));
+        // Not in the timetable: left as saved.
+        let mut gone = StopRef::new("Nowhere", "Z");
+        assert!(!s.refresh_stop(&mut gone));
     }
 
     /// [feed] with the same three trips every 15 minutes, four times.

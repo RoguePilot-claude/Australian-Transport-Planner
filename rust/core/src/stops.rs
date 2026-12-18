@@ -5,14 +5,19 @@
 use crate::geo;
 use crate::gtfs::{Feed, Mode};
 use crate::map::{LatLon, View};
-use crate::timetable::{display_name, normalise_name};
+use crate::timetable::{area_name, display_name, normalise_name};
 use std::collections::HashMap;
 
 /// One stop on the map.
 #[derive(Clone, Debug, PartialEq)]
 pub struct StopPoint {
-    /// The name as the Trip tab shows it, which is also what plans from it.
+    /// The feed's id for the stop, which the timetable knows it by.
+    pub id: String,
+    /// The stop's own name. The Trip tab shows [crate::names::Labels]' name for it, which
+    /// adds the suburb when stops far apart share a name.
     pub name: String,
+    /// The suburb or area after the feed's name, if any.
+    pub area: String,
     pub at: LatLon,
     pub mode: Mode,
 }
@@ -71,7 +76,8 @@ impl StopIndex {
                     _ => continue,
                 }
             };
-            stops.push(StopPoint { name: display_name(&s.name), at: LatLon::new(lat, lon), mode: mode_of_id(&s.id) });
+            let (id, name, area) = (s.id.clone(), display_name(&s.name), area_name(&s.name));
+            stops.push(StopPoint { id, name, area, at: LatLon::new(lat, lon), mode: mode_of_id(&s.id) });
         }
         StopIndex::new(stops)
     }
@@ -96,6 +102,11 @@ impl StopIndex {
 
     pub fn get(&self, i: u32) -> &StopPoint {
         &self.stops[i as usize]
+    }
+
+    /// The stop with the feed's id `id`.
+    pub fn find_id(&self, id: &str) -> Option<u32> {
+        self.stops.iter().position(|s| s.id == id).map(|i| i as u32)
     }
 
     fn cell(&self, p: LatLon) -> (i64, i64) {
@@ -189,13 +200,14 @@ impl StopIndex {
 
     /// Stops whose name matches `query`: names starting with it first, then names with a
     /// word starting with it, then names containing it; train stations first among equals.
-    /// A name shared by several stops (two sides of a road) is listed once, the first found.
+    /// A name shared by several stops in one suburb (two sides of a road) is listed once, the
+    /// first found; stops with the same name in different suburbs are each listed.
     pub fn search(&self, query: &str, max: usize) -> Vec<u32> {
         let q = normalise_name(query);
         if q.is_empty() {
             return Vec::new();
         }
-        let mut found: Vec<(u8, u8, &str, u32)> = Vec::new();
+        let mut found: Vec<(u8, u8, &str, &str, u32)> = Vec::new();
         for (i, s) in self.stops.iter().enumerate() {
             let n = normalise_name(&s.name);
             let rank = if n.starts_with(&q) {
@@ -207,11 +219,11 @@ impl StopIndex {
             } else {
                 continue;
             };
-            found.push((rank, mode_rank(s.mode), s.name.as_str(), i as u32));
+            found.push((rank, mode_rank(s.mode), s.name.as_str(), s.area.as_str(), i as u32));
         }
         found.sort();
         let mut seen = std::collections::HashSet::new();
-        found.into_iter().filter(|f| seen.insert(f.2)).take(max).map(|f| f.3).collect()
+        found.into_iter().filter(|f| seen.insert((f.2, f.3))).take(max).map(|f| f.4).collect()
     }
 }
 
@@ -246,7 +258,7 @@ mod tests {
     use super::*;
 
     fn stop(name: &str, lat: f64, lon: f64, mode: Mode) -> StopPoint {
-        StopPoint { name: name.into(), at: LatLon::new(lat, lon), mode }
+        StopPoint { id: name.into(), name: name.into(), area: String::new(), at: LatLon::new(lat, lon), mode }
     }
 
     fn index() -> StopIndex {

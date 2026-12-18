@@ -30,6 +30,9 @@ const MAX_CHAIN: usize = 8;
 pub struct Station {
     pub gtfs_id: String,
     pub name: String,
+    /// The suburb or area in brackets after the feed's name ("Port Melbourne" for "Raglan
+    /// St/Albert St (Port Melbourne)"), or empty: tells apart stops that share a name.
+    pub area: String,
     /// Position for the map; NaN when the feed has none.
     pub lat: f64,
     pub lon: f64,
@@ -38,7 +41,7 @@ pub struct Station {
 impl Station {
     /// A station with no position (tests, or feeds without coordinates).
     pub fn new(gtfs_id: impl Into<String>, name: impl Into<String>) -> Station {
-        Station { gtfs_id: gtfs_id.into(), name: name.into(), lat: f64::NAN, lon: f64::NAN }
+        Station { gtfs_id: gtfs_id.into(), name: name.into(), area: String::new(), lat: f64::NAN, lon: f64::NAN }
     }
 
     pub fn has_position(&self) -> bool {
@@ -426,6 +429,12 @@ impl Timetable {
         self.lines.iter().position(|l| l.eq_ignore_ascii_case(name)).map(|i| i as u16)
     }
 
+    /// The station with the feed's id `id` (a parent station's or a stand-alone stop's).
+    /// Looked through in full: it is needed a few times a plan, not in the search itself.
+    pub fn station_by_id(&self, id: &str) -> Option<u32> {
+        self.stations.iter().position(|s| s.gtfs_id == id).map(|i| i as u32)
+    }
+
     /// Finds a station by name, ignoring case and words like "Station".
     pub fn station_by_name(&self, name: &str) -> Option<u32> {
         self.by_name.get(&normalise_name(name)).copied()
@@ -551,6 +560,16 @@ pub fn display_name(raw: &str) -> String {
         }
     }
     s.trim().to_string()
+}
+
+/// The bracketed part at the end of a feed name: "Port Melbourne" for "Raglan St/Albert St
+/// (Port Melbourne)". Empty when there is none.
+pub fn area_name(raw: &str) -> String {
+    let s = raw.trim();
+    match (s.ends_with(')'), s.rfind('(')) {
+        (true, Some(i)) => s[i + 1..s.len() - 1].trim().to_string(),
+        _ => String::new(),
+    }
 }
 
 /// True when this ride starts on a replacement bus rather than a train.
@@ -756,7 +775,7 @@ pub fn build_with(feed: &Feed, date: Date, links: &[WalkingLink], modes: &[Mode]
         *station_index.entry(st).or_insert_with(|| {
             let s = &feed.stops[st as usize];
             let (lat, lon) = position_of(st);
-            stations.push(Station { gtfs_id: s.id.clone(), name: display_name(&s.name), lat, lon });
+            stations.push(Station { gtfs_id: s.id.clone(), name: display_name(&s.name), area: area_name(&s.name), lat, lon });
             stations.len() as u32 - 1
         })
     };

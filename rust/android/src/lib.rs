@@ -27,6 +27,7 @@ use trainplanner_core::tiles::{self, TileKey};
 use trainplanner_core::current::CurrentTrip;
 use trainplanner_core::freshness::{self, TimetableInfo};
 use trainplanner_core::home::{self, HomeWork};
+use trainplanner_core::names::StopRef;
 use trainplanner_core::recent;
 use trainplanner_core::settings::{Modes, Settings, CUTOFF_CHOICES, EXTRA_CHANGE_CHOICES, WALK_CHOICES, WAY_BACK_CHOICES};
 use trainplanner_core::motion::Motion;
@@ -153,7 +154,7 @@ struct App {
     positions_got: Option<Instant>,
     /// The last trip planned (from, to, leave time, date), to plan again on new live info.
     last_request: Option<(String, String, i32, Day)>,
-    recent: Vec<String>,
+    recent: Vec<StopRef>,
     /// The trip pinned on the Current tab, that trip found in the timetable (with live news
     /// when today), and whether the Map tab shows it rather than the selected option.
     current: Option<CurrentTrip>,
@@ -605,12 +606,12 @@ fn wire_home_work(ui: &AppWindow, app: &Shared) {
         ui.set_work_matches(strings(vec![]));
         let date = selected_date(&ui);
         // Each box has to name a station or stop the timetable knows, when there is one.
-        let check = |text: &str| -> Option<String> {
+        let check = |text: &str| -> Option<StopRef> {
             let mut g = a.lock().unwrap();
             if !g.session.has_feed() {
-                return Some(text.trim().to_string());
+                return Some(StopRef::named(text));
             }
-            g.session.station_named(date, text)
+            g.session.stop(date, text)
         };
         let (home_text, work_text) = (ui.get_home_text(), ui.get_work_text());
         let (Some(h), Some(w)) = (check(&home_text), check(&work_text)) else {
@@ -618,7 +619,7 @@ fn wire_home_work(ui: &AppWindow, app: &Shared) {
             show_home_work(&ui, &HomeWork::default(), &format!("No station or stop is called {bad}. Pick one from the list as you type."));
             return;
         };
-        let hw = HomeWork::new(&h, &w);
+        let hw = HomeWork::of(&h, &w);
         if !hw.is_set() {
             show_home_work(&ui, &hw, "Home and work need to be two different stations.");
             return;
@@ -788,8 +789,8 @@ fn wire_plans(ui: &AppWindow, app: &Shared) {
         }
         {
             let mut g = a.lock().unwrap();
-            let fav = Favourite::new(from.trim(), to.trim());
-            g.favourites = if favourites::contains(&g.favourites, &from, &to) {
+            let fav = trip_of(&mut g, selected_date(&ui), &from, &to);
+            g.favourites = if favourites::contains(&g.favourites, &fav) {
                 favourites::remove(&g.favourites, &fav)
             } else {
                 favourites::add(&g.favourites, fav)
@@ -1324,9 +1325,8 @@ fn wire_map_picks(ui: &AppWindow, app: &Shared) {
         let at = {
             let mut g = a.lock().unwrap();
             g.picked = None;
-            g.stops.as_ref().and_then(|ix| ix.search(&text, 1).first().map(|&i| ix.get(i))).filter(|s| {
-                trainplanner_core::timetable::normalise_name(&s.name) == trainplanner_core::timetable::normalise_name(&text)
-            }).map(|s| s.at)
+            let id = g.session.stop(selected_date(&ui), &text).map(|r| r.id).unwrap_or_default();
+            g.stops.as_ref().and_then(|ix| ix.find_id(&id).map(|i| ix.get(i).at))
         };
         show_stop(&ui, &a);
         ui.set_tab(1);
@@ -1392,7 +1392,7 @@ fn wire_map_picks(ui: &AppWindow, app: &Shared) {
         let ui = weak.unwrap();
         let name = {
             let mut g = a.lock().unwrap();
-            let name = g.picked.zip(g.stops.as_ref()).map(|(i, ix)| ix.get(i).name.clone());
+            let name = g.picked.and_then(|i| stop_label(&mut g, i));
             g.picked = None;
             name
         };
@@ -1970,7 +1970,8 @@ fn show_plan(
                     g.open_legs.retain(|(k, _)| k == PIN);
                     g.planned_at = Some(Instant::now());
                     let _ = std::fs::write(g.data_dir.join(LAST_TRIP_FILE), format!("{from}\t{to}"));
-                    g.recent = recent::push(&g.recent, &[&from, &to]);
+                    let stops = [stop_of(&mut g, date, &from), stop_of(&mut g, date, &to)];
+                    g.recent = recent::push(&g.recent, &stops);
                     let _ = std::fs::write(g.data_dir.join(RECENT_FILE), recent::encode(&g.recent));
                 }
                 keep
@@ -2584,13 +2585,28 @@ enum Find {
 fn show_finds(ui: &AppWindow, app: &Shared, finds: Vec<Find>) {
     let rows: Vec<MapFind> = {
         let g = app.lock().unwrap();
+        // A stop's suburb goes after its name when another result has the same name.
+        let names: Vec<&str> = finds
+            .iter()
+            .filter_map(|f| match f {
+                Find::Stop(i) | Find::NearStop(i, _) => g.stops.as_ref().map(|ix| ix.get(*i).name.as_str()),
+                _ => None,
+            })
+            .collect();
+        let title = |s: &stops::StopPoint| {
+            if s.area.is_empty() || names.iter().filter(|n| **n == s.name).count() < 2 {
+                s.name.clone()
+            } else {
+                format!("{} ({})", s.name, s.area)
+            }
+        };
         finds
             .iter()
             .map(|f| match f {
                 Find::Stop(i) => {
                     let s = g.stops.as_ref().map(|ix| ix.get(*i).clone());
                     MapFind {
-                        title: s.as_ref().map(|s| s.name.clone()).unwrap_or_default().into(),
+                        title: s.as_ref().map(&title).unwrap_or_default().into(),
                         detail: s.map(|s| stops::kind_label(s.mode)).unwrap_or_default().into(),
                         kind: 0,
                     }
@@ -2598,7 +2614,7 @@ fn show_finds(ui: &AppWindow, app: &Shared, finds: Vec<Find>) {
                 Find::NearStop(i, m) => {
                     let s = g.stops.as_ref().map(|ix| ix.get(*i).clone());
                     MapFind {
-                        title: s.as_ref().map(|s| s.name.clone()).unwrap_or_default().into(),
+                        title: s.as_ref().map(&title).unwrap_or_default().into(),
                         detail: s.map(|s| format!("{}, {} away", stops::kind_label(s.mode), stops::distance_label(*m))).unwrap_or_default().into(),
                         kind: 0,
                     }
@@ -3008,6 +3024,59 @@ fn save_favourites(g: &App) {
     widget::refresh();
 }
 
+/// The stop `text` names, with its id when the timetable knows it.
+fn stop_of(g: &mut App, date: Day, text: &str) -> StopRef {
+    if !g.session.has_feed() {
+        return StopRef::named(text);
+    }
+    g.session.stop(date, text).unwrap_or_else(|| StopRef::named(text))
+}
+
+/// The trip from `from` to `to`, as it would be saved.
+fn trip_of(g: &mut App, date: Day, from: &str, to: &str) -> Favourite {
+    Favourite::of(&stop_of(g, date, from), &stop_of(g, date, to))
+}
+
+/// What the Trip tab calls the map's stop `s`: its name, with its suburb when stops far
+/// apart share that name.
+fn stop_label(g: &mut App, s: u32) -> Option<String> {
+    let stop = g.stops.as_ref().filter(|ix| (s as usize) < ix.len())?.get(s).clone();
+    Some(g.session.label_for_id(&stop.id).unwrap_or(stop.name))
+}
+
+/// Brings the saved trips, recent stops, and home and work up to date with the timetable
+/// just loaded: each keeps its stop's id, filled in from its name when it was saved before
+/// ids were kept, and the name the app now shows for that stop.
+fn refresh_saved_stops(g: &mut App) {
+    let mut favs = std::mem::take(&mut g.favourites);
+    let mut changed = false;
+    for f in &mut favs {
+        let (mut from, mut to) = (f.from_stop(), f.to_stop());
+        if g.session.refresh_stop(&mut from) | g.session.refresh_stop(&mut to) {
+            *f = Favourite::of(&from, &to);
+            changed = true;
+        }
+    }
+    g.favourites = favs;
+    if changed {
+        let _ = std::fs::write(g.data_dir.join(FAVOURITES_FILE), favourites::encode(&g.favourites));
+    }
+    let mut recent = std::mem::take(&mut g.recent);
+    let changed = recent.iter_mut().fold(false, |c, r| g.session.refresh_stop(r) | c);
+    g.recent = recent::push(&[], &recent);
+    if changed {
+        let _ = std::fs::write(g.data_dir.join(RECENT_FILE), recent::encode(&g.recent));
+    }
+    let path = g.data_dir.join(HOME_FILE);
+    let hw = HomeWork::decode(&std::fs::read_to_string(&path).unwrap_or_default());
+    if hw.is_set() {
+        let (mut home, mut work) = (hw.home_stop(), hw.work_stop());
+        if g.session.refresh_stop(&mut home) | g.session.refresh_stop(&mut work) {
+            let _ = std::fs::write(&path, HomeWork::of(&home, &work).encode());
+        }
+    }
+}
+
 /// Settings' home and work boxes and the line under them; `problem`, when not empty, takes
 /// the line's place and the boxes keep what was typed.
 fn show_home_work(ui: &AppWindow, hw: &HomeWork, problem: &str) {
@@ -3031,10 +3100,11 @@ fn show_home_work(ui: &AppWindow, hw: &HomeWork, problem: &str) {
 
 /// The Saved tab's list, and whether the trip in From and To is one of them.
 fn show_favourites(ui: &AppWindow, app: &Shared) {
-    let g = app.lock().unwrap();
+    let mut g = app.lock().unwrap();
     let rows: Vec<FavRow> = g.favourites.iter().map(|f| FavRow { title: f.title().into() }).collect();
     ui.set_favourites(ModelRc::new(VecModel::from(rows)));
-    ui.set_is_favourite(favourites::contains(&g.favourites, &ui.get_from_text(), &ui.get_to_text()));
+    let shown = trip_of(&mut g, selected_date(ui), &ui.get_from_text(), &ui.get_to_text());
+    ui.set_is_favourite(favourites::contains(&g.favourites, &shown));
     // The widget's trip choice in Settings.
     let shown = std::fs::read_to_string(g.data_dir.join(WIDGET_TRIP_FILE)).unwrap_or_default();
     let hw = HomeWork::decode(&std::fs::read_to_string(g.data_dir.join(HOME_FILE)).unwrap_or_default());
@@ -3392,6 +3462,7 @@ fn spawn_load(
                     }
                     g.stops = Some(stops);
                     g.picked = None;
+                    refresh_saved_stops(&mut g);
                     let due = g.session.settings().auto_update && freshness::needs_update(g.timetable.as_ref(), update::now_unix());
                     (warnings, due)
                 }

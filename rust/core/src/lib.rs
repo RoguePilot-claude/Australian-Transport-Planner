@@ -16,6 +16,7 @@ pub mod links;
 pub mod live;
 pub mod map;
 pub mod motion;
+pub mod names;
 pub mod places;
 pub mod planner;
 pub mod recent;

@@ -5,15 +5,19 @@
 //! timetable, not from these names.
 
 use crate::favourites::Favourite;
+use crate::names::StopRef;
 use crate::settings::Settings;
 use crate::timetable::normalise_name;
 use crate::Seconds;
 
-/// The two stations, as the timetable names them. Both empty when not set.
+/// The two stations, as the app names them, and the feed's ids for them once known. Both
+/// names empty when not set.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct HomeWork {
     pub home: String,
     pub work: String,
+    pub home_id: String,
+    pub work_id: String,
 }
 
 /// What `widget_trip.txt` holds when the widget shows home and work.
@@ -21,7 +25,20 @@ pub const WIDGET_HOME: &str = "home";
 
 impl HomeWork {
     pub fn new(home: &str, work: &str) -> Self {
-        HomeWork { home: home.trim().to_string(), work: work.trim().to_string() }
+        HomeWork::of(&StopRef::named(home), &StopRef::named(work))
+    }
+
+    pub fn of(home: &StopRef, work: &StopRef) -> Self {
+        let (h, w) = (StopRef::new(&home.name, &home.id), StopRef::new(&work.name, &work.id));
+        HomeWork { home: h.name, work: w.name, home_id: h.id, work_id: w.id }
+    }
+
+    pub fn home_stop(&self) -> StopRef {
+        StopRef { name: self.home.clone(), id: self.home_id.clone() }
+    }
+
+    pub fn work_stop(&self) -> StopRef {
+        StopRef { name: self.work.clone(), id: self.work_id.clone() }
     }
 
     /// Both stations are set and differ.
@@ -29,9 +46,15 @@ impl HomeWork {
         !self.home.is_empty() && !self.work.is_empty() && normalise_name(&self.home) != normalise_name(&self.work)
     }
 
-    /// "home=…" and "work=…" lines.
+    /// "home=…" and "work=…" lines, then "home_id=…" and "work_id=…" once the ids are known.
     pub fn encode(&self) -> String {
-        format!("home={}\nwork={}\n", self.home, self.work)
+        let mut s = format!("home={}\nwork={}\n", self.home, self.work);
+        for (key, id) in [("home_id", &self.home_id), ("work_id", &self.work_id)] {
+            if !id.is_empty() {
+                s += &format!("{key}={id}\n");
+            }
+        }
+        s
     }
 
     pub fn decode(text: &str) -> HomeWork {
@@ -40,6 +63,8 @@ impl HomeWork {
             match line.split_once('=') {
                 Some(("home", v)) => h.home = v.trim().to_string(),
                 Some(("work", v)) => h.work = v.trim().to_string(),
+                Some(("home_id", v)) => h.home_id = v.trim().to_string(),
+                Some(("work_id", v)) => h.work_id = v.trim().to_string(),
                 _ => {}
             }
         }
@@ -48,12 +73,13 @@ impl HomeWork {
 
     /// Home to work as a saved trip.
     pub fn trip(&self) -> Favourite {
-        Favourite::new(&self.home, &self.work)
+        Favourite::of(&self.home_stop(), &self.work_stop())
     }
 
     /// Whether `from` to `to` is home to work or work to home.
     pub fn matches(&self, from: &str, to: &str) -> bool {
-        let (f, t, h, w) = (normalise_name(from), normalise_name(to), normalise_name(&self.home), normalise_name(&self.work));
+        let (f, t, h, w) =
+            (normalise_name(from), normalise_name(to), normalise_name(&self.home), normalise_name(&self.work));
         self.is_set() && ((f == h && t == w) || (f == w && t == h))
     }
 
@@ -130,6 +156,11 @@ mod tests {
     #[test]
     fn keeps_and_reads_back() {
         assert_eq!(HomeWork::decode(&hw().encode()), hw());
+        assert_eq!(hw().encode(), "home=Sunshine\nwork=Box Hill\n");
+        let ids = HomeWork::of(&StopRef::new("Sunshine", "vic:rail:SUN"), &StopRef::new("Box Hill", "vic:rail:BOX"));
+        assert_eq!(ids.encode(), "home=Sunshine\nwork=Box Hill\nhome_id=vic:rail:SUN\nwork_id=vic:rail:BOX\n");
+        assert_eq!(HomeWork::decode(&ids.encode()), ids);
+        assert_eq!(ids.trip().from_id, "vic:rail:SUN");
         assert!(!HomeWork::decode("").is_set());
         assert!(!HomeWork::new("Box Hill", "box hill").is_set());
     }
