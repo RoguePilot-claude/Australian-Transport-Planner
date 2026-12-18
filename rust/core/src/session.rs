@@ -110,9 +110,11 @@ pub struct Session {
     /// day and whether it was built from live times.
     tuned: Option<(Date, bool, Arc<Timetable>)>,
     /// Names for search, and the timetable they were made from.
-    #[allow(clippy::type_complexity)]
-    names: Option<(Arc<Timetable>, Arc<Vec<(bool, String, String)>>)>,
+    names: Option<(Arc<Timetable>, SearchNames)>,
 }
+
+/// Every served station's name once: (not a train station, name, name in lower case).
+type SearchNames = Arc<Vec<(bool, String, String)>>;
 
 impl Default for Session {
     fn default() -> Self {
@@ -299,7 +301,7 @@ impl Session {
     /// Every served station's name once, train stations first, with its lower case, made once
     /// per timetable: search runs on each key typed. Any day's timetable will do, so picking
     /// another day doesn't build that day's before a name can be typed.
-    fn names(&mut self, date: Date) -> Arc<Vec<(bool, String, String)>> {
+    fn names(&mut self, date: Date) -> SearchNames {
         if self.built.is_none() {
             self.ensure(date);
         }
@@ -329,13 +331,8 @@ impl Session {
     /// [Session::search] can't be used to check a name: it lists nothing for a name that's
     /// already exact, which is what picking from the list gives.
     pub fn station_named(&mut self, date: Date, text: &str) -> Option<String> {
-        self.resolve(date, text.trim())
-    }
-
-    /// The exact station name for what the user typed, if there is one.
-    pub fn resolve(&mut self, date: Date, name: &str) -> Option<String> {
         let tt = self.tt(date)?;
-        tt.station_by_name(name).map(|i| tt.station(i).name.clone())
+        tt.station_by_name(text.trim()).map(|i| tt.station(i).name.clone())
     }
 
     /// Plans from `from` to `to` leaving after `time`: the fastest trip, then every place to
@@ -653,7 +650,7 @@ impl Session {
     pub fn train_info(&mut self, date: Date, trip_id: &str, now: Seconds, feed: Option<&LiveFeed>) -> Option<TrainInfo> {
         self.ensure(date)?;
         let (tt, _) = self.plan_tt(date)?;
-        let t = tt.trips.iter().position(|t| realtime_trip_ids(&t.gtfs_id).contains(&trip_id))?;
+        let t = tt.trips.iter().position(|t| realtime_trip_ids(&t.gtfs_id).any(|id| id == trip_id))?;
         let trip = &tt.trips[t];
         let rides: Vec<_> = tt.trip_connections[t].iter().map(|&i| tt.connections[i as usize]).collect();
         let last = *rides.last()?;
@@ -690,13 +687,14 @@ impl Session {
     /// Lays live news over the options of the last plan (same order as [Session::plan]
     /// returned them). Clears it when `feed` is None.
     pub fn apply_live(&mut self, views: &mut [OptionView], feed: Option<&LiveFeed>) {
-        let Some((date, journeys, times_live)) = self.last_plan.clone() else { return };
+        let Some(date) = self.last_plan.as_ref().map(|p| p.0) else { return };
         if self.ensure(date).is_none() {
             return;
         }
         let car_parks = self.settings.car_park_alerts;
-        let Some((tt, _)) = self.plan_tt(date) else { return };
-        for (v, j) in views.iter_mut().zip(&journeys) {
+        let (Some((_, journeys, times_live)), Some((tt, _))) = (&self.last_plan, self.plan_tt(date)) else { return };
+        let times_live = *times_live;
+        for (v, j) in views.iter_mut().zip(journeys) {
             v.live_summary.clear();
             v.live_level = LiveLevel::None;
             v.alerts.clear();
@@ -897,7 +895,7 @@ pub(crate) mod tests {
         assert!(i.title.contains(" to "), "{}", i.title);
         assert_eq!(i.stops.iter().map(|s| s.0.as_str()).collect::<Vec<_>>(), ["Town Hall", "Arden"]);
         assert_eq!(i.stops[0].2, hm(8, 30));
-        assert_eq!(s.resolve(d, &i.stops[0].1).as_deref(), Some("Town Hall"));
+        assert_eq!(s.station_named(d, &i.stops[0].1).as_deref(), Some("Town Hall"));
         assert!(i.detail.contains("Next stop Town Hall at"), "{}", i.detail);
         assert!(s.train_info(d, "s1", hm(8, 10), None).is_some());
         let mut live = LiveFeed::default();

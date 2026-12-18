@@ -110,8 +110,8 @@ pub struct OptionLive {
 }
 
 /// The GTFS trip ids behind a router trip ("a+b" for a train that carries on, "@prev" for yesterday's).
-pub fn realtime_trip_ids(gtfs_id: &str) -> Vec<&str> {
-    gtfs_id.strip_suffix("@prev").unwrap_or(gtfs_id).split('+').collect()
+pub fn realtime_trip_ids(gtfs_id: &str) -> std::str::Split<'_, char> {
+    gtfs_id.strip_suffix("@prev").unwrap_or(gtfs_id).split('+')
 }
 
 fn minutes(seconds: i32) -> i32 {
@@ -136,7 +136,7 @@ pub fn with_live(tt: &Timetable, feed: &LiveFeed) -> Option<Timetable> {
     }
     let mut out = Vec::with_capacity(tt.connections.len());
     for (t, trip) in tt.trips.iter().enumerate() {
-        let ids = realtime_trip_ids(&trip.gtfs_id);
+        let ids: Vec<&str> = realtime_trip_ids(&trip.gtfs_id).collect();
         // Station to delay, and the first delay, for each part of the train.
         let at_station: Vec<Option<StationDelays>> = ids
             .iter()
@@ -222,7 +222,7 @@ pub fn journey_live(j: &Journey, tt: &Timetable, feed: &LiveFeed, times_are_live
             Leg::Ride { from, to, start, end, trip, .. } => {
                 lines.extend(tt.ride_segments(l).iter().map(|s| s.0));
                 let t = &tt.trips[trip as usize];
-                let ids = realtime_trip_ids(&t.gtfs_id);
+                let ids: Vec<&str> = realtime_trip_ids(&t.gtfs_id).collect();
                 let part = t.parts.iter().rposition(|p| p.0 <= start).unwrap_or(0);
                 let arr_part = t.parts.iter().rposition(|p| p.0 < end).unwrap_or(0).max(part);
                 let is_cancelled = ids.iter().any(|id| feed.cancelled.contains(*id));
@@ -324,7 +324,7 @@ impl TrainPick {
         let mut lines: HashSet<u16> = HashSet::new();
         for l in j.rides() {
             if let Leg::Ride { trip, .. } = *l {
-                own.extend(realtime_trip_ids(&tt.trips[trip as usize].gtfs_id).into_iter().map(str::to_string));
+                own.extend(realtime_trip_ids(&tt.trips[trip as usize].gtfs_id).map(str::to_string));
                 lines.extend(tt.ride_segments(l).iter().map(|s| s.0));
             }
         }
@@ -775,7 +775,7 @@ pub(crate) mod tests {
             l.alerts.iter().map(|a| a.header.as_str()).collect::<Vec<_>>(),
             ["Buses replace Upfield trains", "Lift out of order at Town Hall"]
         );
-        assert_eq!(realtime_trip_ids("a+b@prev"), ["a", "b"]);
+        assert_eq!(realtime_trip_ids("a+b@prev").collect::<Vec<_>>(), ["a", "b"]);
 
         // Car park alerts show unless the setting hides them.
         f.alerts.push(a("Town Hall: Car park closed for works", &[], &["THL-P1"], 0, 0));
