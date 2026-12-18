@@ -100,7 +100,23 @@ impl<'a> Planner<'a> {
         let mut from = origin;
         let mut ready = depart_after;
         let mut line = None;
+        if origin == destination {
+            return None;
+        }
         for ic in interchanges {
+            if from == ic.alight {
+                // Already there (a change pinned at the origin, or the same station twice): no
+                // ride to route and no change time. "Change at the origin onto line X" just
+                // means "board line X here".
+                if ic.is_walk() {
+                    let secs = tt.walk_seconds(ic.alight, ic.board)?;
+                    legs.push(Leg::Walk { from: ic.alight, to: ic.board, start: ready, end: ready + secs });
+                    ready += secs;
+                }
+                from = ic.board;
+                line = ic.board_line.or(line);
+                continue;
+            }
             let part = self.router.earliest_arrival(from, ic.alight, ready, line)?;
             let arr = part.arrival();
             legs.extend(part.legs);
@@ -113,6 +129,10 @@ impl<'a> Planner<'a> {
             }
             from = ic.board;
             line = ic.board_line;
+        }
+        // A change pinned at the destination itself: the trip already ends there.
+        if from == destination && !legs.is_empty() {
+            return Some(Journey { legs });
         }
         let last = self.router.earliest_arrival(from, destination, ready, line)?;
         legs.extend(last.legs);
