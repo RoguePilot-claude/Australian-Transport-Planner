@@ -20,6 +20,9 @@
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
     <!-- Delays and alerts on the pinned trip (PinAlerts.java): asked when you first pin a trip. -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- Installing a newer build the app downloaded (AppInstaller.java). Android still asks
+         once to allow installs from this app, and confirms every install itself. -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
     <application
         android:hasCode="true"
@@ -88,5 +91,11 @@
             android:name=".TimetableJob"
             android:exported="false"
             android:permission="android.permission.BIND_JOB_SERVICE" />
+        <!-- Hands a downloaded build to Android's installer (UpdateFiles.java). -->
+        <provider
+            android:name=".UpdateFiles"
+            android:authorities="au.trainplanner.rust.updates"
+            android:exported="false"
+            android:grantUriPermissions="true" />
     </application>
 </manifest>

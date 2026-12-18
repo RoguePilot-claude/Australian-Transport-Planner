@@ -1353,9 +1353,14 @@ component StationField inherits VerticalLayout {
     }
 }
 
-// A newer build of the app is out: what it is, "Download" and "Not now".
+// A newer build of the app is out: what it is, "Download" (or "Install" once downloaded)
+// and "Not now", the download's progress, and what Android needs next.
 component AppUpdateNotice inherits Rectangle {
     in property <string> text;
+    in property <bool> ready;
+    in property <string> busy;
+    in property <float> progress;
+    in property <string> note;
     callback get();
     callback later();
     border-radius: 8px;
@@ -1366,11 +1371,22 @@ component AppUpdateNotice inherits Rectangle {
         padding: 12px;
         spacing: 8px;
         Text { text: root.text; wrap: word-wrap; font-size: 13px; color: Look.ink; }
-        HorizontalLayout {
+        if root.busy != "": VerticalLayout {
+            spacing: 4px;
+            Text { text: root.busy; font-size: 12px; wrap: word-wrap; color: Look.ink; }
+            ProgressIndicator { progress: root.progress; indeterminate: root.progress < 0; height: 6px; }
+        }
+        if root.busy == "": HorizontalLayout {
             alignment: start;
             spacing: 8px;
-            Btn { text: "Download"; primary: true; clicked => { root.get(); } }
+            Btn { text: root.ready ? "Install" : "Download"; primary: true; clicked => { root.get(); } }
             Btn { text: "Not now"; clicked => { root.later(); } }
+        }
+        Text {
+            text: root.note != "" ? root.note : "It downloads here, then Android asks you to confirm the install (the first time, it asks to allow installs from MTP).";
+            font-size: 12px;
+            wrap: word-wrap;
+            color: root.note != "" ? Tone.warn : Look.ink.with-alpha(0.7);
         }
     }
 }
@@ -1498,6 +1514,12 @@ export component AppWindow inherits Window {
     in property <bool> app-update-checking;
     // A newer build was found, even if its notice was put off.
     in property <bool> app-update-newer;
+    // The newer build is downloaded and ready to install; the download's progress text ("" when
+    // not downloading) and fraction (-1 when unknown); what to do next or what went wrong.
+    in property <bool> app-update-ready;
+    in property <string> app-update-busy;
+    in property <float> app-update-progress: -1;
+    in property <string> app-update-note;
     in-out property <int> app-update-check-index;
     callback app-update-get();
     callback app-update-later();
@@ -1899,6 +1921,10 @@ export component AppWindow inherits Window {
                 }
                 if root.app-update-notice != "": AppUpdateNotice {
                     text: root.app-update-notice;
+                    ready: root.app-update-ready;
+                    busy: root.app-update-busy;
+                    progress: root.app-update-progress;
+                    note: root.app-update-note;
                     get => { root.app-update-get(); }
                     later => { root.app-update-later(); }
                 }
@@ -2577,11 +2603,18 @@ export component AppWindow inherits Window {
                                 clicked => { root.app-update-check(); }
                             }
                             if root.app-update-newer: Btn {
-                                text: "Download";
+                                text: root.app-update-ready ? "Install" : "Download";
                                 primary: true;
+                                enabled: root.app-update-busy == "";
                                 clicked => { root.app-update-get(); }
                             }
                         }
+                        if root.app-update-busy != "": VerticalLayout {
+                            spacing: 4px;
+                            Text { text: root.app-update-busy; font-size: 12px; wrap: word-wrap; color: Look.ink; }
+                            ProgressIndicator { progress: root.app-update-progress; indeterminate: root.app-update-progress < 0; height: 6px; }
+                        }
+                        if root.app-update-note != "": Text { text: root.app-update-note; font-size: 12px; wrap: word-wrap; color: Tone.warn; }
                     }
                 }
                 SettingChoice {
@@ -2805,6 +2838,10 @@ export component AppWindow inherits Window {
                 if root.timetable-warning != "": Text { text: root.timetable-warning; wrap: word-wrap; font-size: 13px; color: Tone.warn; }
                 if root.app-update-notice != "": AppUpdateNotice {
                     text: root.app-update-notice;
+                    ready: root.app-update-ready;
+                    busy: root.app-update-busy;
+                    progress: root.app-update-progress;
+                    note: root.app-update-note;
                     get => { root.app-update-get(); }
                     later => { root.app-update-later(); }
                 }

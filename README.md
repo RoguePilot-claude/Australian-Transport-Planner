@@ -60,8 +60,10 @@ docs alone needs no new build.
 The workflow bakes N into the app (`TRAINPLANNER_BUILD`), and the app reads this
 repository's releases from GitHub's API (no sign-in) about once a day when it opens. When a
 higher `build-N` with an APK is out, the Trip tab (and the home screen in **One home
-screen**) shows "Test build N is out" with **Download**, which opens the APK in the phone's
-browser to install over this one, and **Not now**, which hides that build's notice.
+screen**) shows "Test build N is out" with **Download**, which downloads the APK inside the
+app (with progress) and opens Android's installer, and **Not now**, which hides that
+build's notice. The first time, Android asks to allow installs from MTP ("Allow from this
+source"); come back and tap **Install**. Android confirms every install itself.
 Settings > **App** says which build this is, has **Check now**, and **Look for new app
 builds** turns the daily check off. Offline, the check fails quietly and tries again next
 time. A build made by hand has no number and is never told about one. See
@@ -198,7 +200,7 @@ live times (a late train is moved, a cancelled one left out) and the map shows l
 - **Timetable**: what's saved and until when, **Update now**, **Import zip**, **Update the
   timetable** (weekly by itself, or only when you tap) and **Plan with**.
 - **App**: which test build this is and what the last check found, **Check now**, and
-  **Download** when a newer build is out. **Look for new app builds**: daily when the app
+  **Download** (then **Install**) when a newer build is out. **Look for new app builds**: daily when the app
   opens, or only when you tap Check now.
 - **Live delays**: the API key.
 - **Home trip and widget go the way back from**: never, or from 11:00 to 15:00. From that

@@ -133,6 +133,31 @@ impl CheckState {
     }
 }
 
+/// The file a downloaded build is saved as, in the app's updates folder.
+pub fn apk_name(build: u32) -> String {
+    format!("MTP-build-{build}.apk")
+}
+
+/// The build a file in the updates folder holds, from its name (see [apk_name]).
+pub fn build_of_apk(name: &str) -> Option<u32> {
+    let n = name.strip_prefix("MTP-build-")?.strip_suffix(".apk")?;
+    build_of_tag(&format!("build-{n}"))
+}
+
+/// Whether downloaded bytes look like an APK: a zip of the size the server said.
+pub fn looks_like_apk(start: &[u8], got: u64, expected: Option<u64>) -> bool {
+    start.starts_with(b"PK\x03\x04") && got > 0 && expected.is_none_or(|e| e == got)
+}
+
+/// What downloading says as it goes: "Downloading build 56… 4 of 15 MB".
+pub fn download_text(build: u32, done: u64, total: Option<u64>) -> String {
+    let mb = |b: u64| (b as f64 / 1_048_576.0).round() as u64;
+    match total {
+        Some(t) if t > 0 => format!("Downloading build {build}… {} of {} MB", mb(done), mb(t).max(1)),
+        _ => format!("Downloading build {build}… {} MB", mb(done)),
+    }
+}
+
 /// The line for the Trip tab's notice.
 pub fn notice(own: u32, r: &Release) -> String {
     format!("Test build {} is out. You have build {own}.", r.build)
@@ -240,6 +265,22 @@ mod tests {
         assert!(!s.due(100_000 + CHECK_EVERY_SECS - 1));
         assert!(s.due(100_000 + CHECK_EVERY_SECS));
         assert!(s.due(50_000));
+    }
+
+    #[test]
+    fn downloaded_files() {
+        assert_eq!(apk_name(56), "MTP-build-56.apk");
+        assert_eq!(build_of_apk(&apk_name(56)), Some(56));
+        for n in ["MTP-build-.apk", "MTP-build-5.apk.part", "other.apk", "MTP-build-x.apk", "MTP-build-0.apk"] {
+            assert_eq!(build_of_apk(n), None, "{n}");
+        }
+        assert!(looks_like_apk(b"PK\x03\x04rest", 100, Some(100)));
+        assert!(looks_like_apk(b"PK\x03\x04rest", 100, None));
+        assert!(!looks_like_apk(b"PK\x03\x04rest", 99, Some(100)));
+        assert!(!looks_like_apk(b"<html>", 100, Some(100)));
+        assert!(!looks_like_apk(b"", 0, None));
+        assert_eq!(download_text(56, 4 << 20, Some(15 << 20)), "Downloading build 56… 4 of 15 MB");
+        assert_eq!(download_text(56, 3 << 20, None), "Downloading build 56… 3 MB");
     }
 
     #[test]

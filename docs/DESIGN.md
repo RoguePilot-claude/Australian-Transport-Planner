@@ -57,7 +57,11 @@ Planner::compare / Planner::via ──► Slint screen, map, widget
   releases API at most every 20 hours on launch (and on Check now), and
   `core/src/appupdate.rs` picks the highest non-draft `build-N` with an APK on github.com,
   keeps what it saw in `update_check.txt` (when, which build, its links, and a build put
-  off with Not now), and words the notice. Download opens the APK link in the browser.
+  off with Not now), and words the notice. Download streams the APK into
+  `files/updates/` (checked to be a whole zip), then `AppInstaller.java` opens Android's
+  installer on it through `UpdateFiles.java`, a small private content provider (the app
+  has no androidx FileProvider). Without "install unknown apps" allowed it opens that
+  setting instead. Old downloads are deleted on the next start.
 - **Per-day timetable**: platforms are grouped under their parent station so "Flinders
   Street" is one place. Trams and buses add a lot of connections; the router stays fast
   because it is one pass over them.
