@@ -2,6 +2,7 @@
 //! change trains, walking pace, whether live info updates by itself, which kinds of transport
 //! to plan with, whether the timetable updates by itself and whether to look for new builds. Kept as plain "key=value" lines.
 
+use crate::busnet::BusStyle;
 use crate::gtfs::Mode;
 use crate::timetable::Timetable;
 use crate::Seconds;
@@ -70,6 +71,8 @@ pub struct Settings {
     pub way_back_from: i32,
     /// Look on GitHub about once a day for a newer test build of the app.
     pub app_update_check: bool,
+    /// How bus routes are drawn on the map.
+    pub bus_lines: BusStyle,
 }
 
 /// Hours [Settings::way_back_from] can take (0 = never).
@@ -77,7 +80,7 @@ pub const WAY_BACK_CHOICES: [i32; 6] = [0, 11, 12, 13, 14, 15];
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { cutoff_minutes: 30, extra_change_minutes: 0, walk_percent: 100, live_auto: true, modes: Modes::All, auto_update: true, street_map: true, car_park_alerts: true, way_back_from: 0, app_update_check: true }
+        Settings { cutoff_minutes: 30, extra_change_minutes: 0, walk_percent: 100, live_auto: true, modes: Modes::All, auto_update: true, street_map: true, car_park_alerts: true, way_back_from: 0, app_update_check: true, bus_lines: BusStyle::default() }
     }
 }
 
@@ -104,7 +107,7 @@ impl Settings {
 
     pub fn encode(&self) -> String {
         format!(
-            "cutoff_minutes={}\nextra_change_minutes={}\nwalk_percent={}\nlive_auto={}\nmodes={}\nauto_update={}\nstreet_map={}\ncar_park_alerts={}\nway_back_from={}\napp_update_check={}\n",
+            "cutoff_minutes={}\nextra_change_minutes={}\nwalk_percent={}\nlive_auto={}\nmodes={}\nauto_update={}\nstreet_map={}\ncar_park_alerts={}\nway_back_from={}\napp_update_check={}\nbus_lines={}\n",
             self.cutoff_minutes,
             self.extra_change_minutes,
             self.walk_percent,
@@ -114,7 +117,8 @@ impl Settings {
             self.street_map,
             self.car_park_alerts,
             self.way_back_from,
-            self.app_update_check
+            self.app_update_check,
+            self.bus_lines.key()
         )
     }
 
@@ -136,6 +140,11 @@ impl Settings {
                 ("way_back_from", Some(n)) if WAY_BACK_CHOICES.contains(&n) => s.way_back_from = n,
                 ("car_park_alerts", _) if v == "true" || v == "false" => s.car_park_alerts = v == "true",
                 ("app_update_check", _) if v == "true" || v == "false" => s.app_update_check = v == "true",
+                ("bus_lines", _) => {
+                    if let Some(b) = BusStyle::from_key(v) {
+                        s.bus_lines = b;
+                    }
+                }
                 ("modes", _) => {
                     if let Some(m) = Modes::CHOICES.into_iter().find(|m| m.key() == v) {
                         s.modes = m;
@@ -193,6 +202,7 @@ mod tests {
             car_park_alerts: false,
             way_back_from: 12,
             app_update_check: false,
+            bus_lines: BusStyle::BusierDarker,
         };
         assert_eq!(Settings::decode(&s.encode()), s);
         assert!(!s.way_back_at(11 * 3600 + 59 * 60) && s.way_back_at(12 * 3600) && s.way_back_at(23 * 3600));

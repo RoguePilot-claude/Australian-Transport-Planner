@@ -18,6 +18,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use trainplanner_core::favourites::{self, Favourite};
 use trainplanner_core::live::{read_feed, LiveTrain, LiveFeed, KEY_HEADERS, SERVICE_ALERTS_URL, TRIP_UPDATES_URL, VEHICLE_POSITIONS_URL};
+use trainplanner_core::busnet::{BusMap, BusStyle};
 use trainplanner_core::gtfs::Mode;
 use trainplanner_core::map::{JourneyMap, LatLon, MapLegKind, MapStopRole, TrackShapes, View};
 use trainplanner_core::places::{self, Place};
@@ -203,6 +204,8 @@ struct App {
     loading: bool,
     /// Every stop, for the map, and the one tapped there.
     stops: Option<Arc<StopIndex>>,
+    /// Bus routes' roads for the map, and which routes call at each stop.
+    buses: Option<Arc<BusMap>>,
     picked: Option<u32>,
     /// A place found by the map's search, marked on the map.
     place: Option<(LatLon, String)>,
@@ -353,6 +356,7 @@ pub fn run(data_dir: PathBuf, external_dir: Option<PathBuf>) -> Result<(), slint
         cache_stamp: None,
         loading: false,
         stops: None,
+        buses: None,
         picked: None,
         place: None,
         me: None,
@@ -981,6 +985,7 @@ fn wire_settings(ui: &AppWindow, app: &Shared) {
                 8 => s.car_park_alerts = index == 0,
                 9 => s.way_back_from = WAY_BACK_CHOICES.get(index.max(0) as usize).copied().unwrap_or(0),
                 10 => s.app_update_check = index == 0,
+                11 => s.bus_lines = BusStyle::CHOICES.get(index.max(0) as usize).copied().unwrap_or_default(),
                 _ => s.auto_update = index == 0,
             }
             g.session.set_settings(s);
@@ -997,7 +1002,7 @@ fn wire_settings(ui: &AppWindow, app: &Shared) {
         if which == 10 && s.app_update_check {
             appcheck::check(&ui, a.lock().unwrap().data_dir.clone(), false);
         }
-        if which == 7 {
+        if which == 7 || which == 11 {
             draw_map(&ui, &a);
         }
         if which == 9 {
@@ -1524,6 +1529,8 @@ fn show_settings(ui: &AppWindow, s: &Settings) {
     ui.set_street_map_index(if s.street_map { 0 } else { 1 });
     ui.set_car_park_index(if s.car_park_alerts { 0 } else { 1 });
     ui.set_app_update_check_index(if s.app_update_check { 0 } else { 1 });
+    ui.set_bus_lines_choices(strings(BusStyle::CHOICES.iter().map(|b| b.label().to_string()).collect()));
+    ui.set_bus_lines_index(BusStyle::CHOICES.iter().position(|&b| b == s.bus_lines).unwrap_or(0) as i32);
     ui.set_way_back_index(WAY_BACK_CHOICES.iter().position(|&h| h == s.way_back_from).unwrap_or(0) as i32);
     ui.set_options_note(
         format!(
@@ -2176,6 +2183,12 @@ fn draw_map(ui: &AppWindow, app: &Shared) {
     let extras = map_extras(&g);
     let stops = g.stops.clone();
     let picked = g.picked;
+    let buses = g.buses.clone();
+    let bus_style = g.session.settings().bus_lines;
+    let picked_routes = match (picked, &stops, &buses) {
+        (Some(i), Some(ix), Some(b)) if (i as usize) < ix.len() => b.routes_at(&ix.get(i).id),
+        _ => Vec::new(),
+    };
     let street = g.session.settings().street_map;
     let me = g.me.map(|p| (p, g.me_acc));
     drop(g);
@@ -2195,6 +2208,13 @@ fn draw_map(ui: &AppWindow, app: &Shared) {
     ui.set_map_vb_w(0.0);
     ui.set_map_network(network.into());
     ui.set_map_lines(ModelRc::new(VecModel::from(lines)));
+    let bus_rows: Vec<MapLine> = buses
+        .map(|b| b.paths(&view, bus_style, &picked_routes))
+        .unwrap_or_default()
+        .into_iter()
+        .map(|p| MapLine { path: p.path.into(), color: slint::Color::from_argb_encoded(p.color), width: p.width as f32 })
+        .collect();
+    ui.set_map_buses(ModelRc::new(VecModel::from(bus_rows)));
     ui.set_map_markers(ModelRc::new(VecModel::from(markers)));
     ui.set_map_dots(ModelRc::new(VecModel::from(dot_rows(stops.as_deref(), &view, picked))));
     ui.set_map_scale(scale_text(&view).into());
@@ -2545,7 +2565,11 @@ fn place_markers(map: Option<&JourneyMap>, extras: &[(LatLon, String, i32)], vie
     };
     let mut order: Vec<usize> = (0..markers.len()).collect();
     order.sort_by_key(|&i| rank(markers[i].role));
-    let mut taken: Vec<(f32, f32, f32, f32)> = markers.iter().map(|m| (m.x - 8.0, m.y - 8.0, m.x + 8.0, m.y + 8.0)).collect();
+    // You are a map pin standing on your spot (28 by 36 px, its tip at the spot).
+    let mut taken: Vec<(f32, f32, f32, f32)> = markers
+        .iter()
+        .map(|m| if m.role == 6 { (m.x - 14.0, m.y - 36.0, m.x + 14.0, m.y) } else { (m.x - 8.0, m.y - 8.0, m.x + 8.0, m.y + 8.0) })
+        .collect();
     let (w, h) = (view.width as f32, view.height as f32);
     for i in order {
         let m = &markers[i];
@@ -2556,12 +2580,21 @@ fn place_markers(map: Option<&JourneyMap>, extras: &[(LatLon, String, i32)], vie
         let per_char = if m.role == 3 { 6.2 } else { 7.4 };
         let tw = m.label.chars().count() as f32 * per_char + 8.0;
         let th = 20.0;
-        let candidates = [
-            (m.x + 11.0, m.y - th / 2.0),
-            (m.x - 11.0 - tw, m.y - th / 2.0),
-            (m.x - tw / 2.0, m.y - 12.0 - th),
-            (m.x - tw / 2.0, m.y + 12.0),
-        ];
+        let candidates = if m.role == 6 {
+            [
+                (m.x + 16.0, m.y - 23.0 - th / 2.0),
+                (m.x - 16.0 - tw, m.y - 23.0 - th / 2.0),
+                (m.x - tw / 2.0, m.y - 40.0 - th),
+                (m.x - tw / 2.0, m.y + 4.0),
+            ]
+        } else {
+            [
+                (m.x + 11.0, m.y - th / 2.0),
+                (m.x - 11.0 - tw, m.y - th / 2.0),
+                (m.x - tw / 2.0, m.y - 12.0 - th),
+                (m.x - tw / 2.0, m.y + 12.0),
+            ]
+        };
         let free = |r: (f32, f32, f32, f32)| {
             r.0 >= 2.0
                 && r.1 >= 2.0
@@ -2596,6 +2629,10 @@ fn show_stop(ui: &AppWindow, app: &Shared) {
         return;
     };
     let mut detail = stops::kind_label(stop.mode).to_string();
+    let routes = g.buses.as_ref().map(|b| b.routes_text(&stop.id)).unwrap_or_default();
+    if !routes.is_empty() {
+        detail = format!("{detail}: {routes}");
+    }
     if let (Some(me), Some(ix)) = (g.me, &g.stops) {
         let m = ix.metres(me, stop.at);
         detail += &if m < 1000.0 { format!(", {:.0} m from you", (m / 10.0).round() * 10.0) } else { format!(", {:.1} km from you", m / 1000.0) };
@@ -2994,7 +3031,7 @@ fn open_pinned_if_asked(ui: &AppWindow, app: &Shared) {
 }
 
 /// Called every second and when the tab changes. While the Map tab is open: once location
-/// is allowed, keeps the position fresh and moves the blue dot when it changes; otherwise
+/// is allowed, keeps the position fresh and moves the blue pin when it changes; otherwise
 /// shows the card asking for it (unless "Not now" was tapped). Stops following elsewhere.
 fn location_tick(ui: &AppWindow, app: &Shared) {
     let on_map = ui.get_tab() == 1 || ui.get_layout() == 2;
@@ -3553,13 +3590,14 @@ fn spawn_load(
             let info = update::info_for(&dir, f);
             let stamp = cache_stamp(&dir);
             let stops = Arc::new(StopIndex::from_feed(f));
-            (session, warnings, info, stamp, stops)
+            let buses = Arc::new(BusMap::from_feed(f));
+            (session, warnings, info, stamp, stops, buses)
         });
         let (warnings, due) = {
             let mut g = app.lock().unwrap();
             g.loading = false;
             match prepared {
-                Some((session, warnings, info, stamp, stops)) => {
+                Some((session, warnings, info, stamp, stops, buses)) => {
                     g.timetable = info;
                     g.cache_stamp = stamp;
                     // Settings changed while it was built: build again from the new ones.
@@ -3569,6 +3607,7 @@ fn spawn_load(
                         g.session.set_feed(f.clone());
                     }
                     g.stops = Some(stops);
+                    g.buses = Some(buses);
                     g.picked = None;
                     refresh_saved_stops(&mut g);
                     let due = g.session.settings().auto_update && freshness::needs_update(g.timetable.as_ref(), update::now_unix());
@@ -3583,7 +3622,10 @@ fn spawn_load(
         let _ = weak.upgrade_in_event_loop(move |ui| {
             ui.set_busy("".into());
             match feed {
-                Ok(_) => {
+                Ok(f) => {
+                    // A timetable saved before bus lines were kept has none until it's updated.
+                    let old = f.bus_lines.is_empty() && f.routes.iter().any(|r| r.mode == Mode::Bus);
+                    ui.set_bus_lines_note(if old { "Tap Update now under Timetable once to get the bus lines.".into() } else { "".into() });
                     if fresh {
                         widget::refresh();
                     }

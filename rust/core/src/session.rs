@@ -1042,6 +1042,7 @@ pub(crate) mod tests {
             calendar_dates: vec![],
             transfers: vec![Transfer { from_stop: 1, to_stop: 1, kind: 4, min_seconds: None, from_trip: Some(0), to_trip: Some(1) }],
             shapes: vec![],
+            bus_lines: Default::default(),
         }
     }
 
@@ -1425,6 +1426,7 @@ pub(crate) mod tests {
             calendar_dates: vec![],
             transfers: vec![],
             shapes: vec![],
+            bus_lines: Default::default(),
         }
     }
 
@@ -1483,6 +1485,7 @@ pub(crate) mod tests {
             calendar_dates: vec![],
             transfers: vec![walk(0, 1, 180), walk(2, 3, 120)],
             shapes: vec![],
+            bus_lines: Default::default(),
         }
     }
 

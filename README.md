@@ -50,7 +50,7 @@ The **Android release** workflow (`.github/workflows/android-release.yml`) runs 
 builds the app for 64-bit ARM phones and publishes it as a GitHub release. Start it from the
 Actions tab with **Run workflow**, or push a tag such as `v0.2.0` (a tag with a dash, like
 `v0.2.0-test1`, makes a pre-release). On the phone, open the release page, download
-**TrainPlanner-Rust-arm64.apk** and open it. It installs as "Trains (Rust)".
+**TrainPlanner-Rust-arm64.apk** and open it. It installs as "MTP" (short for Melbourne Train Planner).
 
 **Run workflow** on `main` publishes a pre-release called "Test build N", tagged `build-N`
 (N is the workflow's run number), which is how every build so far has been released. Changes
@@ -225,10 +225,19 @@ follow the real track; trams and buses are drawn stop to stop.
 
 - **Stops:** every station shows as a blue dot; tram stops (green) appear once you zoom in a
   little and bus stops (orange) closer still. Tap a stop for its card, then **From here** or
-  **To here** to plan with it.
+  **To here** to plan with it. A bus stop's card lists the bus routes that call there.
+- **Bus lines:** bus routes show as red lines along their roads once you zoom in to about
+  10 km across, and routes that share a road are merged into one line. **Settings > Bus
+  lines on the map** picks how: *Red shades, shared roads dark red* (each route its own shade
+  of red, a dark red line where routes share a road), *Darker red where more buses run*
+  (one line per road, darker and wider the more routes use it), *Only the routes of a
+  tapped stop*, or *Off*. In every style but Off, tapping a bus stop draws its routes in
+  bright red on a white edge at any zoom. The lines come from the bus timetable's
+  `shapes.txt` and are kept with the timetable, so a timetable saved by an older build needs
+  **Update now** once to get them.
 - **Pick a stop:** the **Map** button beside From and To opens the map at the stop already in
   the box, or at where you are, ready to tap one.
-- **You:** with location allowed, a blue dot shows where you are, with a pale circle for how
+- **You:** with location allowed, a blue map pin (its tip on your spot) shows where you are, with a pale circle for how
   far off it may be, and follows you while the Map tab is open (it stops when you leave the
   tab). The Map tab asks for location with a short card the first time; if it was turned off,
   the card's **Open settings** goes to the app's page in Android's settings. The location
@@ -259,7 +268,7 @@ follow the real track; trams and buses are drawn stop to stop.
 
 ### Home-screen widget
 
-Long-press the home screen, tap **Widgets**, find **Trains (Rust)** and drag one of its three
+Long-press the home screen, tap **Widgets**, find **MTP** and drag one of its three
 sizes onto the screen:
 
 - **Next train** (small, 2 × 1, stretches to 3 × 2): the next train's time, big, with how long

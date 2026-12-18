@@ -674,6 +674,8 @@ component SettingChoice inherits Rectangle {
 // own track shapes, so it needs no internet. Drag to move, pinch or + and - to zoom.
 component JourneyMap inherits Rectangle {
     in property <string> network;
+    // Bus routes' roads in reds, under the railway (see busnet.rs).
+    in property <[MapLine]> buses;
     in property <[MapLine]> lines;
     in property <[MapMarker]> markers;
     in property <[MapTile]> tiles;
@@ -760,6 +762,17 @@ component JourneyMap inherits Rectangle {
         source-clip-height: t.cs;
         image-fit: fill;
     }
+    for l in root.buses: Path {
+        x: 0; y: 0;
+        width: root.width; height: root.height;
+        viewbox-x: root.vb-w > 0 ? root.vb-x : 0;
+        viewbox-y: root.vb-w > 0 ? root.vb-y : 0;
+        viewbox-width: root.vb-w > 0 ? root.vb-w : root.width / 1px;
+        viewbox-height: root.vb-w > 0 ? root.vb-h : root.height / 1px;
+        commands: l.path != "" ? l.path : "M -10 -10 L -11 -11";
+        stroke: l.color;
+        stroke-width: l.width;
+    }
     Path {
         x: 0; y: 0;
         width: root.width; height: root.height;
@@ -803,7 +816,8 @@ component JourneyMap inherits Rectangle {
     // search, 8 the stop tapped (its name only; the stop's own dot is drawn above). Live
     // trains are drawn after these, as shapes.
     for m in root.markers: Rectangle {
-        visible: m.role != 8;
+        // You (6) are the map pin below; the tapped stop (8) has its own dot.
+        visible: m.role != 8 && m.role != 6;
         property <length> r: m.role == 3 ? 3.5px : m.role == 5 ? 4.5px : m.role == 2 || m.role == 4 || m.role == 6 ? 7px : 8px;
         x: m.x - r; y: m.y - r;
         width: 2 * r; height: 2 * r;
@@ -811,6 +825,25 @@ component JourneyMap inherits Rectangle {
         background: m.role == 0 ? #1b5e20 : m.role == 1 ? #b71c1c : m.role == 4 ? #1565c0 : m.role == 5 ? #5f6368 : m.role == 6 ? #1a73e8 : m.role == 7 ? #6a1b9a : #ffffff;
         border-color: m.role >= 4 ? #ffffff : #202124;
         border-width: m.role == 2 || m.role == 4 ? 2.5px : m.role == 6 ? 3px : 1px;
+    }
+    // Where you are: a map pin, its tip on your spot, so it can't be taken for a station.
+    for m in root.markers: Rectangle {
+        visible: m.role == 6;
+        x: m.x - 14px; y: m.y - 36px;
+        width: 28px; height: 36px;
+        Path {
+            x: 0; y: 0; width: 28px; height: 36px;
+            viewbox-x: 0; viewbox-y: 0; viewbox-width: 28; viewbox-height: 36;
+            commands: "M 14 35 C 10 28 2.5 21 2.5 13.5 A 11.5 11.5 0 1 1 25.5 13.5 C 25.5 21 18 28 14 35 Z";
+            fill: #1a73e8;
+            stroke: #ffffff;
+            stroke-width: 2px;
+        }
+        Rectangle {
+            x: 9px; y: 8.5px; width: 10px; height: 10px;
+            border-radius: 5px;
+            background: #ffffff;
+        }
     }
     for v in root.vehicles: Path {
         x: v.x - 20px; y: v.y - 20px;
@@ -1303,7 +1336,7 @@ component AppUpdateNotice inherits Rectangle {
 }
 
 export component AppWindow inherits Window {
-    title: "Melbourne train planner";
+    title: "MTP";
     preferred-width: 420px;
     preferred-height: 860px;
     forward-focus: keys;
@@ -1361,6 +1394,7 @@ export component AppWindow inherits Window {
     in property <string> map-title;
     in property <string> map-network;
     in property <[MapLine]> map-lines;
+    in property <[MapLine]> map-buses;
     in property <[MapMarker]> map-markers;
     in property <[LegendRow]> map-legend;
     in property <string> map-scale;
@@ -1409,6 +1443,9 @@ export component AppWindow inherits Window {
     // Picking a stop for From (1) or To (2) on the map, or 0.
     in-out property <int> pick-target;
     in-out property <int> street-map-index;
+    in property <[string]> bus-lines-choices;
+    in-out property <int> bus-lines-index;
+    in property <string> bus-lines-note;
     in-out property <int> car-park-index;
     // A newer build of the app: the notice on the Trip tab ("" for none), the line under
     // Settings > App, whether "Check now" is running, and whether to check by itself.
@@ -1693,7 +1730,7 @@ export component AppWindow inherits Window {
                 padding-bottom: 12px;
                 spacing: 2px;
                 Text {
-                    text: Look.aurora ? "Melbourne train planner" : "MELBOURNE TRAIN PLANNER";
+                    text: "MTP";
                     font-size: 11px;
                     font-weight: 700;
                     letter-spacing: Look.aurora ? 0.4px : 1.6px;
@@ -1798,7 +1835,7 @@ export component AppWindow inherits Window {
                 spacing: 14px;
                 alignment: start;
 
-                if Look.legacy: Text { text: "Melbourne train planner"; font-size: 24px; font-weight: 600; color: Look.ink; }
+                if Look.legacy: Text { text: "MTP"; font-size: 24px; font-weight: 600; color: Look.ink; }
                 // The timetable itself is on the Settings tab; here only a warning when it's
                 // missing or out of date.
                 if root.timetable-warning != "": Rectangle {
@@ -2161,7 +2198,7 @@ export component AppWindow inherits Window {
                     }
                     Text {
                         text: root.location-ask == 1
-                            ? "Allow location to see a blue dot for you and the stops nearby. Your location stays on your phone."
+                            ? "Allow location to see a blue pin where you are and the stops nearby. Your location stays on your phone."
                             : "To see where you are, open the app's settings, tap Permissions, then Location, and choose Allow only while using the app.";
                         font-size: 12px;
                         wrap: word-wrap;
@@ -2231,6 +2268,7 @@ export component AppWindow inherits Window {
                 vertical-stretch: 1;
                 network: root.map-network;
                 lines: root.map-lines;
+                buses: root.map-buses;
                 markers: root.map-markers;
                 tiles: root.map-tiles;
                 dots: root.map-dots;
@@ -2515,6 +2553,18 @@ export component AppWindow inherits Window {
                     choices: ["On, from OpenStreetMap", "Off"];
                     index <=> root.street-map-index;
                     chosen(i) => { root.setting-choose(7, i); }
+                }
+                SettingChoice {
+                    title: "Bus lines on the map";
+                    choices: root.bus-lines-choices;
+                    index <=> root.bus-lines-index;
+                    chosen(i) => { root.setting-choose(11, i); }
+                }
+                if root.bus-lines-note != "": Text {
+                    text: root.bus-lines-note;
+                    font-size: 12px;
+                    wrap: word-wrap;
+                    color: Look.ink.with-alpha(0.75);
                 }
                 SettingChoice {
                     title: "Alerts about car parks";

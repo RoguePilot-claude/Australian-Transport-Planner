@@ -23,7 +23,7 @@
 
     <application
         android:hasCode="true"
-        android:label="Trains (Rust)">
+        android:label="MTP">
         <activity
             android:name="android.app.NativeActivity"
             android:configChanges="orientation|keyboardHidden|screenSize"
@@ -38,7 +38,7 @@
         <receiver
             android:name=".NextTrainWidget"
             android:exported="false"
-            android:label="Next train (Rust)">
+            android:label="Next train (MTP)">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
             </intent-filter>
@@ -50,7 +50,7 @@
         <receiver
             android:name=".TripWidget"
             android:exported="false"
-            android:label="Next trains (Rust)">
+            android:label="Next trains (MTP)">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
             </intent-filter>
@@ -62,7 +62,7 @@
         <receiver
             android:name=".BoardWidget"
             android:exported="false"
-            android:label="Departure board (Rust)">
+            android:label="Departure board (MTP)">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
             </intent-filter>

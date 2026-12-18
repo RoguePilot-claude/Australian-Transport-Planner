@@ -37,4 +37,4 @@ target_sdk_version = 35
 name = "android.permission.INTERNET"
 
 [package.metadata.android.application]
-label = "Trains (Rust)"
+label = "MTP"

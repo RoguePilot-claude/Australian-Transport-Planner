@@ -91,7 +91,7 @@ jobs:
           Built from \`${GITHUB_SHA::7}\` on \`${GITHUB_REF_NAME}\`.
 
           On your phone, download and open **TrainPlanner-Rust-arm64.apk** (allow installs from your
-          browser when asked). It installs as "Trains (Rust)" on 64-bit ARM phones and updates an earlier
+          browser when asked). It installs as "MTP" on 64-bit ARM phones and updates an earlier
           build in place.
 
           The app fetches the timetable by itself on Wi-Fi (about 300 MB, streamed), and again about

@@ -188,6 +188,10 @@ pub struct Feed {
     /// The railway track from shapes.txt, for the map: each shape simplified to 10 m, and
     /// shapes that follow the same track as an earlier one left out. (lat, lon) pairs.
     pub shapes: Vec<Vec<(f64, f64)>>,
+    /// Bus routes' roads for the map, merged where routes share a road. Kept after the main
+    /// cache record, so older caches still load (with none).
+    #[serde(skip)]
+    pub bus_lines: crate::busnet::BusLines,
 }
 
 #[derive(Debug)]
@@ -374,6 +378,7 @@ impl Feed {
         if self.shapes.is_empty() {
             self.shapes = other.shapes;
         }
+        self.bus_lines.absorb(other.bus_lines);
     }
 
     /// How many routes of each mode: (trains, trams, buses).
@@ -461,8 +466,16 @@ impl Feed {
         })?;
 
         let mut trip_ix: HashMap<String, u32> = HashMap::new();
+        // Bus routes' shapes, for the map's bus lines: shape id to route.
+        let mut bus_shapes: HashMap<String, u32> = HashMap::new();
         read_csv(zip, "trips.txt", true, |h, r| {
             let Some(&route) = route_ix.get(h.get(r, "route_id")) else { return };
+            if feed.routes[route as usize].mode == Mode::Bus {
+                let shape = h.get(r, "shape_id");
+                if !shape.is_empty() && !bus_shapes.contains_key(shape) {
+                    bus_shapes.insert(shape.to_string(), route);
+                }
+            }
             let id = h.get(r, "trip_id").to_string();
             trip_ix.insert(id.clone(), feed.trips.len() as u32);
             feed.trips.push(Trip { id, route, service: service(h.get(r, "service_id")), headsign: h.get(r, "trip_headsign").to_string() });
@@ -498,8 +511,22 @@ impl Feed {
                 to_trip: trip_ix.get(h.get(r, "to_trip_id")).copied(),
             });
         })?;
-        if with_shapes {
-            feed.shapes = read_shapes(zip)?;
+        if with_shapes || !bus_shapes.is_empty() {
+            let mut track = TrackReader::default();
+            let mut buses = crate::busnet::Builder::new();
+            read_shape_rows(zip, |id, pts| {
+                if with_shapes {
+                    track.add(pts);
+                }
+                if let Some(&route) = bus_shapes.get(id) {
+                    let line: Vec<(f64, f64)> = pts.iter().map(|p| (p.1, p.2)).collect();
+                    buses.add_shape(crate::busnet::route_name(&feed.routes[route as usize]), &line);
+                }
+            })?;
+            feed.shapes = track.out;
+            if !bus_shapes.is_empty() {
+                feed.bus_lines = buses.finish();
+            }
         }
         Ok(feed)
     }
@@ -533,6 +560,8 @@ impl Feed {
             // Then what runs on each route; older caches end before it and load as trains.
             let modes: Vec<u8> = self.routes.iter().map(|r| r.mode.code()).collect();
             bincode::serialize_into(&mut w, &modes)?;
+            // Then the bus lines for the map; older caches end before them and have none.
+            bincode::serialize_into(&mut w, &self.bus_lines)?;
         }
         std::fs::rename(tmp, path)?;
         Ok(())
@@ -558,6 +587,7 @@ impl Feed {
                 route.mode = Mode::from_code(m);
             }
         }
+        feed.bus_lines = bincode::deserialize_from(&mut r).unwrap_or_default();
         Ok(feed)
     }
 }
@@ -592,53 +622,63 @@ pub fn parse_gtfs_color(hex: &str) -> Option<u32> {
     u32::from_str_radix(h, 16).ok().map(|c| 0xFF00_0000 | c)
 }
 
-/// Reads shapes.txt (the biggest file in the metro feed: about 1.3 million points in 2,000
-/// shapes, most of them the same tracks again) into simplified, de-duplicated tracks.
-/// Exact copies are skipped before simplifying, and shapes that simplify to the same track
-/// as an earlier one after it. Rows of one shape are expected together, as feeds write them;
-/// within a shape they are put in shape_pt_sequence order.
-fn read_shapes<R: Read + Seek>(zip: &mut ZipArchive<R>) -> Result<Vec<Vec<(f64, f64)>>> {
-    use std::collections::hash_map::DefaultHasher;
-    use std::collections::HashSet;
-    use std::hash::{Hash, Hasher};
+/// Turns shapes.txt's shapes into simplified, de-duplicated railway tracks: exact copies
+/// are skipped before simplifying, and shapes that simplify to the same track as an earlier
+/// one after it. (shapes.txt is the biggest file in the metro feed: about 1.3 million points
+/// in 2,000 shapes, most of them the same tracks again.)
+#[derive(Default)]
+struct TrackReader {
+    out: Vec<Vec<(f64, f64)>>,
+    seen_raw: std::collections::HashSet<u64>,
+    seen_track: std::collections::HashSet<u64>,
+}
 
-    let mut out = Vec::new();
-    let mut seen_raw: HashSet<u64> = HashSet::new();
-    let mut seen_track: HashSet<u64> = HashSet::new();
+impl TrackReader {
+    fn add(&mut self, pts: &[(u32, f64, f64)]) {
+        use std::collections::hash_map::DefaultHasher;
+        use std::hash::{Hash, Hasher};
+        let mut raw = DefaultHasher::new();
+        for p in pts.iter() {
+            p.1.to_bits().hash(&mut raw);
+            p.2.to_bits().hash(&mut raw);
+        }
+        if self.seen_raw.insert(raw.finish()) {
+            let line: Vec<(f64, f64)> = pts.iter().map(|p| (p.1, p.2)).collect();
+            let simple = crate::map::simplify(&line, crate::map::SIMPLIFY_METRES);
+            let mut sig = DefaultHasher::new();
+            crate::map::track_signature(&simple).hash(&mut sig);
+            if self.seen_track.insert(sig.finish()) {
+                self.out.push(simple);
+            }
+        }
+    }
+}
+
+/// Reads shapes.txt and hands each shape with at least two points to `shape`, with its id
+/// and its (sequence, lat, lon) points in shape_pt_sequence order. Rows of one shape are
+/// expected together, as feeds write them.
+fn read_shape_rows<R: Read + Seek>(zip: &mut ZipArchive<R>, mut shape: impl FnMut(&str, &[(u32, f64, f64)])) -> Result<()> {
     let mut id = String::new();
     let mut pts: Vec<(u32, f64, f64)> = Vec::new();
-    let mut flush = |pts: &mut Vec<(u32, f64, f64)>, out: &mut Vec<Vec<(f64, f64)>>| {
+    let mut flush = |id: &str, pts: &mut Vec<(u32, f64, f64)>| {
         if pts.len() >= 2 {
             pts.sort_by_key(|p| p.0);
-            let mut raw = DefaultHasher::new();
-            for p in pts.iter() {
-                p.1.to_bits().hash(&mut raw);
-                p.2.to_bits().hash(&mut raw);
-            }
-            if seen_raw.insert(raw.finish()) {
-                let line: Vec<(f64, f64)> = pts.iter().map(|p| (p.1, p.2)).collect();
-                let simple = crate::map::simplify(&line, crate::map::SIMPLIFY_METRES);
-                let mut sig = DefaultHasher::new();
-                crate::map::track_signature(&simple).hash(&mut sig);
-                if seen_track.insert(sig.finish()) {
-                    out.push(simple);
-                }
-            }
+            shape(id, pts);
         }
         pts.clear();
     };
     read_csv(zip, "shapes.txt", false, |h, r| {
         let (Ok(lat), Ok(lon)) = (h.get(r, "shape_pt_lat").parse::<f64>(), h.get(r, "shape_pt_lon").parse::<f64>()) else { return };
-        let shape = h.get(r, "shape_id");
-        if shape != id {
-            flush(&mut pts, &mut out);
+        let this = h.get(r, "shape_id");
+        if this != id {
+            flush(&id, &mut pts);
             id.clear();
-            id.push_str(shape);
+            id.push_str(this);
         }
         pts.push((h.get(r, "shape_pt_sequence").parse().unwrap_or(pts.len() as u32), lat, lon));
     })?;
-    flush(&mut pts, &mut out);
-    Ok(out)
+    flush(&id, &mut pts);
+    Ok(())
 }
 
 /// Column lookup by header name.
