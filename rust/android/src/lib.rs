@@ -74,9 +74,9 @@ const TRAINS_SHOWN: usize = 3;
 /// Live info is refreshed this often while today's options are on screen...
 const LIVE_EVERY: Duration = Duration::from_secs(120);
 /// ...for this long after planning, to save data when the app is left open.
+const LIVE_FOR: Duration = Duration::from_secs(60 * 60);
 /// How often to ask for positions while a live train is tapped on the map.
 const PICKED_POSITIONS_SECS: u64 = 3;
-const LIVE_FOR: Duration = Duration::from_secs(60 * 60);
 /// Live delays older than this aren't used to plan.
 const LIVE_PLAN_FOR: Duration = Duration::from_secs(10 * 60);
 
@@ -1998,8 +1998,6 @@ fn legend_rows(m: &JourneyMap) -> Vec<LegendRow> {
         .collect()
 }
 
-/// The street map, the network in grey, every stop at this zoom, the journey (if one is
-/// shown) in its line colours, and station markers on top.
 /// The route on the Map tab: the pinned trip's, or the selected option's.
 fn shown_map(g: &App) -> Option<JourneyMap> {
     if g.map_pinned {
@@ -2009,6 +2007,8 @@ fn shown_map(g: &App) -> Option<JourneyMap> {
     }
 }
 
+/// The street map, the network in grey, every stop at this zoom, the journey (if one is
+/// shown) in its line colours, and station markers on top.
 fn draw_map(ui: &AppWindow, app: &Shared) {
     let mut g = app.lock().unwrap();
     if g.view.width <= 0.0 || g.view.height <= 0.0 {
@@ -2812,9 +2812,6 @@ fn set_me(ui: &AppWindow, me: Option<(LatLon, f64)>, view: &View) {
     }
 }
 
-/// Called every second and when the tab changes. While the Map tab is open: once location
-/// is allowed, keeps the position fresh and moves the blue dot when it changes; otherwise
-/// shows the card asking for it (unless "Not now" was tapped). Stops following elsewhere.
 /// Opens the Current tab when OpenPinned.java left word that the widget or a notification
 /// about the pinned trip was tapped.
 fn open_pinned_if_asked(ui: &AppWindow, app: &Shared) {
@@ -2829,6 +2826,9 @@ fn open_pinned_if_asked(ui: &AppWindow, app: &Shared) {
     }
 }
 
+/// Called every second and when the tab changes. While the Map tab is open: once location
+/// is allowed, keeps the position fresh and moves the blue dot when it changes; otherwise
+/// shows the card asking for it (unless "Not now" was tapped). Stops following elsewhere.
 fn location_tick(ui: &AppWindow, app: &Shared) {
     let on_map = ui.get_tab() == 1 || ui.get_layout() == 2;
     let mut g = app.lock().unwrap();
@@ -3184,35 +3184,31 @@ fn download_positions(key: &str) -> Result<Vec<trainplanner_core::live::Vehicle>
 
 fn live_get(key: &str, url: &str) -> Result<Vec<u8>, String> {
     let agent = ureq::AgentBuilder::new().timeout(Duration::from_secs(15)).build();
-    {
-        let mut req = agent.get(url);
-        for h in KEY_HEADERS {
-            req = req.set(h, key);
-        }
-        let resp = req.call().map_err(|e| match e {
-            ureq::Error::Status(c @ (401 | 403), _) => {
-                format!("The live feed turned the API key down (HTTP {c}). Check it with Change API key.")
-            }
-            ureq::Error::Status(429, _) => "Too many live requests just now. Try Refresh in a minute.".to_string(),
-            ureq::Error::Status(c, _) => format!("The live feed had a problem (HTTP {c}). Try Refresh later."),
-            ureq::Error::Transport(t) => format!("Couldn't reach the live feed: {t}"),
-        })?;
-        let mut bytes = Vec::new();
-        resp.into_reader().take(32 << 20).read_to_end(&mut bytes).map_err(|e| format!("Live feed download failed: {e}"))?;
-        Ok(bytes)
+    let mut req = agent.get(url);
+    for h in KEY_HEADERS {
+        req = req.set(h, key);
     }
+    let resp = req.call().map_err(|e| match e {
+        ureq::Error::Status(c @ (401 | 403), _) => {
+            format!("The live feed turned the API key down (HTTP {c}). Check it with Change API key.")
+        }
+        ureq::Error::Status(429, _) => "Too many live requests just now. Try Refresh in a minute.".to_string(),
+        ureq::Error::Status(c, _) => format!("The live feed had a problem (HTTP {c}). Try Refresh later."),
+        ureq::Error::Transport(t) => format!("Couldn't reach the live feed: {t}"),
+    })?;
+    let mut bytes = Vec::new();
+    resp.into_reader().take(32 << 20).read_to_end(&mut bytes).map_err(|e| format!("Live feed download failed: {e}"))?;
+    Ok(bytes)
 }
 
 fn download_live(key: &str) -> Result<LiveFeed, String> {
     let mut feed = LiveFeed { fetched_at: epoch_now(), ..Default::default() };
-    let get = |url: &str| live_get(key, url);
     for url in [TRIP_UPDATES_URL, SERVICE_ALERTS_URL] {
-        read_feed(&get(url)?, &mut feed).map_err(|e| format!("Couldn't read the live feed: {e}"))?;
+        read_feed(&live_get(key, url)?, &mut feed).map_err(|e| format!("Couldn't read the live feed: {e}"))?;
     }
     // Train positions are only for the map, so delays still show if this one fails.
-    match get(VEHICLE_POSITIONS_URL).and_then(|b| read_feed(&b, &mut feed)) {
-        Ok(()) => {}
-        Err(e) => log::warn!("train positions: {e}"),
+    if let Err(e) = live_get(key, VEHICLE_POSITIONS_URL).and_then(|b| read_feed(&b, &mut feed)) {
+        log::warn!("train positions: {e}");
     }
     Ok(feed)
 }
@@ -3230,29 +3226,28 @@ fn level(l: trainplanner_core::live::LiveLevel) -> i32 {
 /// One option for the screen. `now` (seconds after midnight of its day, when it's today)
 /// dims what's already behind you; `key` names it in `open` (the legs with stops opened).
 fn option_row(v: &OptionView, now: Option<i32>, open: &HashSet<(String, usize)>, key: &str, pinned: bool) -> OptionRow {
-    let v = v.clone();
     let past = |t: i32| now.is_some_and(|n| t <= n);
     OptionRow {
         depart_in: match now {
             Some(now) if v.has_journey => depart_in(v.depart_at, now).into(),
             _ => "".into(),
         },
-        platform: v.platform.into(),
-        bus_note: v.bus_note.into(),
-        live_summary: v.live_summary.into(),
+        platform: v.platform.as_str().into(),
+        bus_note: v.bus_note.as_str().into(),
+        live_summary: v.live_summary.as_str().into(),
         live_level: level(v.live_level),
         alerts: ModelRc::new(VecModel::from(
             v.alerts
-                .into_iter()
-                .map(|(h, d)| AlertRow { header: h.into(), description: d.into() })
+                .iter()
+                .map(|(h, d)| AlertRow { header: h.as_str().into(), description: d.as_str().into() })
                 .collect::<Vec<_>>(),
         )),
-        label: v.label.into(),
-        arrive: v.arrive.into(),
-        minutes: v.minutes.into(),
-        changes: v.changes.into(),
-        wait: v.wait.into(),
-        walk: v.walk.into(),
+        label: v.label.as_str().into(),
+        arrive: v.arrive.as_str().into(),
+        minutes: v.minutes.as_str().into(),
+        changes: v.changes.as_str().into(),
+        wait: v.wait.as_str().into(),
+        walk: v.walk.as_str().into(),
         fastest: v.fastest,
         has_journey: v.has_journey,
         pinned,
@@ -3263,22 +3258,22 @@ fn option_row(v: &OptionView, now: Option<i32>, open: &HashSet<(String, usize)>,
         open: false,
         legs: ModelRc::new(VecModel::from(
             v.legs
-                .into_iter()
+                .iter()
                 .enumerate()
                 .map(|(i, l)| LegRow {
                     kind: l.kind.into(),
-                    title: l.title.into(),
-                    detail: l.detail.into(),
-                    note: l.note.into(),
-                    live: l.live.into(),
+                    title: l.title.as_str().into(),
+                    detail: l.detail.as_str().into(),
+                    note: l.note.as_str().into(),
+                    live: l.live.as_str().into(),
                     live_level: level(l.live_level),
-                    platform: l.platform.into(),
-                    what: l.what.into(),
-                    from: l.from.into(),
-                    to: l.to.into(),
+                    platform: l.platform.as_str().into(),
+                    what: l.what.as_str().into(),
+                    from: l.from.as_str().into(),
+                    to: l.to.as_str().into(),
                     depart: clock(l.start).into(),
                     arrive: clock(l.end).into(),
-                    to_platform: l.to_platform.into(),
+                    to_platform: l.to_platform.as_str().into(),
                     minutes: format!("{} min", ((l.end - l.start) / 60).max(1)).into(),
                     mins: ((l.end - l.start) / 60).max(1),
                     open: open.contains(&(key.to_string(), i)),
@@ -3287,7 +3282,7 @@ fn option_row(v: &OptionView, now: Option<i32>, open: &HashSet<(String, usize)>,
                     stops: ModelRc::new(VecModel::from(
                         l.stops
                             .iter()
-                            .map(|st| StopRow { time: clock(st.at).into(), name: st.name.clone().into(), past: past(st.at) })
+                            .map(|st| StopRow { time: clock(st.at).into(), name: st.name.as_str().into(), past: past(st.at) })
                             .collect::<Vec<_>>(),
                     )),
                 })
