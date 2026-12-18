@@ -2,7 +2,7 @@
 //! change trains, walking pace, whether live info updates by itself, which kinds of transport
 //! to plan with, whether the timetable updates by itself and whether to look for new builds. Kept as plain "key=value" lines.
 
-use crate::busnet::BusStyle;
+use crate::routelines::LineStyle;
 use crate::gtfs::Mode;
 use crate::timetable::Timetable;
 use crate::Seconds;
@@ -71,8 +71,12 @@ pub struct Settings {
     pub way_back_from: i32,
     /// Look on GitHub about once a day for a newer test build of the app.
     pub app_update_check: bool,
-    /// How bus routes are drawn on the map.
-    pub bus_lines: BusStyle,
+    /// How train, tram and bus routes are drawn on the map.
+    pub line_style: LineStyle,
+    /// Which of them the map shows (the buttons at its side).
+    pub map_trains: bool,
+    pub map_trams: bool,
+    pub map_buses: bool,
 }
 
 /// Hours [Settings::way_back_from] can take (0 = never).
@@ -80,7 +84,7 @@ pub const WAY_BACK_CHOICES: [i32; 6] = [0, 11, 12, 13, 14, 15];
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { cutoff_minutes: 30, extra_change_minutes: 0, walk_percent: 100, live_auto: true, modes: Modes::All, auto_update: true, street_map: true, car_park_alerts: true, way_back_from: 0, app_update_check: true, bus_lines: BusStyle::default() }
+        Settings { cutoff_minutes: 30, extra_change_minutes: 0, walk_percent: 100, live_auto: true, modes: Modes::All, auto_update: true, street_map: true, car_park_alerts: true, way_back_from: 0, app_update_check: true, line_style: LineStyle::default(), map_trains: true, map_trams: true, map_buses: true }
     }
 }
 
@@ -107,7 +111,7 @@ impl Settings {
 
     pub fn encode(&self) -> String {
         format!(
-            "cutoff_minutes={}\nextra_change_minutes={}\nwalk_percent={}\nlive_auto={}\nmodes={}\nauto_update={}\nstreet_map={}\ncar_park_alerts={}\nway_back_from={}\napp_update_check={}\nbus_lines={}\n",
+            "cutoff_minutes={}\nextra_change_minutes={}\nwalk_percent={}\nlive_auto={}\nmodes={}\nauto_update={}\nstreet_map={}\ncar_park_alerts={}\nway_back_from={}\napp_update_check={}\nline_style={}\nmap_trains={}\nmap_trams={}\nmap_buses={}\n",
             self.cutoff_minutes,
             self.extra_change_minutes,
             self.walk_percent,
@@ -118,7 +122,10 @@ impl Settings {
             self.car_park_alerts,
             self.way_back_from,
             self.app_update_check,
-            self.bus_lines.key()
+            self.line_style.key(),
+            self.map_trains,
+            self.map_trams,
+            self.map_buses
         )
     }
 
@@ -140,11 +147,15 @@ impl Settings {
                 ("way_back_from", Some(n)) if WAY_BACK_CHOICES.contains(&n) => s.way_back_from = n,
                 ("car_park_alerts", _) if v == "true" || v == "false" => s.car_park_alerts = v == "true",
                 ("app_update_check", _) if v == "true" || v == "false" => s.app_update_check = v == "true",
-                ("bus_lines", _) => {
-                    if let Some(b) = BusStyle::from_key(v) {
-                        s.bus_lines = b;
+                // "bus_lines" is what build 56 called it.
+                ("line_style" | "bus_lines", _) => {
+                    if let Some(b) = LineStyle::from_key(v) {
+                        s.line_style = b;
                     }
                 }
+                ("map_trains", _) if v == "true" || v == "false" => s.map_trains = v == "true",
+                ("map_trams", _) if v == "true" || v == "false" => s.map_trams = v == "true",
+                ("map_buses", _) if v == "true" || v == "false" => s.map_buses = v == "true",
                 ("modes", _) => {
                     if let Some(m) = Modes::CHOICES.into_iter().find(|m| m.key() == v) {
                         s.modes = m;
@@ -202,13 +213,18 @@ mod tests {
             car_park_alerts: false,
             way_back_from: 12,
             app_update_check: false,
-            bus_lines: BusStyle::BusierDarker,
+            line_style: LineStyle::BusierDarker,
+            map_trains: false,
+            map_trams: true,
+            map_buses: false,
         };
         assert_eq!(Settings::decode(&s.encode()), s);
         assert!(!s.way_back_at(11 * 3600 + 59 * 60) && s.way_back_at(12 * 3600) && s.way_back_at(23 * 3600));
         assert_eq!((s.way_switched_at(9 * 3600), s.way_switched_at(15 * 3600)), (0, 12 * 3600));
         assert!(!Settings::default().way_back_at(20 * 3600));
         assert_eq!(Settings::decode(""), Settings::default());
+        assert_eq!(Settings::decode("bus_lines=tapped").line_style, LineStyle::TappedStop);
+        assert_eq!(Settings::decode("bus_lines=off").line_style, LineStyle::RouteShades);
         let odd = Settings::decode("cutoff_minutes=7\nwalk_percent=abc\nlive_auto=maybe\nother=1\nextra_change_minutes=2\nmodes=boats");
         assert_eq!(odd, Settings { extra_change_minutes: 2, ..Settings::default() });
     }

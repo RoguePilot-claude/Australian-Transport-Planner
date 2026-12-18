@@ -2,12 +2,12 @@
 //! result is, and how long the map takes to make its paths at the zoom where bus lines
 //! first show.
 //!
-//!   cargo run --release -p trainplanner-core --example busmap -- <gtfs.zip> [--dump shapes.zip]
+//!   cargo run --release -p trainplanner-core --example routelines -- <gtfs.zip> [--dump shapes.zip]
 //!
 //! --dump writes every bus route's shapes (simplified to 1 m) to a small zip, to try the
 //! merging on elsewhere without the full download:
 //!
-//!   cargo run --release -p trainplanner-core --example busmap -- shapes.bin [--draw out.txt lat lon m_per_px style]
+//!   cargo run --release -p trainplanner-core --example routelines -- shapes.bin [--draw out.txt lat lon m_per_px style]
 //!
 //! reads that dump's shapes.bin, and --draw writes the map's bus paths for a 412 by 700
 //! view there (one "colour width path" line each) to look at.
@@ -15,19 +15,19 @@
 use std::io::{Read, Write};
 use std::path::Path;
 use std::time::Instant;
-use trainplanner_core::busnet::{BusMap, BusStyle, Builder};
+use trainplanner_core::routelines::{LineMap, LineStyle, Builder};
 use trainplanner_core::gtfs::Mode;
 use trainplanner_core::map::{simplify, LatLon, View};
 use trainplanner_core::Feed;
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
-    let src = Path::new(args.get(1).expect("usage: busmap <gtfs.zip> [--dump out.zip]"));
+    let src = Path::new(args.get(1).expect("usage: routelines <gtfs.zip> [--dump out.zip]"));
     let dump = args.iter().position(|a| a == "--dump").and_then(|i| args.get(i + 1));
     if src.extension().is_some_and(|e| e == "bin") {
         return from_dump(src, &args);
     }
-    let dir = std::env::temp_dir().join("busmap-parts");
+    let dir = std::env::temp_dir().join("routelines-parts");
     std::fs::create_dir_all(&dir).unwrap();
     let parts = Feed::extract_parts(src, &dir).expect("extract");
     let bus = parts.iter().find(|p| p.0 == Mode::Bus).map(|p| p.1.clone()).expect("no bus part");
@@ -56,16 +56,27 @@ fn main() {
     // The whole timetable as the app reads it, then the map's view of it.
     let t = Instant::now();
     let feed = Feed::read_parts(&parts, |_| {}).expect("read");
-    println!("bench: read all parts {:.0} ms (bus lines {})", t.elapsed().as_secs_f64() * 1000.0, feed.bus_lines.lines.len());
+    println!("bench: read all parts {:.0} ms", t.elapsed().as_secs_f64() * 1000.0);
+    for mode in [Mode::Train, Mode::Tram] {
+        let l = feed.lines(mode);
+        println!("bench: {mode:?} lines: {} routes, {} lines, {} points", l.names.len(), l.lines.len(), l.point_count());
+        let map = LineMap::from_feed(&feed, mode);
+        let mut view = View::new(412.0, 700.0);
+        view.centre_on(LatLon::new(-37.8136, 144.9631), if mode == Mode::Train { 60.0 } else { 15.0 });
+        let t = Instant::now();
+        let paths = map.paths(&view, LineStyle::RouteShades, &[]);
+        let len: usize = paths.iter().map(|p| p.path.len()).sum();
+        println!("bench: {mode:?} paths in the city: {:.1} ms, {} KB", t.elapsed().as_secs_f64() * 1000.0, len / 1024);
+    }
     let t = Instant::now();
-    let map = BusMap::from_feed(&feed);
-    println!("bench: BusMap::from_feed {:.0} ms", t.elapsed().as_secs_f64() * 1000.0);
+    let map = LineMap::from_feed(&feed, Mode::Bus);
+    println!("bench: LineMap::from_feed {:.0} ms", t.elapsed().as_secs_f64() * 1000.0);
     for (name, lat, lon) in [("Box Hill", -37.8193, 145.1218), ("Dandenong", -37.9900, 145.2100), ("City", -37.8136, 144.9631)] {
-        for mpp in [25.0, 8.0] {
+        for mpp in [6.5, 3.0] {
             let mut view = View::new(412.0, 700.0);
             view.centre_on(LatLon::new(lat, lon), mpp);
             let t = Instant::now();
-            let paths = map.paths(&view, BusStyle::RouteShades, &[]);
+            let paths = map.paths(&view, LineStyle::RouteShades, &[]);
             let len: usize = paths.iter().map(|p| p.path.len()).sum();
             println!("bench: paths at {name} {mpp} m/px: {:.1} ms, {} groups, {} KB", t.elapsed().as_secs_f64() * 1000.0, paths.len(), len / 1024);
         }
@@ -102,20 +113,20 @@ fn from_dump(src: &Path, args: &[String]) {
         lines.point_count(),
         bincode::serialize(&lines).unwrap().len() / 1024
     );
-    let map = BusMap::new(&lines);
+    let map = LineMap::new(&lines, Mode::Bus);
     for (name, lat, lon) in [("Box Hill", -37.8193, 145.1218), ("City", -37.8136, 144.9631)] {
         let mut view = View::new(412.0, 700.0);
-        view.centre_on(LatLon::new(lat, lon), 25.0);
+        view.centre_on(LatLon::new(lat, lon), 6.5);
         let t = Instant::now();
-        let paths = map.paths(&view, BusStyle::RouteShades, &[]);
+        let paths = map.paths(&view, LineStyle::RouteShades, &[]);
         let len: usize = paths.iter().map(|p| p.path.len()).sum();
-        println!("paths at {name} 25 m/px: {:.1} ms, {} KB", t.elapsed().as_secs_f64() * 1000.0, len / 1024);
+        println!("paths at {name} 6.5 m/px: {:.1} ms, {} KB", t.elapsed().as_secs_f64() * 1000.0, len / 1024);
     }
     if let Some(i) = args.iter().position(|a| a == "--draw") {
         let f = |k: usize| args[i + k].parse::<f64>().unwrap();
         let mut view = View::new(412.0, 700.0);
         view.centre_on(LatLon::new(f(2), f(3)), f(4));
-        let style = BusStyle::from_key(&args[i + 5]).unwrap();
+        let style = LineStyle::from_key(&args[i + 5]).unwrap();
         let picked: Vec<u16> = args.get(i + 6).map(|n| n.split(',').filter_map(|n| lines.names.iter().position(|x| x == n)).map(|x| x as u16).collect()).unwrap_or_default();
         let mut out = String::new();
         for p in map.paths(&view, style, &picked) {

@@ -195,7 +195,7 @@ row identical to the fastest trip is kept and flagged so you still see it.
 - Map tab: a search box (stops offline, streets and places on tap), Near me, the
   OpenStreetMap street map under the network, and every station, tram stop and bus stop
   as dots that appear by zoom level (at most 500 at once), and bus routes as red lines
-  (`core/src/busnet.rs`): when the bus timetable is read, each route's shapes are walked in
+  (`core/src/routelines.rs`): when the bus timetable is read, each route's shapes are walked in
   5 m steps and snapped to road points within 15 m made by earlier shapes, so routes on the
   same road share points and the bits of road between them; stretches between junctions with
   the same routes become one line (about 50,000 lines, 3 MB in the cache). The map joins
