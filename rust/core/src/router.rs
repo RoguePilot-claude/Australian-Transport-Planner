@@ -17,8 +17,8 @@
 //!    (State Library to Melbourne Central and back) over staying on a train.
 
 use crate::timetable::{Journey, Leg, Timetable};
-use std::cell::RefCell;
 use crate::Seconds;
+use std::cell::RefCell;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// How many searches have run, for timing the planner (the command-line bench reads it).
@@ -249,10 +249,6 @@ impl<'a> Router<'a> {
         if origin == target {
             return None;
         }
-        assert!(
-            pruning.is_none_or(|p| deadline.saturating_add(p.least[target as usize]) <= p.deadline),
-            "pruning for a deadline this search can't meet"
-        );
         let mut slots = [Slot { target, deadline, arrive: [EMPTY; ROUNDS], best: INF, done: false, journey: None }];
         let mut guard = self.scratch.borrow_mut();
         let sc = &mut *guard;

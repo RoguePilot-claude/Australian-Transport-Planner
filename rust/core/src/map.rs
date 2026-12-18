@@ -578,14 +578,9 @@ impl View {
         x >= -margin && y >= -margin && x <= self.width + margin && y <= self.height + margin
     }
 
-    /// SVG path data ("M x y L x y ...") for a line through `points`. Parts well off screen
-    /// are left out, so a big network stays quick to draw when zoomed in.
-    pub fn path(&self, points: &[LatLon]) -> String {
-        self.path_within(points, 40.0, 0.0)
-    }
-
-    /// Like [View::path], keeping parts within `margin` pixels of the screen (so a map can be
-    /// moved a little before it is drawn again), and leaving out points closer than
+    /// SVG path data ("M x y L x y ...") for a line through `points`, keeping parts within
+    /// `margin` pixels of the screen (so a big network stays quick to draw when zoomed in, and
+    /// a map can be moved a little before it is drawn again), and leaving out points closer than
     /// `min_step` pixels to the last one kept, since they change nothing on screen but make
     /// the path slower to draw. A line's last point is always kept.
     pub fn path_within(&self, points: &[LatLon], margin: f64, min_step: f64) -> String {
@@ -857,14 +852,14 @@ mod tests {
         let mut v = View::new(200.0, 200.0);
         let line = [p(0.0, 0.0), p(0.0, 0.01)];
         v.fit((line[0].lat - 0.001, line[0].lon, line[0].lat + 0.001, line[1].lon), 20.0);
-        let solid = v.path(&line);
+        let solid = v.path_within(&line, 40.0, 0.0);
         assert!(solid.starts_with("M ") && solid.matches(" L ").count() == 1, "{solid}");
         let dashed = v.dashed_path(&line, 8.0, 6.0);
         // 160 px of line in 14 px periods: 12 dashes (the last one cut short).
         assert_eq!(dashed.matches('M').count(), 12, "{dashed}");
         // Off screen: nothing to draw.
         v.pan(5000.0, 0.0);
-        assert_eq!(v.path(&line), "");
+        assert_eq!(v.path_within(&line, 40.0, 0.0), "");
         assert_eq!(v.dashed_path(&line, 8.0, 6.0), "");
     }
 

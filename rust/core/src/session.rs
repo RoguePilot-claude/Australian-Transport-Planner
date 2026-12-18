@@ -3,7 +3,7 @@
 //! onto Slint; tests drive them directly.
 
 use crate::links::WalkingLink;
-use crate::live::{journey_live_with, realtime_trip_ids, trains_for, with_live, LiveFeed, LiveLevel, TrainPick};
+use crate::live::{journey_live, realtime_trip_ids, with_live, LiveFeed, LiveLevel, TrainPick};
 use crate::map::{journey_map, JourneyMap, TrackShapes};
 use crate::planner::Planner;
 use crate::settings::{self, Settings};
@@ -257,10 +257,6 @@ impl Session {
         self.feed.as_ref()?.date_range()
     }
 
-    pub fn feed(&self) -> Option<&Arc<Feed>> {
-        self.feed.as_ref()
-    }
-
     /// Builds (or reuses) the timetable for `date`. Returns its warnings.
     pub fn ensure(&mut self, date: Date) -> Option<Vec<String>> {
         let feed = self.feed.as_ref()?;
@@ -462,34 +458,9 @@ impl Session {
         views.ok()?.iter().filter(|v| v.has_journey && v.first_of_train).map(|v| v.arrive_at).max()
     }
 
-    /// For "Earlier trains" when leaving after a time: the latest leave time of a trip that
-    /// arrives before `arrive_before` (the earliest arrival on screen), or None.
-    pub fn leave_for_earlier(&mut self, date: Date, from: &str, to: &str, arrive_before: Seconds) -> Option<Seconds> {
-        let by = arrive_before - 60;
-        if by < 0 {
-            return None;
-        }
-        let cutoff = self.settings.cutoff_minutes;
-        let (views, _, _) = self.build(date, from, to, by, true, cutoff, false).ok()?;
-        views.iter().filter(|v| v.has_journey).map(|v| v.depart_at).max()
-    }
-
-    /// For "Later trains" when arriving by a time: when the quickest trip leaving at
-    /// `leave_after` or later gets in, or None.
-    pub fn arrive_for_later(&mut self, date: Date, from: &str, to: &str, leave_after: Seconds) -> Option<Seconds> {
-        let cutoff = self.settings.cutoff_minutes;
-        let (views, _, _) = self.build(date, from, to, leave_after, false, cutoff, false).ok()?;
-        views.iter().filter(|v| v.has_journey).map(|v| v.arrive_at).min()
-    }
-
     /// The option called `label` among the trips leaving from `depart_at` (a trip planned
-    /// before, such as the one pinned), with live news laid over it when `feed` is given.
-    /// Leaves the last plan alone.
-    pub fn trip(&mut self, date: Date, from: &str, to: &str, depart_at: Seconds, label: &str, feed: Option<&LiveFeed>) -> Option<OptionView> {
-        self.trip_and_trains(date, from, to, depart_at, label, feed).map(|t| t.0)
-    }
-
-    /// [Session::trip], with which live trains go on its map.
+    /// before, such as the one pinned), with live news laid over it when `feed` is given, and
+    /// which live trains go on its map. Leaves the last plan alone.
     pub fn trip_and_trains(&mut self, date: Date, from: &str, to: &str, depart_at: Seconds, label: &str, feed: Option<&LiveFeed>) -> Option<(OptionView, Option<TrainPick>)> {
         // Every option, however slow, so the one wanted isn't cut.
         let (views, journeys, times_live) = self.build(date, from, to, depart_at, false, 24 * 60, false).ok()?;
@@ -669,21 +640,12 @@ impl Session {
         Ok((views, rows.into_iter().map(|r| r.journey).collect(), times_live))
     }
 
-    /// Live train positions for option `option` of the last plan: (lat, lon, true for a
-    /// train on the trip, false for another train on its lines).
     /// Which live trains go on the map of option `option` of the last plan.
     pub fn train_pick(&self, option: usize) -> Option<TrainPick> {
         let (date, journeys, _) = self.last_plan.as_ref()?;
         let j = journeys.get(option)?.as_ref()?;
         let (tt, _) = self.plan_tt(*date)?;
         Some(TrainPick::new(j, tt))
-    }
-
-    pub fn live_trains(&self, option: usize, feed: &LiveFeed) -> Vec<(f64, f64, bool)> {
-        let Some((date, journeys, _)) = &self.last_plan else { return Vec::new() };
-        let Some(Some(j)) = journeys.get(option) else { return Vec::new() };
-        let Some((tt, _)) = self.plan_tt(*date) else { return Vec::new() };
-        trains_for(j, tt, feed).into_iter().map(|(v, own)| (v.lat, v.lon, own)).collect()
     }
 
     /// About the live train running trip `trip_id` (an id from the positions feed) on
@@ -750,7 +712,7 @@ impl Session {
 
 /// Live news for one option's journey, on its view.
 fn lay_live(v: &mut OptionView, j: &Journey, tt: &Timetable, feed: &LiveFeed, times_live: bool, car_parks: bool) {
-    let live = journey_live_with(j, tt, feed, times_live, car_parks);
+    let live = journey_live(j, tt, feed, times_live, car_parks);
     v.live_summary = live.summary;
     v.live_level = live.level;
     v.alerts = live.alerts.into_iter().map(|a| (a.header, a.description)).collect();
@@ -1122,9 +1084,9 @@ pub(crate) mod tests {
         // Too early for any train: nothing.
         assert!(s.plan_by(d, "Westall", "Upfield", 6 * 3600, true).unwrap().is_empty());
         // The pinned trip is found again by its name and leave time, without touching the plan.
-        let again = s.trip(d, "Westall", "Upfield", top.depart_at, &top.label, None).unwrap();
+        let again = s.trip_and_trains(d, "Westall", "Upfield", top.depart_at, &top.label, None).unwrap().0;
         assert_eq!((again.label.as_str(), again.depart_at, again.arrive_at), (top.label.as_str(), top.depart_at, top.arrive_at));
-        assert!(s.trip(d, "Westall", "Upfield", top.depart_at, "No such option", None).is_none());
+        assert!(s.trip_and_trains(d, "Westall", "Upfield", top.depart_at, "No such option", None).is_none());
         // What to do next, before, on and after the first leg.
         let before = next_step(&top, top.depart_at - 300);
         assert!(before.starts_with("Board at Westall") && before.contains(" in 5 min: "), "{before}");
@@ -1136,14 +1098,6 @@ pub(crate) mod tests {
         assert_eq!(next_step(&top, top.arrive_at), "");
         assert!(first_board(&top).starts_with("Board at Westall"), "{}", first_board(&top));
         assert!(first_board(&top).contains(&format!(" at {}: ", clock(top.depart_at))), "{}", first_board(&top));
-        // Earlier and later trains: the times the buttons step to.
-        if let Some(t) = s.leave_for_earlier(d, "Westall", "Upfield", top.arrive_at) {
-            let earlier = s.plan(d, "Westall", "Upfield", t).unwrap();
-            assert!(earlier[0].arrive_at < top.arrive_at && earlier[0].depart_at == t);
-        }
-        let later = s.arrive_for_later(d, "Westall", "Upfield", top.depart_at + 60);
-        assert!(later.is_none_or(|t| t > top.arrive_at), "{later:?}");
-        assert_eq!(s.arrive_for_later(d, "Westall", "Upfield", top.depart_at), Some(top.arrive_at));
     }
 
     #[test]
@@ -1183,10 +1137,11 @@ pub(crate) mod tests {
         let mut pos = crate::live::LiveFeed::default();
         let v = |t: &str, r: &str| crate::live::Vehicle { trip_id: t.into(), route_id: r.into(), lat: -37.7, lon: 144.9, ..Default::default() };
         pos.vehicles = vec![v("u1", "UFD"), v("u9", "UFD"), v("x", "PKM")];
-        assert_eq!(s.live_trains(0, &pos), vec![(-37.7, 144.9, true), (-37.7, 144.9, false)]);
-        // The same from the pick kept for later positions, with when yours was seen.
         let pick = s.train_pick(0).unwrap();
-        assert_eq!(pick.trains(&pos), s.live_trains(0, &pos));
+        let live = pick.live(&pos);
+        let shown: Vec<(&str, bool)> = live.iter().map(|t| (t.trip_id.as_str(), t.own)).collect();
+        assert_eq!(shown, vec![("u1", true), ("u9", false)]);
+        // With when yours was seen.
         pos.vehicles[0].timestamp = 1000;
         assert_eq!(pick.own_seen_at(&pos), Some(1000));
     }

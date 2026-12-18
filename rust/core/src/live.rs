@@ -193,20 +193,11 @@ pub fn with_live(tt: &Timetable, feed: &LiveFeed) -> Option<Timetable> {
 }
 
 /// Applies the live feed to a journey: each train's delay where you board and get off,
-/// cancelled trains, changes the delays make you miss, and alerts about its lines and stations.
-pub fn journey_live(j: &Journey, tt: &Timetable, feed: &LiveFeed) -> OptionLive {
-    journey_live_on(j, tt, feed, false)
-}
-
-/// [journey_live] for a journey planned on [with_live] times (`times_are_live`): its times
-/// already include the delays, so they aren't added again, and the planner has already left
-/// out changes that no longer work.
-pub fn journey_live_on(j: &Journey, tt: &Timetable, feed: &LiveFeed, times_are_live: bool) -> OptionLive {
-    journey_live_with(j, tt, feed, times_are_live, true)
-}
-
-/// [journey_live_on], leaving out alerts about car parks unless `car_park_alerts`.
-pub fn journey_live_with(j: &Journey, tt: &Timetable, feed: &LiveFeed, times_are_live: bool, car_park_alerts: bool) -> OptionLive {
+/// cancelled trains, changes the delays make you miss, and alerts about its lines and stations,
+/// leaving out alerts about car parks unless `car_park_alerts`. For a journey planned on
+/// [with_live] times (`times_are_live`) its times already include the delays, so they aren't
+/// added again, and the planner has already left out changes that no longer work.
+pub fn journey_live(j: &Journey, tt: &Timetable, feed: &LiveFeed, times_are_live: bool, car_park_alerts: bool) -> OptionLive {
     let mut legs = Vec::new();
     let (mut cancelled, mut missed, mut known) = (false, false, false);
     let mut ready_at: Option<Seconds> = None;
@@ -341,11 +332,6 @@ impl TrainPick {
         TrainPick { own, routes }
     }
 
-    /// (lat, lon, whether it's one you ride on) for each of the feed's trains to show.
-    pub fn trains(&self, feed: &LiveFeed) -> Vec<(f64, f64, bool)> {
-        self.live(feed).into_iter().map(|t| (t.lat, t.lon, t.own)).collect()
-    }
-
     /// The feed's vehicles to show: those you ride on and others on the same lines.
     pub fn live(&self, feed: &LiveFeed) -> Vec<LiveTrain> {
         feed.vehicles
@@ -372,31 +358,6 @@ impl TrainPick {
     pub fn own_seen_at(&self, feed: &LiveFeed) -> Option<u64> {
         feed.vehicles.iter().filter(|v| self.own.contains(&v.trip_id) && v.timestamp > 0).map(|v| v.timestamp).max()
     }
-}
-
-/// Live train positions for a journey's map: (train, true for a train you ride on). Other
-/// trains are those on the lines the journey uses.
-pub fn trains_for<'a>(j: &Journey, tt: &Timetable, feed: &'a LiveFeed) -> Vec<(&'a Vehicle, bool)> {
-    let mut own: HashSet<&str> = HashSet::new();
-    let mut lines: HashSet<u16> = HashSet::new();
-    for l in j.rides() {
-        if let Leg::Ride { trip, .. } = *l {
-            own.extend(realtime_trip_ids(&tt.trips[trip as usize].gtfs_id));
-            lines.extend(tt.ride_segments(l).iter().map(|s| s.0));
-        }
-    }
-    feed.vehicles
-        .iter()
-        .filter_map(|v| {
-            if own.contains(v.trip_id.as_str()) {
-                Some((v, true))
-            } else if tt.route_line.get(&v.route_id).is_some_and(|l| lines.contains(l)) {
-                Some((v, false))
-            } else {
-                None
-            }
-        })
-        .collect()
 }
 
 // ---- Protocol Buffers: just enough of gtfs-realtime.proto ----
@@ -757,7 +718,7 @@ pub(crate) mod tests {
     #[test]
     fn nothing_live_means_nothing_to_say() {
         let (tt, j) = network(false);
-        let l = journey_live(&j, &tt, &LiveFeed::default());
+        let l = journey_live(&j, &tt, &LiveFeed::default(), false, true);
         assert_eq!(l.summary, "");
         assert_eq!(l.level, LiveLevel::None);
         assert_eq!(l.live_arrival, None);
@@ -767,7 +728,7 @@ pub(crate) mod tests {
     #[test]
     fn on_time_late_and_missed_changes() {
         let (tt, j) = network(false);
-        let l = journey_live(&j, &tt, &delays(&[("cbe1", 20), ("ufd1", 0)]));
+        let l = journey_live(&j, &tt, &delays(&[("cbe1", 20), ("ufd1", 0)]), false, true);
         assert_eq!((l.legs[0].note.as_str(), l.summary.as_str()), ("On time", "Running on time"));
         assert_eq!(l.live_arrival, Some(hm(9, 10)));
 
@@ -776,16 +737,16 @@ pub(crate) mod tests {
             "ufd1".into(),
             TripDelay { by_stop: [("FSS-P5".to_string(), 420), ("UFD".to_string(), 420)].into_iter().collect(), next: Some(120) },
         );
-        let l = journey_live(&j, &tt, &f);
+        let l = journey_live(&j, &tt, &f, false, true);
         assert_eq!(l.legs[2].note, "Running about 7 min late");
         assert_eq!(l.summary, "Arrives about 09:17, 7 min late");
         assert_eq!(l.level, LiveLevel::Late);
 
         // 8 min late into Town Hall misses the 08:40 after the 4 min walk; 4 min late doesn't.
-        let l = journey_live(&j, &tt, &delays(&[("cbe1", 480), ("ufd1", 0)]));
+        let l = journey_live(&j, &tt, &delays(&[("cbe1", 480), ("ufd1", 0)]), false, true);
         assert!(l.missed_change && l.legs[2].note.starts_with("You may miss this one"), "{l:?}");
         assert_eq!(l.level, LiveLevel::Problem);
-        assert!(!journey_live(&j, &tt, &delays(&[("cbe1", 240)])).missed_change);
+        assert!(!journey_live(&j, &tt, &delays(&[("cbe1", 240)]), false, true).missed_change);
     }
 
     #[test]
@@ -806,7 +767,7 @@ pub(crate) mod tests {
             a("Sunbury line works", &["r-sun"], &[], 0, 0),
             a("Old notice", &["r-cbe"], &[], 1, 999),
         ];
-        let l = journey_live(&j, &tt, &f);
+        let l = journey_live(&j, &tt, &f, false, true);
         assert!(l.cancelled);
         assert_eq!(l.legs[2].note, "Cancelled");
         assert_eq!(l.summary, "A train on this trip is cancelled. 2 service alerts");
@@ -818,8 +779,8 @@ pub(crate) mod tests {
 
         // Car park alerts show unless the setting hides them.
         f.alerts.push(a("Town Hall: Car park closed for works", &[], &["THL-P1"], 0, 0));
-        assert_eq!(journey_live(&j, &tt, &f).alerts.len(), 3);
-        let hidden = journey_live_with(&j, &tt, &f, false, false);
+        assert_eq!(journey_live(&j, &tt, &f, false, true).alerts.len(), 3);
+        let hidden = journey_live(&j, &tt, &f, false, false);
         assert_eq!(hidden.alerts.len(), 2);
         assert_eq!(hidden.summary, "A train on this trip is cancelled. 2 service alerts");
         assert!(!f.alerts[0].about_car_parks() && f.alerts[4].about_car_parks());
@@ -909,7 +870,7 @@ pub(crate) mod tests {
         assert_eq!(j.arrival(), hm(9, 20));
         assert_eq!((j.legs[0].start(), j.legs[0].end()), (hm(8, 8), hm(8, 38)));
         assert_eq!(live.platforms(&j.legs[0]), (Some("1"), Some("3")));
-        let l = journey_live_on(&j, &live, &late, true);
+        let l = journey_live(&j, &live, &late, true, true);
         assert!(!l.missed_change);
         assert_eq!(l.live_arrival, Some(hm(9, 20)));
         assert_eq!(l.legs[0].note, "Running about 8 min late");
@@ -964,7 +925,8 @@ pub(crate) mod tests {
         let mut feed = LiveFeed::default();
         let at = |trip: &str, route: &str| Vehicle { trip_id: trip.into(), route_id: route.into(), lat: -37.8, lon: 145.0, ..Default::default() };
         feed.vehicles = vec![at("ufd1", "r-ufd"), at("ufd7", "r-ufd"), at("sun3", "r-sun"), at("cbe1", "")];
-        let shown: Vec<(&str, bool)> = trains_for(&j, &tt, &feed).into_iter().map(|(v, own)| (v.trip_id.as_str(), own)).collect();
+        let live = TrainPick::new(&j, &tt).live(&feed);
+        let shown: Vec<(&str, bool)> = live.iter().map(|t| (t.trip_id.as_str(), t.own)).collect();
         assert_eq!(shown, vec![("ufd1", true), ("ufd7", false), ("cbe1", true)]);
     }
 }

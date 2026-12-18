@@ -715,7 +715,7 @@ mod tests {
         let w = pinned_view(&mut s, &trip, d, 7 * 3600 + 30 * 60, LiveState::Loaded(&feed));
         assert!(card(&w).broken.ends_with("is cancelled"), "{w:?}");
         s.set_live(d, None);
-        let v = s.trip(d, "Westall", "Upfield", 8 * 3600, &trip.label, Some(&feed)).unwrap();
+        let v = s.trip_and_trains(d, "Westall", "Upfield", 8 * 3600, &trip.label, Some(&feed)).unwrap().0;
         let t = trouble(&v, 7 * 3600 + 30 * 60).unwrap();
         assert!(t.from == "Arden" && t.at > 8 * 3600, "{t:?}");
         assert_eq!(gone.encode().split('\u{1e}').count(), 4);

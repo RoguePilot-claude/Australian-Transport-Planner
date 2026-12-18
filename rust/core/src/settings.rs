@@ -144,13 +144,6 @@ impl Settings {
     }
 }
 
-/// The next choice after `current` in `choices`, wrapping round: for a button that steps
-/// through them.
-pub fn next_choice(choices: &[i32], current: i32) -> i32 {
-    let i = choices.iter().position(|&c| c == current).map_or(0, |i| (i + 1) % choices.len());
-    choices[i]
-}
-
 /// A copy of `tt` with the extra change time and walking pace applied, or None when the
 /// settings leave the timetable as it is. Trips, stations and the order of connections stay
 /// the same, so journeys planned on the copy can be shown with the original.
@@ -203,13 +196,6 @@ mod tests {
         assert_eq!(Settings::decode(""), Settings::default());
         let odd = Settings::decode("cutoff_minutes=7\nwalk_percent=abc\nlive_auto=maybe\nother=1\nextra_change_minutes=2\nmodes=boats");
         assert_eq!(odd, Settings { extra_change_minutes: 2, ..Settings::default() });
-    }
-
-    #[test]
-    fn next_choice_wraps_round() {
-        assert_eq!(next_choice(&CUTOFF_CHOICES, 30), 45);
-        assert_eq!(next_choice(&CUTOFF_CHOICES, 60), 15);
-        assert_eq!(next_choice(&CUTOFF_CHOICES, 99), 15);
     }
 
     #[test]
