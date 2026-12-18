@@ -1,13 +1,9 @@
 # Times the planner on the real Victorian timetable (trainplanner --bench), to measure a
-# change before it goes on a phone. Runs on a push to route-map that changes rust/cli (touch
-# rust/cli/bench-run.txt to run it again).
+# change before it goes on a phone. Run it by hand from the Actions tab.
 name: Planner bench
 
 on:
   workflow_dispatch:
-  push:
-    branches: [route-map]
-    paths: ["rust/cli/**", ".github/workflows/bench.yml"]
 
 permissions:
   contents: read

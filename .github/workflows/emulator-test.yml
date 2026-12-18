@@ -1,12 +1,10 @@
 # Runs the app on an Android emulator and takes screenshots as it goes through the steps in
-# rust/android/emulator/steps.txt. Runs when anything under rust/android/emulator changes on
-# route-map. The screenshots, the screen as text and the app's log are kept as an artifact.
+# rust/android/emulator/steps.txt. Run it by hand from the Actions tab. The screenshots, the
+# screen as text and the app's log are kept as an artifact.
 name: Emulator test
 
 on:
-  push:
-    branches: [route-map]
-    paths: ["rust/android/emulator/**", ".github/workflows/emulator-test.yml"]
+  workflow_dispatch:
 
 permissions:
   contents: write
