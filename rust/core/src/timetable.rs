@@ -238,11 +238,11 @@ impl Timetable {
         connections.sort_by_key(|c| (c.departure, c.arrival));
 
         let mut paths: HashMap<(u32, u32), Seconds> = HashMap::new();
-        for &(a, b, s) in footpaths {
-            if a == b {
-                continue;
-            }
+        // Given directions first, so a walk listed both ways keeps each direction's own time.
+        for &(a, b, s) in footpaths.iter().filter(|f| f.0 != f.1) {
             paths.entry((a, b)).and_modify(|v| *v = (*v).min(s)).or_insert(s);
+        }
+        for &(a, b, s) in footpaths.iter().filter(|f| f.0 != f.1) {
             paths.entry((b, a)).or_insert(s);
         }
         let mut footpaths_from = vec![Vec::new(); n];
@@ -925,5 +925,13 @@ T1,A,08:00:00,08:00:00,1\nT1,C,08:05:00,08:05:00,2\nT2,B,08:10:00,08:10:00,1\nT2
         let link = WalkingLink { station_a: "Alpha".into(), station_b: "Beta".into(), seconds: 900, note: String::new() };
         let tt = build(&feed, date, &[link]).timetable;
         assert_eq!(tt.walk_seconds(tt.station_by_name("Alpha").unwrap(), tt.station_by_name("Beta").unwrap()), Some(900));
+    }
+
+    #[test]
+    fn a_walk_given_both_ways_keeps_each_directions_time() {
+        let st = vec![Station::new("a", "A"), Station::new("b", "B")];
+        let tt = Timetable::new(st, vec![], vec![], vec![], &[(0, 1, 60), (1, 0, 300)], None);
+        assert_eq!(tt.walk_seconds(0, 1), Some(60));
+        assert_eq!(tt.walk_seconds(1, 0), Some(300));
     }
 }
