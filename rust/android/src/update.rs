@@ -22,6 +22,7 @@ const JOB_CLASS: &str = "au.trainplanner.rust.TimetableJob";
 /// saved timetable at the same time.
 static WRITING: Mutex<()> = Mutex::new(());
 
+/// Seconds since 1970, as the live feed and the timetable note count time.
 pub fn now_unix() -> i64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0)
 }

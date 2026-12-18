@@ -2108,7 +2108,7 @@ fn draw_map(ui: &AppWindow, app: &Shared) {
         String::new()
     } else {
         // How old your train's position is: the feed only says where it was then.
-        let age = seen.map(|s| (epoch_now() - s as i64).max(0));
+        let age = seen.map(|s| (update::now_unix() - s as i64).max(0));
         let at = g.positions_got.or(g.live_got).map(|t| now - t.elapsed().as_secs() as i32).unwrap_or(now);
         let own = trains.iter().any(|t| t.own);
         format!(
@@ -2542,7 +2542,7 @@ fn show_train(ui: &AppWindow, app: &Shared) {
         // How fresh its position is, and how often the feed has been moving it.
         let seen = g.live.as_ref().and_then(|f| f.vehicles.iter().find(|v| v.trip_id == id)).map(|v| v.timestamp).filter(|&t| t > 0);
         if let Some(t) = seen {
-            let age = (epoch_now() - t as i64).max(0);
+            let age = (update::now_unix() - t as i64).max(0);
             info.detail += &format!(". Position from {age} s ago");
             let (a, b) = g.picked_stamps;
             if a > 0 && b > a {
@@ -3220,10 +3220,6 @@ fn fetch_live(ui: &AppWindow, app: &Shared) {
     });
 }
 
-fn epoch_now() -> i64 {
-    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or_default()
-}
-
 /// Only the train positions: for the map while you ride, more often than the rest.
 fn download_positions(key: &str) -> Result<Vec<trainplanner_core::live::Vehicle>, String> {
     let mut feed = LiveFeed::default();
@@ -3252,7 +3248,7 @@ fn live_get(key: &str, url: &str) -> Result<Vec<u8>, String> {
 }
 
 fn download_live(key: &str) -> Result<LiveFeed, String> {
-    let mut feed = LiveFeed { fetched_at: epoch_now(), ..Default::default() };
+    let mut feed = LiveFeed { fetched_at: update::now_unix(), ..Default::default() };
     for url in [TRIP_UPDATES_URL, SERVICE_ALERTS_URL] {
         read_feed(&live_get(key, url)?, &mut feed).map_err(|e| format!("Couldn't read the live feed: {e}"))?;
     }
