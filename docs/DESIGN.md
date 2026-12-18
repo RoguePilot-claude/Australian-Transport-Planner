@@ -20,7 +20,8 @@ rust/core/     No Android. GTFS reader (handles the Victorian zip-in-zip layout)
                answer parsing. Fully unit tested.
 rust/cli/      Desktop check against the real timetable.
 rust/android/  The Android app: Slint UI and app logic in Rust (src/, ui/app.slint), plus
-               small Java classes in java/: the home-screen widget, the job that updates
+               small Java classes in java/: the home-screen widgets (three sizes, in the
+               chosen look's colours from core/src/look.rs), the job that updates
                the timetable in the background, and Locator (location for Near me).
 ```
 

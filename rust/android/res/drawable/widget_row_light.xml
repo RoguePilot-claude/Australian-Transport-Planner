@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A train's card in the looks that follow the phone, when it's light. -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+    <solid android:color="#FFEBEEF2" />
+    <corners android:radius="12dp" />
+</shape>

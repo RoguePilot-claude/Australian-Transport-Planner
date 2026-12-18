@@ -51,7 +51,7 @@ public class TimetableJob extends JobService {
 
     @Override
     public boolean onStartJob(final JobParameters params) {
-        if (!TripWidget.loadRust()) return false;
+        if (!Widgets.loadRust()) return false;
         final String dir = getFilesDir().getAbsolutePath();
         new Thread(new Runnable() {
             @Override
@@ -63,7 +63,7 @@ public class TimetableJob extends JobService {
                     result = "error: " + t;
                 }
                 if (result == null) result = "error: no result";
-                if (result.equals("updated")) TripWidget.refreshAll(TimetableJob.this);
+                if (result.equals("updated")) Widgets.refreshAll(TimetableJob.this);
                 jobFinished(params, result.startsWith("error:"));
             }
         }, "timetable-update").start();

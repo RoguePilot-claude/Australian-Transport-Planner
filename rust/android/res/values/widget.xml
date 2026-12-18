@@ -1,6 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="widget_description">Your pinned trip step by step, or the next trains for a saved trip</string>
+    <string name="widget_next_description">The next train for a saved trip, big, or your pinned trip\'s next step</string>
+    <string name="widget_board_description">The next six trains for a saved trip, or your pinned trip step by step</string>
+
+    <!-- The colours here are the Old look's; TripWidgetBase.java sets the chosen look's. -->
 
     <style name="WidgetTime">
         <item name="android:layout_width">wrap_content</item>
@@ -49,5 +53,42 @@
         <item name="android:gravity">center</item>
         <item name="android:textColor">#B3FFFFFF</item>
         <item name="android:textSize">18sp</item>
+    </style>
+
+    <!-- The ⇄ and ↻ buttons on the small Next train widget. -->
+    <style name="WidgetButtonSmall" parent="WidgetButton">
+        <item name="android:layout_width">28dp</item>
+        <item name="android:layout_height">28dp</item>
+        <item name="android:textSize">16sp</item>
+    </style>
+
+    <!-- The pinned trip's next step, on a card. -->
+    <style name="WidgetStep">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:background">@drawable/widget_row_dark</item>
+        <item name="android:ellipsize">end</item>
+        <item name="android:paddingStart">10dp</item>
+        <item name="android:paddingTop">6dp</item>
+        <item name="android:paddingEnd">10dp</item>
+        <item name="android:paddingBottom">6dp</item>
+        <item name="android:textColor">#FFFFFFFF</item>
+        <item name="android:textSize">14sp</item>
+        <item name="android:textStyle">bold</item>
+    </style>
+
+    <!-- The loud warning when the pinned trip no longer works, red in every look. -->
+    <style name="WidgetBroken">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:background">@drawable/widget_broken_bg</item>
+        <item name="android:ellipsize">end</item>
+        <item name="android:paddingStart">10dp</item>
+        <item name="android:paddingTop">8dp</item>
+        <item name="android:paddingEnd">10dp</item>
+        <item name="android:paddingBottom">8dp</item>
+        <item name="android:textColor">#FFFFFFFF</item>
+        <item name="android:textSize">14sp</item>
+        <item name="android:visibility">gone</item>
     </style>
 </resources>

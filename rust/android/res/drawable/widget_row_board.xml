@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A train's card in Departure Board. -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+    <solid android:color="#FF141414" />
+    <stroke android:width="1dp" android:color="#FF2E2E2E" />
+    <corners android:radius="3dp" />
+</shape>

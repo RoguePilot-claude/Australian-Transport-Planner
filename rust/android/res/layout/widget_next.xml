@@ -1,0 +1,170 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Next train, the small widget (NextTrainWidget.java fills it in): the trip and the ⇄
+     and ↻ buttons on top; under them a message, the next train's time big with how long until
+     it leaves, when it gets in and the train after, or the pinned trip's next step. The footer
+     is kept, hidden, so every size has the same ids.
+     TripWidgetBase.java colours it for the look chosen in Settings and shows widget_frame,
+     a red border, when the pinned trip no longer works. -->
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/widget_root"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@drawable/widget_bg_dark">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:orientation="vertical"
+        android:paddingStart="12dp"
+        android:paddingTop="6dp"
+        android:paddingEnd="4dp"
+        android:paddingBottom="8dp">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <TextView
+                android:id="@+id/widget_title"
+                android:layout_width="0dp"
+                android:layout_weight="1"
+                android:layout_height="wrap_content"
+                android:ellipsize="end"
+                android:maxLines="1"
+                android:text="Trains (Rust)"
+                android:textColor="#FFFFFFFF"
+                android:textSize="13sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/widget_pinned_tag"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:visibility="gone" />
+
+            <TextView
+                android:id="@+id/widget_flip"
+                style="@style/WidgetButtonSmall"
+                android:contentDescription="Way back"
+                android:text="⇄" />
+
+            <TextView
+                android:id="@+id/widget_refresh"
+                style="@style/WidgetButtonSmall"
+                android:contentDescription="Refresh"
+                android:text="↻" />
+        </LinearLayout>
+
+        <TextView
+            android:id="@+id/widget_warning"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginEnd="6dp"
+            android:layout_marginBottom="4dp"
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:textColor="#FFFFB74D"
+            android:textSize="11sp"
+            android:visibility="gone" />
+
+        <TextView
+            android:id="@+id/widget_message"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:layout_marginEnd="6dp"
+            android:ellipsize="end"
+            android:maxLines="3"
+            android:text="Loading…"
+            android:textColor="#DEFFFFFF"
+            android:textSize="13sp" />
+
+        <LinearLayout
+            android:id="@+id/widget_trains"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:visibility="gone">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <TextView
+                    android:id="@+id/widget_next_time"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:includeFontPadding="false"
+                    android:maxLines="1"
+                    android:textColor="#FFFFFFFF"
+                    android:textSize="26sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/widget_next_badge"
+                    style="@style/WidgetBadge"
+                    android:layout_marginStart="8dp" />
+            </LinearLayout>
+
+            <TextView
+                android:id="@+id/widget_next_arrive"
+                style="@style/WidgetSmall"
+                android:layout_marginTop="1dp" />
+
+            <TextView
+                android:id="@+id/widget_next_then"
+                style="@style/WidgetSmall" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/widget_pinned"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="2dp"
+            android:orientation="vertical"
+            android:visibility="gone">
+
+            <TextView
+                android:id="@+id/widget_pin_badge"
+                style="@style/WidgetBadge" />
+
+            <TextView
+                android:id="@+id/widget_pin_step"
+                style="@style/WidgetStep"
+                android:layout_marginTop="4dp"
+                android:maxLines="2"
+                android:textSize="12sp" />
+
+            <TextView
+                android:id="@+id/widget_pin_broken"
+                style="@style/WidgetBroken"
+                android:layout_marginTop="4dp"
+                android:maxLines="3"
+                android:textSize="12sp" />
+        </LinearLayout>
+
+        <TextView
+            android:id="@+id/widget_footer"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="5dp"
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:textColor="#80FFFFFF"
+            android:textSize="10sp"
+            android:visibility="gone" />
+    </LinearLayout>
+
+    <ImageView
+        android:id="@+id/widget_frame"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:importantForAccessibility="no"
+        android:scaleType="fitXY"
+        android:src="@drawable/widget_frame_broken"
+        android:visibility="gone" />
+</FrameLayout>

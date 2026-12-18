@@ -1,7 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- Next trains, the medium widget (TripWidget.java). -->
 <appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
     android:description="@string/widget_description"
     android:initialLayout="@layout/widget_trip"
+    android:previewLayout="@layout/widget_trip"
     android:minWidth="250dp"
     android:minHeight="110dp"
     android:targetCellWidth="4"

@@ -14,6 +14,7 @@ pub mod home;
 pub mod favourites;
 pub mod links;
 pub mod live;
+pub mod look;
 pub mod map;
 pub mod motion;
 pub mod names;

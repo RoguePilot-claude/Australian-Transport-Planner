@@ -72,7 +72,7 @@ public class PinAlerts extends BroadcastReceiver {
     }
 
     private static void check(Context context) {
-        if (!TripWidget.loadRust()) return;
+        if (!Widgets.loadRust()) return;
         String text = nativeCheck(context.getFilesDir().getAbsolutePath());
         String[] f = (text == null ? "0" : text).split("\u001e", -1);
         long next = 0;
@@ -86,7 +86,7 @@ public class PinAlerts extends BroadcastReceiver {
             // Nothing more to watch: the trip is over (and its pin may just have come off), so
             // let the widget go back to the saved trip.
             clear(context);
-            TripWidget.refreshAll(context);
+            Widgets.refreshAll(context);
             return;
         }
         if (key.equals("keep")) return;

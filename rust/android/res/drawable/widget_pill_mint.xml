@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A badge with no live news in Aurora. -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+    <solid android:color="#264FE3C1" />
+    <stroke android:width="1dp" android:color="#994FE3C1" />
+    <corners android:radius="999dp" />
+</shape>

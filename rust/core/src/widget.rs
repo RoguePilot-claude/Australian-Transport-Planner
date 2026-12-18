@@ -7,8 +7,11 @@ use crate::live::{LiveFeed, LiveLevel};
 use crate::session::{OptionView, Session};
 use crate::{clock, Date, Seconds};
 
-/// Trains shown at most.
+/// Trains each home-screen widget shows at most: the small Next train widget (the next one
+/// big and the one after), Next trains, and the Departure board.
+pub const ROWS_SMALL: usize = 2;
 pub const ROWS: usize = 3;
+pub const ROWS_BOARD: usize = 6;
 
 /// How a badge or line is coloured.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -208,13 +211,15 @@ pub enum LiveState<'a> {
     Loaded(&'a LiveFeed),
 }
 
-/// The next trains for `favs[choice]` (or the first saved trip), the way back when
+/// The next `rows` trains for `favs[choice]` (or the first saved trip), the way back when
 /// `reverse`, leaving after `now` on `date`. `session` must already have the timetable.
+#[allow(clippy::too_many_arguments)]
 pub fn widget_view(
     session: &mut Session,
     favs: &[Favourite],
     choice: usize,
     reverse: bool,
+    rows: usize,
     date: Date,
     now: Seconds,
     live_state: LiveState,
@@ -241,7 +246,8 @@ pub fn widget_view(
     let mut trains: Vec<OptionView> = Vec::new();
     let mut times_live = false;
     let mut from_time = now;
-    for round in 0..ROWS + 1 {
+    let wanted = rows.max(1);
+    for round in 0..wanted + 1 {
         let mut views = match session.plan(date, from, to, from_time) {
             Ok(v) => v,
             Err(e) if round == 0 => return WidgetView::message(title, &format!("{e} in today's timetable."), true),
@@ -259,16 +265,16 @@ pub fn widget_view(
         }
         trains.sort_by_key(|v| v.depart_at);
         let Some(last) = trains.last() else { break };
-        if trains.len() >= ROWS || trains.len() == before {
+        if trains.len() >= wanted || trains.len() == before {
             break;
         }
         from_time = last.depart_at + 60;
     }
-    trains.truncate(ROWS);
+    trains.truncate(wanted);
     if trains.is_empty() {
         return WidgetView::message(title, "No more trains today in the timetable.", true);
     }
-    let rows = trains
+    let shown = trains
         .iter()
         .map(|v| {
             let (news, tone) = news(v);
@@ -298,7 +304,7 @@ pub fn widget_view(
     };
     WidgetView {
         title,
-        body: Body::Trains(rows),
+        body: Body::Trains(shown),
         footer: format!("Worked out at {}{live_text}", clock(now)),
         can_flip: true,
         ..Default::default()
@@ -560,15 +566,15 @@ mod tests {
         let favs = vec![Favourite::new("Westall", "Upfield")];
         let d = Date::from_ymd(2026, 12, 14);
         let mut s = Session::default();
-        let empty = widget_view(&mut s, &[], 0, false, d, 0, LiveState::Off);
+        let empty = widget_view(&mut s, &[], 0, false, ROWS, d, 0, LiveState::Off);
         assert!(!empty.can_flip && message(&empty).starts_with("Set home and work"));
         assert_eq!(empty.encode().split('\u{1e}').nth(5), Some("message"));
-        let no_feed = widget_view(&mut s, &favs, 0, false, d, 0, LiveState::Off);
+        let no_feed = widget_view(&mut s, &favs, 0, false, ROWS, d, 0, LiveState::Off);
         assert_eq!(no_feed.title, "Westall → Upfield");
         assert!(message(&no_feed).contains("download the timetable"));
 
         s.set_feed(Arc::new(crate::session::tests::feed()));
-        let w = widget_view(&mut s, &favs, 5, false, d, 7 * 3600 + 55 * 60, LiveState::Off);
+        let w = widget_view(&mut s, &favs, 5, false, ROWS, d, 7 * 3600 + 55 * 60, LiveState::Off);
         let r = &trains(&w)[0];
         assert_eq!((r.depart.as_str(), r.arrive.as_str(), r.badge.as_str()), ("08:00", "09:26", "5 min"), "{w:?}");
         assert_eq!(r.label, "Change at Arden, walk to North Melbourne");
@@ -581,21 +587,27 @@ mod tests {
         assert_eq!(parts[5], "trains");
         assert_eq!(parts.len(), 6 + trains(&w).len());
         assert_eq!(parts[6].split('\u{1f}').count(), 6);
+        // Each widget size asks for as many trains as it has room for, and gets no more.
+        let one = widget_view(&mut s, &favs, 0, false, 1, d, 7 * 3600 + 55 * 60, LiveState::Off);
+        assert_eq!(trains(&one).len(), 1);
+        assert_eq!(trains(&one)[0], trains(&w)[0]);
+        let board = widget_view(&mut s, &favs, 0, false, ROWS_BOARD, d, 7 * 3600 + 55 * 60, LiveState::Off);
+        assert!((trains(&w).len()..=ROWS_BOARD).contains(&trains(&board).len()), "{board:?}");
 
         // Live news: the Upfield train is 3 min late.
         let mut feed = LiveFeed::default();
         feed.delays.insert("u1".into(), crate::live::TripDelay { next: Some(180), ..Default::default() });
-        let w = widget_view(&mut s, &favs, 0, false, d, 7 * 3600 + 55 * 60, LiveState::Loaded(&feed));
+        let w = widget_view(&mut s, &favs, 0, false, ROWS, d, 7 * 3600 + 55 * 60, LiveState::Loaded(&feed));
         let r = &trains(&w)[0];
         assert!(r.depart == "08:00" && r.tone != Tone::Plain, "{w:?}");
         assert!(w.footer.starts_with("Worked out at 07:55, "), "{w:?}");
         // A cancelled train is left out of live plans.
         feed.cancelled.insert("u1".into());
-        let w = widget_view(&mut s, &favs, 0, false, d, 7 * 3600 + 55 * 60, LiveState::Loaded(&feed));
+        let w = widget_view(&mut s, &favs, 0, false, ROWS, d, 7 * 3600 + 55 * 60, LiveState::Loaded(&feed));
         assert_eq!(message(&w), "No more trains today in the timetable.");
 
         // The way back has no trains in this tiny timetable.
-        let back = widget_view(&mut s, &favs, 0, true, d, 7 * 3600, LiveState::Failed);
+        let back = widget_view(&mut s, &favs, 0, true, ROWS, d, 7 * 3600, LiveState::Failed);
         assert_eq!(back.title, "Upfield → Westall");
         message(&back);
     }

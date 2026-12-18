@@ -24,10 +24,10 @@ kept on the `kotlin-final` branch.
 
 ```
 rust/core/     GTFS reader, timetable builder, Connection Scan router, planner,
-               app session, timetable age, widget text (+ tests)
+               app session, timetable age, widget text and colours (+ tests)
 rust/cli/      desktop check against the real timetable
 rust/android/  Android app: Slint UI in Rust, plus small Java classes for the
-               home-screen widget and the weekly timetable update
+               home-screen widgets and the weekly timetable update
 docs/          data sources and design notes
 ```
 
@@ -145,7 +145,7 @@ live times (a late train is moved, a cancelled one left out) and the map shows l
     one page, with Back to it from everything else, in the phone's own colours.
   - **Old look (tabs on top)**: the five tabs across the top and the options as a table,
     as the app first was.
-  The widget looks the same in all of them.
+  The home-screen widgets take the look's colours too (see below).
 - **Home and work**: the two stations or stops you travel between most, picked from the
   list as you type, then **Save**. The widget and the home screen then show home to work,
   the Trip tab gets a **Home trip** button (home to work, or the way back; tap again for
@@ -202,20 +202,35 @@ follow the real track; trams and buses are drawn stop to stop.
 
 ### Home-screen widget
 
-Long-press the home screen, tap **Widgets**, find **Trains (Rust)** and drag **Next trains**
-onto the screen. It shows the next three trains for a saved trip, one row each: when it
-leaves and gets in, the quickest way to change, the platform, and a badge with how long until
-it leaves (green, amber or red with live news when a key is set). It shows home to work once
-they're set in Settings; **Trip it shows** there picks a saved trip instead. It also shows the
-timetable warning when it's out of date. Tap ⇄ to flip the direction and ↻
-to update it; it also updates itself about every 30 minutes.
+Long-press the home screen, tap **Widgets**, find **Trains (Rust)** and drag one of its three
+sizes onto the screen:
 
-While you have a trip pinned, the widget follows that trip instead: what to do next (where
+- **Next train** (small, 2 × 1, stretches to 3 × 2): the next train's time, big, with how long
+  until it leaves, when it gets in, the platform and the train after.
+- **Next trains** (medium, 4 × 2): the next three trains, one row each: when it leaves and
+  gets in, the quickest way to change, the platform, and a badge with how long until it leaves.
+- **Departure board** (large, 4 × 4, or 4 × 3 showing fewer): the next six trains, as Next
+  trains shows them.
+
+Badges turn green, amber or red with live news when a key is set. The widgets show home to
+work once they're set in Settings; **Trip it shows** there picks a saved trip instead. They
+also show the timetable warning when it's out of date. Tap ⇄ to flip the direction (every
+widget flips together) and ↻ to update; they also update themselves about every 30 minutes.
+
+The widgets take the colours of the look chosen in Settings and change with it: Network
+Navy's pale page and white cards, Departure Board's black and amber in capitals, Map First's
+white and teal, Aurora's dark gradient with see-through cards. Tabs at the bottom and One home
+screen follow the phone's light or dark colours, picked up at the widget's next update (a tap
+on ↻ does it at once); the Old look keeps the widget dark, as it first was. Android widgets
+can't change their font, so Departure Board's widget isn't in the board's typewriter font.
+
+While you have a trip pinned, the widgets follow that trip instead: what to do next (where
 and when to board, or where to get off and the next stop), when it leaves or gets in, and
 where you change after that. From half an hour before it leaves until it arrives, it updates
 about every minute (Android may hold these back a little to save battery). Once the trip is
-over, or you unpin it, the widget goes back to the saved trip.
-Tapping the widget while a trip is pinned opens the app on the **Current** tab, whichever
+over, or you unpin it, the widgets go back to the saved trip. Next train shows only when
+the trip leaves or gets in and the next step.
+Tapping a widget while a trip is pinned opens the app on the **Current** tab, whichever
 tab you had open last.
 
 ### Alerts on the pinned trip

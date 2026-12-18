@@ -1,13 +1,18 @@
-//! The home-screen widget's Rust side: the pinned trip while there is one, else the next
-//! trains for a saved trip. The widget itself is a small Java class
-//! (java/au/trainplanner/rust/TripWidget.java) that build-apk.sh adds to the APK; it calls
-//! [Java_au_trainplanner_rust_TripWidget_nativeView] for the lines to show, and the app calls
-//! [refresh] so the widget redraws when saved trips, settings or the timetable change.
+//! The home-screen widgets' Rust side: the pinned trip while there is one, else the next
+//! trains for a saved trip, in the colours of the look chosen in Settings. The widgets
+//! themselves are small Java classes (java/au/trainplanner/rust/, TripWidgetBase.java and the
+//! three sizes) that build-apk.sh adds to the APK; they call
+//! [Java_au_trainplanner_rust_Widgets_nativeView] for the lines to show and
+//! [Java_au_trainplanner_rust_Widgets_nativeLook] for the colours, and the app calls [refresh]
+//! so they redraw when saved trips, settings, the look or the timetable change.
 //! [call_static] is also how the app reaches the timetable job (see update.rs).
 
-use super::{download_live, local_at, local_now, CACHE_FILE, CURRENT_FILE, FAVOURITES_FILE, HOME_FILE, LIVE_KEY_FILE, SETTINGS_FILE, WIDGET_TRIP_FILE};
+use super::{
+    download_live, local_at, local_now, CACHE_FILE, CURRENT_FILE, FAVOURITES_FILE, HOME_FILE, LAYOUT_FILE, LIVE_KEY_FILE, LOOK_FILE,
+    SETTINGS_FILE, WIDGET_TRIP_FILE,
+};
 use jni::objects::{JClass, JObject, JString, JValue};
-use jni::sys::{jboolean, jstring};
+use jni::sys::{jboolean, jint, jstring};
 use jni::JNIEnv;
 use std::ffi::c_void;
 use std::path::Path;
@@ -18,6 +23,7 @@ use trainplanner_core::date::Date;
 use trainplanner_core::Seconds;
 use trainplanner_core::current::CurrentTrip;
 use trainplanner_core::live::LiveFeed;
+use trainplanner_core::look::{look_from, widget_look, LOOKS};
 use trainplanner_core::{favourites, freshness};
 use trainplanner_core::session::Session;
 use trainplanner_core::settings::Settings;
@@ -139,10 +145,10 @@ pub extern "system" fn Java_au_trainplanner_rust_PinAlerts_nativeCheck<'l>(mut e
     env.new_string(text).map(|s| s.into_raw()).unwrap_or(std::ptr::null_mut())
 }
 
-/// The widget's lines for the pinned trip while there is one, else for the saved trip it shows
-/// (the way back when `reverse`), encoded as [trainplanner_core::widget::WidgetView::encode]
-/// describes.
-pub fn widget_text(dir: &Path, reverse: bool) -> String {
+/// A widget's lines for the pinned trip while there is one, else for the saved trip it shows
+/// (the way back when `reverse`) with up to `rows` trains, encoded as
+/// [trainplanner_core::widget::WidgetView::encode] describes.
+pub fn widget_text(dir: &Path, reverse: bool, rows: usize) -> String {
     let read = |name: &str| std::fs::read_to_string(dir.join(name)).unwrap_or_default();
     let saved = favourites::decode(&read(FAVOURITES_FILE));
     let home_work = trainplanner_core::home::HomeWork::decode(&read(HOME_FILE));
@@ -171,27 +177,54 @@ pub fn widget_text(dir: &Path, reverse: bool) -> String {
     let reverse = widget_reverse(dir, &settings, reverse, date, now);
     let mut view = match &pinned {
         Some(c) => pinned_view(session, c, date, now, state),
-        None => widget_view(session, &favs, choice, reverse, date, now, state),
+        None => widget_view(session, &favs, choice, reverse, rows, date, now, state),
     };
     let info = super::update::read_info(dir);
     view.warning = freshness::warning(info.as_ref(), date, super::update::now_unix(), "in the app's Settings").unwrap_or_default();
     view.encode()
 }
 
-/// Called by TripWidget.nativeView(String dataDir, boolean reverse).
+/// Called by Widgets.nativeView(String dataDir, boolean reverse, int rows).
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_au_trainplanner_rust_TripWidget_nativeView<'l>(
+pub extern "system" fn Java_au_trainplanner_rust_Widgets_nativeView<'l>(
     mut env: JNIEnv<'l>,
     _class: JClass<'l>,
     dir: JString<'l>,
     reverse: jboolean,
+    rows: jint,
 ) -> jstring {
     let dir: String = match env.get_string(&dir) {
         Ok(s) => s.into(),
         Err(_) => return std::ptr::null_mut(),
     };
-    let text = std::panic::catch_unwind(|| widget_text(Path::new(&dir), reverse != 0))
+    let rows = rows.clamp(1, trainplanner_core::widget::ROWS_BOARD as jint) as usize;
+    let text = std::panic::catch_unwind(|| widget_text(Path::new(&dir), reverse != 0, rows))
         .unwrap_or_else(|_| "Trains (Rust)\u{1e}\u{1e}0\u{1e}\u{1e}0\u{1e}message\u{1e}Something went wrong working out the trains.".into());
+    env.new_string(text).map(|s| s.into_raw()).unwrap_or(std::ptr::null_mut())
+}
+
+/// The widgets' colours in the look chosen in Settings, encoded as
+/// [trainplanner_core::look::WidgetLook::encode] describes. `night` is whether the phone is
+/// in its dark colours, for the looks that follow it.
+pub fn look_text(dir: &Path, night: bool) -> String {
+    let read = |name: &str| std::fs::read_to_string(dir.join(name)).unwrap_or_default();
+    let look = LOOKS[look_from(&read(LOOK_FILE), &read(LAYOUT_FILE))];
+    widget_look(look, night).encode()
+}
+
+/// Called by Widgets.nativeLook(String dataDir, boolean night).
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_au_trainplanner_rust_Widgets_nativeLook<'l>(
+    mut env: JNIEnv<'l>,
+    _class: JClass<'l>,
+    dir: JString<'l>,
+    night: jboolean,
+) -> jstring {
+    let dir: String = match env.get_string(&dir) {
+        Ok(s) => s.into(),
+        Err(_) => return std::ptr::null_mut(),
+    };
+    let text = std::panic::catch_unwind(|| look_text(Path::new(&dir), night != 0)).unwrap_or_else(|_| widget_look("old", true).encode());
     env.new_string(text).map(|s| s.into_raw()).unwrap_or(std::ptr::null_mut())
 }
 
@@ -205,10 +238,10 @@ pub fn set_java(vm: *mut c_void, activity: *mut c_void) {
     ACTIVITY.store(activity, Ordering::Relaxed);
 }
 
-/// Asks any widgets on the home screen to redraw. Does nothing off Android or when there are
-/// none; a failure is only logged, since the widget also refreshes by itself.
+/// Asks any widgets on the home screen, of every size, to redraw. Does nothing off Android or
+/// when there are none; a failure is only logged, since the widgets also refresh by themselves.
 pub fn refresh() {
-    if let Err(e) = call_static("au.trainplanner.rust.TripWidget", "refreshAll", None) {
+    if let Err(e) = call_static("au.trainplanner.rust.Widgets", "refreshAll", None) {
         log::warn!("widget refresh: {e}");
     }
 }
@@ -382,6 +415,19 @@ mod tests {
         assert!(!drop_ended_pin(&dir, &trip, today, now));
         assert!(path.exists());
         assert_eq!(till_unpin(&trip, today.add_days(-2), 23 * 3600), 2 * 3600 + 30 * 60 + 60);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_widgets_take_the_look_chosen_in_settings() {
+        let dir = std::env::temp_dir().join(format!("look-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let key = |night| look_text(&dir, night).split('\u{1f}').next().unwrap_or_default().to_string();
+        assert_eq!(key(false), "navy");
+        std::fs::write(dir.join(LOOK_FILE), "board").unwrap();
+        assert_eq!(key(true), "board");
+        std::fs::write(dir.join(LOOK_FILE), "home").unwrap();
+        assert_eq!((key(false).as_str(), key(true).as_str()), ("light", "dark"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

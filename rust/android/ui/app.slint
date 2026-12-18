@@ -93,6 +93,7 @@ export struct HomeTrain {
 // 3 Aurora, 4 Tabs at the bottom and 5 One home screen (both in the phone's own light or
 // dark colours), 6 Old look (tabs on top, as the app first was). Every colour the screens
 // use comes from here, so the looks stay alike in how they're laid out.
+// The home-screen widgets take their colours from the same ones (core/src/look.rs).
 export global Look {
     in-out property <int> id;
     out property <bool> legacy: id == 6;

@@ -1,7 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- The Rust app's manifest. build-apk.sh fills in the version from the APK cargo-apk built,
      so the app still updates in place. The activity matches what cargo-apk writes; the
-     receiver is the home-screen widget (java/au/trainplanner/rust/TripWidget.java), PinAlerts
+     receivers NextTrainWidget, TripWidget and BoardWidget are the home-screen widgets, small,
+     medium and large (java/au/trainplanner/rust/, drawn by TripWidgetBase.java), PinAlerts
      sends notifications about the pinned trip, OpenPinned opens the app on it, and the
      service updates the timetable about weekly (TimetableJob.java). -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
@@ -35,6 +36,18 @@
         </activity>
 
         <receiver
+            android:name=".NextTrainWidget"
+            android:exported="false"
+            android:label="Next train (Rust)">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/next_widget_info" />
+        </receiver>
+
+        <receiver
             android:name=".TripWidget"
             android:exported="false"
             android:label="Next trains (Rust)">
@@ -44,6 +57,18 @@
             <meta-data
                 android:name="android.appwidget.provider"
                 android:resource="@xml/trip_widget_info" />
+        </receiver>
+
+        <receiver
+            android:name=".BoardWidget"
+            android:exported="false"
+            android:label="Departure board (Rust)">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/board_widget_info" />
         </receiver>
 
         <!-- Opens the app on the pinned trip, from the widget or a notification. -->

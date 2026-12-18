@@ -26,6 +26,7 @@ use trainplanner_core::tiles::{self, TileKey};
 use trainplanner_core::current::CurrentTrip;
 use trainplanner_core::freshness::{self, TimetableInfo};
 use trainplanner_core::home::{self, HomeWork};
+use trainplanner_core::look::LOOKS;
 use trainplanner_core::names::StopRef;
 use trainplanner_core::recent;
 use trainplanner_core::settings::{Modes, Settings, CUTOFF_CHOICES, EXTRA_CHANGE_CHOICES, WALK_CHOICES, WAY_BACK_CHOICES};
@@ -70,10 +71,9 @@ const HOME_FILE: &str = "home_work.txt";
 /// Which layout was tried before there were looks: 0 tabs on top, 1 tabs at the bottom, 2 map
 /// first, 3 one home screen. Read once to carry the choice over to [LOOK_FILE].
 const LAYOUT_FILE: &str = "layout.txt";
-/// The look chosen in Settings, by its name in [LOOKS].
+/// The look chosen in Settings, by its name in [LOOKS]. The home-screen widgets take its
+/// colours too (see widget.rs).
 const LOOK_FILE: &str = "look.txt";
-/// The looks in the order Settings lists them; app.slint numbers them the same way.
-const LOOKS: [&str; 7] = ["navy", "board", "mapfirst", "aurora", "bottom", "home", "old"];
 /// How many trains a plan shows, each with its ways to change.
 const TRAINS_SHOWN: usize = 3;
 /// Live info is refreshed this often while today's options are on screen...
@@ -259,7 +259,7 @@ pub fn run(data_dir: PathBuf, external_dir: Option<PathBuf>) -> Result<(), slint
     let recent_stations = recent::decode(&read(RECENT_FILE));
     let current = CurrentTrip::decode(&read(CURRENT_FILE));
     let location_note = read(LOCATION_FILE);
-    ui.set_look(look_from(&read(LOOK_FILE), &read(LAYOUT_FILE)));
+    ui.set_look(trainplanner_core::look::look_from(&read(LOOK_FILE), &read(LAYOUT_FILE)) as i32);
     if ui.get_layout() == 3 {
         ui.set_tab(5);
     }
@@ -881,21 +881,6 @@ fn wire_plans(ui: &AppWindow, app: &Shared) {
     });
 }
 
-/// The look to open with: the one saved, else the layout tried before looks came (Map first and
-/// One home screen carry over, Tabs at the bottom too), else Network Navy, the default.
-fn look_from(saved_look: &str, saved_layout: &str) -> i32 {
-    if let Some(i) = LOOKS.iter().position(|l| *l == saved_look.trim()) {
-        return i as i32;
-    }
-    let name = match saved_layout.trim() {
-        "1" => "bottom",
-        "2" => "mapfirst",
-        "3" => "home",
-        _ => "navy",
-    };
-    LOOKS.iter().position(|l| *l == name).unwrap_or(0) as i32
-}
-
 /// A line's colour for the screen, from 0xAARRGGBB, and the text colour that reads on it.
 fn line_tones(argb: u32) -> (slint::Color, slint::Color) {
     let c = slint::Color::from_argb_encoded(argb);
@@ -914,6 +899,8 @@ fn wire_settings(ui: &AppWindow, app: &Shared) {
         let Some(name) = LOOKS.get(i as usize) else { return };
         let _ = std::fs::write(a.lock().unwrap().data_dir.join(LOOK_FILE), name);
         ui.set_look(i);
+        // The home-screen widgets take the look's colours too.
+        widget::refresh();
         show_home(&ui, &a);
         // Stay on Settings so the choice can be changed again straight away.
         ui.set_tab(3);
@@ -3248,7 +3235,7 @@ fn show_home(ui: &AppWindow, app: &Shared) {
             Some(f) => trainplanner_core::widget::LiveState::Loaded(f),
             None => trainplanner_core::widget::LiveState::Off,
         };
-        let view = trainplanner_core::widget::widget_view(&mut session, &trips, choice, back, today, now, state);
+        let view = trainplanner_core::widget::widget_view(&mut session, &trips, choice, back, trainplanner_core::widget::ROWS, today, now, state);
         let _ = weak.upgrade_in_event_loop(move |ui| {
             {
                 let mut g = a.lock().unwrap();
