@@ -129,11 +129,45 @@ impl<'a> Planner<'a> {
             _ => {}
         }
         let found = self.router.earliest_arrival_by(from, to, ready, line, deadline, pruning);
+        self.remember(key, &found, deadline);
+        found
+    }
+
+    fn remember(&self, key: (u32, u32, Seconds, Option<u16>), found: &Option<Journey>, deadline: Seconds) {
         // A trip found is the router's answer whatever the deadline; finding none only says
         // nothing arrives by the deadline (or at all, with none).
         let known = if found.is_some() || deadline == Seconds::MAX { Known::Trip(found.clone()) } else { Known::NoneBy(deadline) };
         self.known.borrow_mut().insert(key, known);
-        found
+    }
+
+    /// The deadline [Planner::via_by] gives the ride to `ic`, with `pruning` for the
+    /// destination by `deadline`: in time for the change, or walk, and the least time on.
+    fn part_deadline(&self, ic: &Interchange, deadline: Seconds, pruning: &Pruning) -> Option<Seconds> {
+        let then = if ic.is_walk() { self.tt.walk_seconds(ic.alight, ic.board)? } else { self.tt.min_change[ic.alight as usize] };
+        Some(deadline.saturating_sub(then).saturating_sub(pruning.least_time(ic.board)))
+    }
+
+    /// Finds the first ride of each of `ics` as a change from `origin` (leaving at `ready`, as
+    /// [Planner::via_by] would search for it), all in one scan, and remembers them.
+    fn first_rides(&self, origin: u32, destination: u32, ready: Seconds, ics: &[Interchange], deadline: Seconds, pruning: Option<&Pruning>) {
+        let mut by_target: HashMap<u32, Seconds> = HashMap::new();
+        for ic in ics.iter().filter(|ic| ic.alight != origin && ic.board != destination) {
+            let Some(d) = pruning.map_or(Some(deadline), |p| self.part_deadline(ic, deadline, p)) else { continue };
+            let d = by_target.get(&ic.alight).map_or(d, |&e| e.max(d));
+            by_target.insert(ic.alight, d);
+        }
+        let known = self.known.borrow();
+        let mut targets: Vec<(u32, Seconds)> =
+            by_target.into_iter().filter(|&(t, _)| !known.contains_key(&(origin, t, ready, None))).collect();
+        drop(known);
+        if targets.len() < 2 {
+            return;
+        }
+        targets.sort_unstable();
+        let found = self.router.earliest_arrivals_by(origin, &targets, ready, None, pruning);
+        for ((t, d), j) in targets.into_iter().zip(found) {
+            self.remember((origin, t, ready, None), &j, d);
+        }
     }
 
     /// Fastest trip that changes at each of `interchanges` in order. Waiting is always
@@ -181,10 +215,7 @@ impl<'a> Planner<'a> {
                 continue;
             }
             let part_deadline = match part_bounds {
-                Some(p) => {
-                    let then = if ic.is_walk() { tt.walk_seconds(ic.alight, ic.board)? } else { tt.min_change[ic.alight as usize] };
-                    deadline.saturating_sub(then).saturating_sub(p.least_time(ic.board))
-                }
+                Some(p) => self.part_deadline(ic, deadline, p)?,
                 None => deadline,
             };
             let part = self.route(from, ic.alight, ready, line, part_deadline, part_bounds)?;
@@ -281,11 +312,12 @@ impl<'a> Planner<'a> {
         let best = self.fastest(origin, destination, depart_after);
         let limit = best.as_ref().map(|j| j.arrival() + max_extra_minutes * 60);
         let ics = interchanges.unwrap_or_else(|| self.suggest_interchanges(origin, destination));
+        // Rows arriving after `limit` are left out, so don't look past it.
+        let deadline = limit.unwrap_or(Seconds::MAX);
+        self.first_rides(origin, destination, depart_after, &ics, deadline, self.pruning(destination, depart_after, deadline).as_deref());
         let mut rows: Vec<RouteOption> = ics
             .into_iter()
             .filter_map(|ic| {
-                // Rows arriving after `limit` are left out, so don't look past it.
-                let deadline = limit.unwrap_or(Seconds::MAX);
                 let pruning = self.pruning(destination, depart_after, deadline);
                 let journey = self.via_by(origin, destination, depart_after, std::slice::from_ref(&ic), deadline, pruning.as_deref())?;
                 if journey.changes() == 0 {
@@ -728,6 +760,22 @@ mod tests {
                 let pruning = Pruning::new(&tt, b, hm(5, 0), deadline).expect("times only go forward");
                 let got = r.earliest_arrival_by(a, b, t, None, deadline, Some(&pruning));
                 assert_eq!(got, want.clone().filter(|j| j.arrival() <= deadline), "leaving {t}, by {deadline}");
+            }
+        }
+    }
+
+    #[test]
+    fn one_scan_to_many_targets_finds_what_each_search_would() {
+        let tt = westall_network();
+        let r = Router::new(&tt);
+        let a = id("Westall");
+        let targets: Vec<(u32, Seconds)> = (0..tt.stations.len() as u32)
+            .map(|s| (s, if s % 3 == 0 { hm(8, 40) } else { Seconds::MAX }))
+            .collect();
+        for t in (hm(6, 0)..hm(10, 0)).step_by(300) {
+            let all = r.earliest_arrivals_by(a, &targets, t, None, None);
+            for (&(s, d), got) in targets.iter().zip(all) {
+                assert_eq!(got, r.earliest_arrival_by(a, s, t, None, d, None), "to {s} leaving {t}");
             }
         }
     }

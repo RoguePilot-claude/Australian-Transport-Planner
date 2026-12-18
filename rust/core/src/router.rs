@@ -70,6 +70,27 @@ struct Scratch {
     trip_walked: Vec<Seconds>,
     /// Trips boarded, to clear after the search.
     trips: Vec<u32>,
+    /// Each station's place in the search's targets, or NONE.
+    slot_of: Vec<u32>,
+}
+
+/// One target of a search: its best arrival per number of trains, and its journey once its
+/// own search would have stopped.
+struct Slot {
+    target: u32,
+    deadline: Seconds,
+    /// arrive[r]: earliest arrival at the target with exactly r trains.
+    arrive: [Label; ROUNDS],
+    best: Seconds,
+    done: bool,
+    journey: Option<Journey>,
+}
+
+impl Slot {
+    /// A search for this target alone stops at the first train leaving at or after this.
+    fn stop(&self) -> Seconds {
+        self.best.min(self.deadline.saturating_add(1))
+    }
 }
 
 const ROUNDS: usize = MAX_RIDES + 1;
@@ -158,6 +179,7 @@ impl Scratch {
             trip_rides: vec![usize::MAX; trips],
             trip_walked: vec![0; trips],
             trips: Vec::new(),
+            slot_of: vec![NONE; stations],
         }
     }
 
@@ -223,11 +245,56 @@ impl<'a> Router<'a> {
         if origin == target {
             return None;
         }
+        assert!(
+            pruning.is_none_or(|p| deadline.saturating_add(p.least[target as usize]) <= p.deadline),
+            "pruning for a deadline this search can't meet"
+        );
+        let mut slots = [Slot { target, deadline, arrive: [EMPTY; ROUNDS], best: INF, done: false, journey: None }];
         let mut guard = self.scratch.borrow_mut();
         let sc = &mut *guard;
-        let found = self.search(sc, origin, target, ready_at, first_line, deadline, pruning);
+        self.search(sc, &mut slots, origin, ready_at, first_line, pruning);
         sc.clear();
-        found
+        let [slot] = slots;
+        slot.journey
+    }
+
+    /// [Router::earliest_arrival_by] to each of `targets` (target, deadline), in one scan. A
+    /// search depends on its target only through where it stops, and later trains can't
+    /// change the labels its journey is rebuilt from, so each target's journey is taken where
+    /// its own search would have stopped, and is the very same journey. Targets must differ.
+    pub fn earliest_arrivals_by(
+        &self,
+        origin: u32,
+        targets: &[(u32, Seconds)],
+        ready_at: Seconds,
+        first_line: Option<u16>,
+        pruning: Option<&Pruning>,
+    ) -> Vec<Option<Journey>> {
+        let mut guard = self.scratch.borrow_mut();
+        let sc = &mut *guard;
+        let mut slots: Vec<Slot> = Vec::with_capacity(targets.len());
+        for &(target, deadline) in targets {
+            // Then a trip to `target` by `deadline` can still go on to arrive in time, so
+            // nothing the pruning drops is on it.
+            assert!(
+                pruning.is_none_or(|p| deadline.saturating_add(p.least[target as usize]) <= p.deadline),
+                "pruning for a deadline this search can't meet"
+            );
+            assert!(sc.slot_of[target as usize] == NONE, "the same target twice");
+            let done = target == origin;
+            if !done {
+                sc.slot_of[target as usize] = slots.len() as u32;
+            }
+            slots.push(Slot { target, deadline, arrive: [EMPTY; ROUNDS], best: INF, done, journey: None });
+        }
+        if slots.iter().any(|s| !s.done) {
+            self.search(sc, &mut slots, origin, ready_at, first_line, pruning);
+        }
+        for slot in &slots {
+            sc.slot_of[slot.target as usize] = NONE;
+        }
+        sc.clear();
+        slots.into_iter().map(|s| s.journey).collect()
     }
 
     /// Guesses at the latest time you can be ready at each station and still reach `target` by
@@ -302,16 +369,7 @@ impl<'a> Router<'a> {
         out
     }
 
-    fn search(
-        &self,
-        sc: &mut Scratch,
-        origin: u32,
-        target: u32,
-        ready_at: Seconds,
-        first_line: Option<u16>,
-        deadline: Seconds,
-        pruning: Option<&Pruning>,
-    ) -> Option<Journey> {
+    fn search(&self, sc: &mut Scratch, slots: &mut [Slot], origin: u32, ready_at: Seconds, first_line: Option<u16>, pruning: Option<&Pruning>) {
         let tt = self.tt;
         let least_times = pruning.map(|p| p.least.as_slice());
         // Pruning by `least_times` to the pruning's target. Every label on the trip returned
@@ -319,15 +377,25 @@ impl<'a> Router<'a> {
         // here is known, by it plus the least time on. A label that can't is never on the trip
         // returned, and can't displace one that is (it would have to be at least as early, so it
         // could make `cap` too). Nor can a train boarded from it: everything after boarding
-        // arrives later still. So such labels are simply not made.
+        // arrives later still. So such labels are simply not made. With several targets `cap`
+        // stays at the pruning's deadline, which holds for them all.
         let mut cap = pruning.map_or(INF, |p| p.deadline);
-        let on_from_target = least_times.map_or(0, |lt| lt[target as usize]);
+        let one = slots.len() == 1;
+        let on_from_target = least_times.map_or(0, |lt| lt[slots[0].target as usize]);
+        // Which slot station `s` is the target of, if any: with one target, without a lookup.
+        let t0 = slots[0].target as usize;
+        let slot_at = |slot_of: &[u32], s: usize| -> usize {
+            if one {
+                if s == t0 { 0 } else { usize::MAX }
+            } else {
+                slot_of[s] as usize
+            }
+        };
         let hopeless = |time: Seconds, s: usize, cap: Seconds| least_times.is_some_and(|lt| time.saturating_add(lt[s]) > cap);
         let k = MAX_RIDES;
-        // arrive[r]: earliest arrival at the target with exactly r trains.
-        let mut arrive = [EMPTY; ROUNDS];
-        let (o, tg) = (origin as usize, target as usize);
-        let mut best = INF;
+        let o = origin as usize;
+        // The soonest any open target's search stops.
+        let mut next = slots.iter().filter(|s| !s.done).map(Slot::stop).min().unwrap_or(INF);
 
         sc.offer(o, 0, Label { time: ready_at, ..EMPTY });
         if first_line.is_none() {
@@ -335,9 +403,12 @@ impl<'a> Router<'a> {
                 let t = ready_at + f.seconds;
                 let walk = Label { time: t, walked: f.seconds, walk_from: origin, walk_secs: f.seconds, ..EMPTY };
                 sc.offer(f.to as usize, 0, walk);
-                if f.to == target && better(&walk, &arrive[0]) {
-                    arrive[0] = walk;
-                    best = best.min(t);
+                if let Some(slot) = slots.get_mut(slot_at(&sc.slot_of, f.to as usize)) {
+                    if better(&walk, &slot.arrive[0]) {
+                        slot.arrive[0] = walk;
+                        slot.best = slot.best.min(t);
+                        next = next.min(slot.stop());
+                    }
                 }
             }
         }
@@ -353,10 +424,18 @@ impl<'a> Router<'a> {
             let i = keep.map_or(pos, |k| k[pos] as usize);
             pos += 1;
             let c = conns[i];
-            // A train leaving after the deadline can't arrive by it. While the best arrival
-            // is by the deadline the first test stops the scan, so the trip is unchanged.
-            if c.departure >= best || c.departure > deadline {
-                break;
+            // A target's search stops at its best arrival, or past its deadline (a train
+            // leaving after it can't arrive by it; while the best arrival is by the deadline,
+            // that stops it first, so the trip is unchanged).
+            if c.departure >= next {
+                for slot in slots.iter_mut().filter(|s| !s.done && c.departure >= s.stop()) {
+                    slot.done = true;
+                    slot.journey = self.rebuild(sc, slot, origin);
+                }
+                next = slots.iter().filter(|s| !s.done).map(Slot::stop).min().unwrap_or(INF);
+                if next == INF && slots.iter().all(|s| s.done) {
+                    return;
+                }
             }
             let (from, to, trip) = (c.from as usize, c.to as usize, c.trip as usize);
             if sc.soonest[from] <= c.departure {
@@ -389,10 +468,15 @@ impl<'a> Router<'a> {
                     from_round: (q - 1) as u8,
                     ..EMPTY
                 };
-                if to == tg && better(&ride, &arrive[q]) {
-                    arrive[q] = ride;
-                    best = best.min(c.arrival);
-                    cap = cap.min(best.saturating_add(on_from_target));
+                if let Some(slot) = slots.get_mut(slot_at(&sc.slot_of, to)) {
+                    if !slot.done && better(&ride, &slot.arrive[q]) {
+                        slot.arrive[q] = ride;
+                        slot.best = slot.best.min(c.arrival);
+                        next = next.min(slot.stop());
+                        if one {
+                            cap = cap.min(slot.best.saturating_add(on_from_target));
+                        }
+                    }
                 }
                 // Nothing from here can make it: not the change, nor a walk (its time to the
                 // target is at least the walk), nor staying on (later stops come later still).
@@ -406,10 +490,15 @@ impl<'a> Router<'a> {
                 for f in &tt.footpaths_from[to] {
                     let t = c.arrival + f.seconds;
                     let walk = Label { time: t, walked: ride.walked + f.seconds, walk_from: c.to, walk_secs: f.seconds, ..ride };
-                    if f.to == target && better(&walk, &arrive[q]) {
-                        arrive[q] = walk;
-                        best = best.min(t);
-                        cap = cap.min(best.saturating_add(on_from_target));
+                    if let Some(slot) = slots.get_mut(slot_at(&sc.slot_of, f.to as usize)) {
+                        if !slot.done && better(&walk, &slot.arrive[q]) {
+                            slot.arrive[q] = walk;
+                            slot.best = slot.best.min(t);
+                            next = next.min(slot.stop());
+                            if one {
+                                cap = cap.min(slot.best.saturating_add(on_from_target));
+                            }
+                        }
                     }
                     if !hopeless(t, f.to as usize, cap) {
                         sc.offer(f.to as usize, q, walk);
@@ -417,15 +506,24 @@ impl<'a> Router<'a> {
                 }
             }
         }
-        if best == INF || best > deadline {
+        for slot in slots.iter_mut().filter(|s| !s.done) {
+            slot.done = true;
+            slot.journey = self.rebuild(sc, slot, origin);
+        }
+    }
+
+    /// A target's journey from the labels as they stand: from the fewest trains that reach it
+    /// at its best arrival. Each step back goes to a lower round, so this ends after at most
+    /// MAX_RIDES steps.
+    fn rebuild(&self, sc: &Scratch, slot: &Slot, origin: u32) -> Option<Journey> {
+        let (tt, best) = (self.tt, slot.best);
+        if best == INF || best > slot.deadline {
             return None;
         }
-
-        // Rebuild from the fewest trains that reach the target at `best`. Each step back goes
-        // to a lower round, so this ends after at most MAX_RIDES steps.
-        let mut label = *arrive.iter().find(|l| l.time == best).expect("best arrival has a round");
+        let conns = &tt.connections;
+        let mut label = *slot.arrive.iter().find(|l| l.time == best).expect("best arrival has a round");
         let mut legs = Vec::new();
-        let mut at = target;
+        let mut at = slot.target;
         loop {
             if label.walk_from != NONE {
                 legs.push(Leg::Walk { from: label.walk_from, to: at, start: label.time - label.walk_secs, end: label.time });
