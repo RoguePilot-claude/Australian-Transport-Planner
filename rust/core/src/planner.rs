@@ -80,15 +80,20 @@ pub const MAX_SUGGESTIONS: usize = 40;
 /// The label of a trip with no change of train.
 pub const DIRECT: &str = "Direct, no change";
 
+/// A search: (from, to, ready at, first line).
+type SearchKey = (u32, u32, Seconds, Option<u16>);
+
 pub struct Planner<'a> {
     tt: &'a Timetable,
     router: Router<'a>,
-    /// Searches already made, by (from, to, ready at, first line). One plan asks the same
-    /// question many times: every change at a station starts with the same ride there.
-    known: RefCell<HashMap<(u32, u32, Seconds, Option<u16>), Known>>,
+    /// Searches already made. One plan asks the same question many times: every change at
+    /// a station starts with the same ride there.
+    known: RefCell<HashMap<SearchKey, Known>>,
     /// Pruning for each (destination, deadline) searched with bounds.
-    pruning: RefCell<HashMap<(u32, Seconds), Option<Rc<Pruning>>>>,
+    pruning: RefCell<HashMap<(u32, Seconds), PruningFor>>,
 }
+
+type PruningFor = Option<Rc<Pruning>>;
 
 #[derive(Clone)]
 enum Known {
@@ -133,7 +138,7 @@ impl<'a> Planner<'a> {
         found
     }
 
-    fn remember(&self, key: (u32, u32, Seconds, Option<u16>), found: &Option<Journey>, deadline: Seconds) {
+    fn remember(&self, key: SearchKey, found: &Option<Journey>, deadline: Seconds) {
         // A trip found is the router's answer whatever the deadline; finding none only says
         // nothing arrives by the deadline (or at all, with none).
         let known = if found.is_some() || deadline == Seconds::MAX { Known::Trip(found.clone()) } else { Known::NoneBy(deadline) };
@@ -314,27 +319,19 @@ impl<'a> Planner<'a> {
         let ics = interchanges.unwrap_or_else(|| self.suggest_interchanges(origin, destination));
         // Rows arriving after `limit` are left out, so don't look past it.
         let deadline = limit.unwrap_or(Seconds::MAX);
-        self.first_rides(origin, destination, depart_after, &ics, deadline, self.pruning(destination, depart_after, deadline).as_deref());
+        let pruning = self.pruning(destination, depart_after, deadline);
+        let pruning = pruning.as_deref();
+        self.first_rides(origin, destination, depart_after, &ics, deadline, pruning);
         let mut rows: Vec<RouteOption> = ics
             .into_iter()
             .filter_map(|ic| {
-                let pruning = self.pruning(destination, depart_after, deadline);
-                let journey = self.via_by(origin, destination, depart_after, std::slice::from_ref(&ic), deadline, pruning.as_deref())?;
-                if journey.changes() == 0 {
-                    // Staying on board through the "change" station: it's really a direct train.
-                    return Some(RouteOption { label: DIRECT.into(), interchanges: vec![], journey: Some(journey), fastest: false });
-                }
-                Some(RouteOption { label: ic.label(tt), interchanges: vec![ic], journey: Some(journey), fastest: false })
+                let journey = self.via_by(origin, destination, depart_after, std::slice::from_ref(&ic), deadline, pruning)?;
+                Some(change_row(ic, journey, tt))
             })
             .filter(|row| row.journey.as_ref().is_some_and(|j| limit.is_none_or(|l| j.arrival() <= l)))
             .collect();
         if let Some(b) = &best {
-            if !rows.iter().any(|r| r.journey.as_ref().is_some_and(|j| j.legs == b.legs)) {
-                let ics: Vec<Interchange> =
-                    b.interchanges().into_iter().map(|(alight, board)| Interchange { alight, board, board_line: None }).collect();
-                let label = if ics.is_empty() { DIRECT.to_string() } else { label_all(&ics, tt) };
-                rows.push(RouteOption { label, interchanges: ics, journey: Some(b.clone()), fastest: false });
-            }
+            add_best_row(&mut rows, b, tt);
         }
         let is_best = |r: &RouteOption| best.as_ref().is_some_and(|b| r.journey.as_ref().is_some_and(|j| j.legs == b.legs));
         rows.sort_by(|a, b| {
@@ -344,13 +341,45 @@ impl<'a> Planner<'a> {
             };
             key(a).cmp(&key(b)).then_with(|| a.label.cmp(&b.label))
         });
-        let mut seen: HashSet<Vec<Leg>> = HashSet::new();
-        rows.retain(|r| seen.insert(r.journey.as_ref().map(|j| j.legs.clone()).unwrap_or_default()));
-        if let Some(first) = rows.first_mut() {
-            first.fastest = true;
-        }
-        rows
+        merge_same_trips(rows)
     }
+}
+
+/// The row for the trip found changing at `ic`. A trip that stays on board through the
+/// "change" station is really a direct train, and is shown as one.
+fn change_row(ic: Interchange, journey: Journey, tt: &Timetable) -> RouteOption {
+    if journey.changes() == 0 {
+        return RouteOption { label: DIRECT.into(), interchanges: vec![], journey: Some(journey), fastest: false };
+    }
+    RouteOption { label: ic.label(tt), interchanges: vec![ic], journey: Some(journey), fastest: false }
+}
+
+/// Adds the overall best trip as a row of its own, named by the changes it makes, unless a
+/// row already is that trip.
+fn add_best_row(rows: &mut Vec<RouteOption>, best: &Journey, tt: &Timetable) {
+    if rows.iter().any(|r| r.journey.as_ref().is_some_and(|j| j.legs == best.legs)) {
+        return;
+    }
+    let ics: Vec<Interchange> = best.interchanges().into_iter().map(|(alight, board)| Interchange::walk(alight, board)).collect();
+    let label = if ics.is_empty() { DIRECT.to_string() } else { label_all(&ics, tt) };
+    rows.push(RouteOption { label, interchanges: ics, journey: Some(best.clone()), fastest: false });
+}
+
+/// Keeps the first of the sorted rows that are the same trip, and marks the top row fastest.
+fn merge_same_trips(rows: Vec<RouteOption>) -> Vec<RouteOption> {
+    fn legs(r: &RouteOption) -> &[Leg] {
+        r.journey.as_ref().map_or(&[], |j| &j.legs)
+    }
+    let mut kept: Vec<RouteOption> = Vec::with_capacity(rows.len());
+    for r in rows {
+        if !kept.iter().any(|k| legs(k) == legs(&r)) {
+            kept.push(r);
+        }
+    }
+    if let Some(first) = kept.first_mut() {
+        first.fastest = true;
+    }
+    kept
 }
 
 /// How far before an arrive-by time a trip may leave and still be looked for.
@@ -363,7 +392,7 @@ impl<'a> Planner<'a> {
     /// leave time finds the latest one that still makes it.
     ///
     /// That leave time is the one `t` that makes it when `t + 1` doesn't, so any way of
-    /// finding it gives the same trip. `guess` (see [Router::latest_departure]) is tried
+    /// finding it gives the same trip. `guess` (from [Router::latest_times]) is tried
     /// first: when it is right, two searches confirm it instead of a dozen to find it.
     fn latest_by(
         &self,
@@ -438,18 +467,10 @@ impl<'a> Planner<'a> {
                 let journey = self.latest_by(arrive_by, floor, self.latest_via(origin, destination, &latest, &ic, floor), |t| {
                     self.via_by(origin, destination, t, ics, arrive_by, pruning)
                 })?;
-                if journey.changes() == 0 {
-                    return Some(RouteOption { label: DIRECT.into(), interchanges: vec![], journey: Some(journey), fastest: false });
-                }
-                Some(RouteOption { label: ic.label(tt), interchanges: vec![ic], journey: Some(journey), fastest: false })
+                Some(change_row(ic, journey, tt))
             })
             .collect();
-        if !rows.iter().any(|r| r.journey.as_ref().is_some_and(|j| j.legs == best.legs)) {
-            let ics: Vec<Interchange> =
-                best.interchanges().into_iter().map(|(alight, board)| Interchange { alight, board, board_line: None }).collect();
-            let label = if ics.is_empty() { DIRECT.to_string() } else { label_all(&ics, tt) };
-            rows.push(RouteOption { label, interchanges: ics, journey: Some(best.clone()), fastest: false });
-        }
+        add_best_row(&mut rows, &best, tt);
         rows.sort_by(|a, b| {
             let key = |r: &RouteOption| {
                 let j = r.journey.as_ref().expect("rows without a trip were dropped");
@@ -457,12 +478,7 @@ impl<'a> Planner<'a> {
             };
             key(a).cmp(&key(b)).then_with(|| a.label.cmp(&b.label))
         });
-        let mut seen: HashSet<Vec<Leg>> = HashSet::new();
-        rows.retain(|r| seen.insert(r.journey.as_ref().map(|j| j.legs.clone()).unwrap_or_default()));
-        if let Some(first) = rows.first_mut() {
-            first.fastest = true;
-        }
-        rows
+        merge_same_trips(rows)
     }
 }
 
