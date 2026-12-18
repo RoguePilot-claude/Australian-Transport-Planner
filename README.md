@@ -74,9 +74,11 @@ Tap From or To and the last six stations you planned with are offered before you
 to search stations and tram and bus stops (stations come first). Choose **Leave after** or
 **Arrive by**, tap the time to pick it on a clock dial (hours, then minutes; its keyboard
 button lets you type it instead), choose Today, Tomorrow or any
-day the timetable covers with **Pick a date**, and press **Plan**. It lists every place to change that gets you there
-within 30 minutes of the fastest trip (Caulfield onto a Frankston train, the Metro Tunnel
-walks, Flinders Street and so on), quickest first, with the top one marked Fastest. The table
+day the timetable covers with **Pick a date**, and press **Plan**. It shows the next three trains, one after another, each with its
+quickest way to change on top and a line under it, "N other ways to change on this train",
+that opens every other place to change from that train that gets you there within 30 minutes
+of the fastest (Caulfield onto a Frankston train, the Metro Tunnel walks, Flinders Street
+and so on), quickest first. The table
 shows arrive, total, changes, wait and walk for each option. Tap an option's row and its
 details open right under it (the top one is open after planning): a compact timeline with
 each station and time, the platform to board and get off at, and an "N stops · M min" line
@@ -98,10 +100,9 @@ there by that time, latest leaving first.
   today, and **Map** for its map. It's kept if the app closes, until half an hour after the
   trip arrives (a trip for a later day stays until then), or until **Unpin**, on the Current
   tab or in the pinned option's details.
-- **Earlier trains** and **Later trains** step the options back or forward: leaving after a
-  time, later plans from a minute after the top option leaves, and earlier from the latest
-  leave time that gets in before the first arrival shown. Arriving by a time works the same
-  way the other way round.
+- **Earlier trains** and **Later trains** step past all three trains shown: the next three
+  after the last one, or the three before the first. Arriving by a time works the same way
+  the other way round.
 - **Leaves in N min** shows on each option when it's for today.
 - **☆ Save trip** keeps From and To on the **Saved** tab, where you set a time and tap
   **Plan**, or **Way back** for the reverse trip. The last trip you planned is filled in

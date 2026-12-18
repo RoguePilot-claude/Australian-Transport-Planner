@@ -68,17 +68,26 @@ pub struct OptionView {
     pub legs: Vec<LegView>,
     /// What to draw on the map for this option, if it has a journey.
     pub map: Option<JourneyMap>,
+    /// The timetable's id for each train ridden, in order.
+    pub trip_ids: Vec<String>,
+    /// From [Session::plan_trains]: which of the trains this option leaves on (0 for the
+    /// first), whether it's that train's quickest way (shown first, the rest nested under
+    /// it), and on that quickest way, how many other ways there are on the same train.
+    pub train: usize,
+    pub first_of_train: bool,
+    pub others: usize,
 }
 
+#[derive(Clone)]
 pub struct Session {
     feed: Option<Arc<Feed>>,
     shapes: Option<Arc<TrackShapes>>,
     links: Vec<WalkingLink>,
-    built: Option<(Date, Timetable, Vec<String>)>,
+    built: Option<(Date, Arc<Timetable>, Vec<String>)>,
     /// The day's timetable with live delays and cancellations applied, used to plan that day
     /// while `live_on`. Kept when live times are turned off, and built again only for a new
     /// feed (`live_id`): it's a copy of the whole day's timetable, slow to make.
-    live_tt: Option<(Date, Timetable)>,
+    live_tt: Option<(Date, Arc<Timetable>)>,
     live_on: bool,
     live_id: Option<(Date, i64, usize, usize, usize)>,
     /// The journeys behind the last plan, so live news can be laid over them later, and
@@ -87,7 +96,10 @@ pub struct Session {
     settings: Settings,
     /// The planning timetable with the extra change time and walking pace applied, for the
     /// day and whether it was built from live times.
-    tuned: Option<(Date, bool, Timetable)>,
+    tuned: Option<(Date, bool, Arc<Timetable>)>,
+    /// Names for search, and the timetable they were made from.
+    #[allow(clippy::type_complexity)]
+    names: Option<(Arc<Timetable>, Arc<Vec<(bool, String, String)>>)>,
 }
 
 impl Default for Session {
@@ -103,6 +115,7 @@ impl Default for Session {
             last_plan: None,
             settings: Settings::default(),
             tuned: None,
+            names: None,
         }
     }
 }
@@ -114,6 +127,44 @@ impl Session {
         self.built = None;
         self.drop_live();
         self.tuned = None;
+    }
+
+    /// Takes the plan (and the timetables built for it) from `other`, a copy of this session
+    /// that planned away from the screen, with whether it planned on live times.
+    pub fn adopt_plan(&mut self, other: Session) {
+        self.adopt_caches(&other);
+        if self.live_id == other.live_id {
+            self.live_on = other.live_on;
+        }
+        self.last_plan = other.last_plan;
+    }
+
+    /// Takes the timetables `other` (a copy of this session that worked away from the screen)
+    /// built: another day's, or today's with newer live times. Only if nothing they were built
+    /// from has changed here since the copy was made.
+    pub fn adopt_caches(&mut self, other: &Session) {
+        let same_feed = match (&self.feed, &other.feed) {
+            (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+            _ => false,
+        };
+        if !same_feed || self.settings != other.settings || other.built.is_none() {
+            return;
+        }
+        if self.built.as_ref().map(|b| b.0) != other.built.as_ref().map(|b| b.0) {
+            // Another day: its timetable, and the live times and tuning made from it.
+            self.built = other.built.clone();
+            self.live_tt = other.live_tt.clone();
+            self.live_on = other.live_on;
+            self.live_id = other.live_id;
+            self.tuned = other.tuned.clone();
+        } else if other.live_id.is_some() && other.live_id != self.live_id {
+            // Newer live times for the same day.
+            self.live_tt = other.live_tt.clone();
+            self.live_id = other.live_id;
+            self.tuned = other.tuned.clone();
+        } else if self.tuned.is_none() && self.live_id == other.live_id {
+            self.tuned = other.tuned.clone();
+        }
     }
 
     pub fn settings(&self) -> Settings {
@@ -150,7 +201,7 @@ impl Session {
             return;
         }
         let tt = &self.built.as_ref().unwrap().1;
-        self.live_tt = with_live(tt, feed).map(|t| (date, t));
+        self.live_tt = with_live(tt, feed).map(|t| (date, Arc::new(t)));
         self.live_on = self.live_tt.is_some();
         self.live_id = Some(id);
     }
@@ -174,10 +225,10 @@ impl Session {
     fn plan_tt(&self, date: Date) -> Option<(&Timetable, bool)> {
         if let (true, Some((d, t))) = (self.live_on, &self.live_tt) {
             if *d == date {
-                return Some((t, true));
+                return Some((&**t, true));
             }
         }
-        self.built.as_ref().filter(|b| b.0 == date).map(|b| (&b.1, false))
+        self.built.as_ref().filter(|b| b.0 == date).map(|b| (&*b.1, false))
     }
 
     /// The railway track of the whole network, for the map (empty if the feed had no shapes).
@@ -203,41 +254,67 @@ impl Session {
         let feed = self.feed.as_ref()?;
         if self.built.as_ref().map(|b| b.0) != Some(date) {
             let b = timetable::build_with(feed, date, &self.links, self.settings.modes.list());
-            self.built = Some((date, b.timetable, b.warnings));
+            self.built = Some((date, Arc::new(b.timetable), b.warnings));
         }
         self.built.as_ref().map(|b| b.2.clone())
     }
 
     fn tt(&mut self, date: Date) -> Option<&Timetable> {
         self.ensure(date)?;
-        self.built.as_ref().map(|b| &b.1)
+        self.built.as_ref().map(|b| &*b.1)
     }
 
     /// Stations whose name matches `query`: names starting with it first, then names
     /// containing it. Empty when the query is blank or already names a station exactly.
     pub fn search(&mut self, date: Date, query: &str, max: usize) -> Vec<String> {
         let q = query.trim().to_lowercase();
-        let Some(tt) = self.tt(date) else { return Vec::new() };
         if q.is_empty() {
             return Vec::new();
         }
+        let names = self.names(date);
+        if names.iter().any(|n| n.2 == q) {
+            return Vec::new();
+        }
+        let starts = names.iter().filter(|n| n.2.starts_with(&q));
+        let contains = names.iter().filter(|n| !n.2.starts_with(&q) && n.2.contains(&q));
+        starts.chain(contains).take(max).map(|n| n.1.clone()).collect()
+    }
+
+    /// Makes the names [Session::search] looks through, from the timetable already built, so
+    /// the first key typed needn't wait for them.
+    pub fn prepare_search(&mut self) {
+        if let Some(date) = self.built.as_ref().map(|b| b.0) {
+            self.names(date);
+        }
+    }
+
+    /// Every served station's name once, train stations first, with its lower case, made once
+    /// per timetable: search runs on each key typed. Any day's timetable will do, so picking
+    /// another day doesn't build that day's before a name can be typed.
+    fn names(&mut self, date: Date) -> Arc<Vec<(bool, String, String)>> {
+        if self.built.is_none() {
+            self.ensure(date);
+        }
+        let Some((_, tt, _)) = &self.built else { return Arc::default() };
+        if let Some((t, names)) = &self.names {
+            if Arc::ptr_eq(t, tt) {
+                return names.clone();
+            }
+        }
         // (not a train station, name): train stations sort first among equal matches.
-        let mut served: Vec<(bool, &str)> = (0..tt.stations.len() as u32)
+        let mut served: Vec<(bool, String, String)> = (0..tt.stations.len() as u32)
             .filter(|&i| tt.is_served(i))
-            .map(|i| (!tt.is_train_station(i), tt.station(i).name.as_str()))
+            .map(|i| {
+                let name = tt.station(i).name.clone();
+                (!tt.is_train_station(i), name.clone(), name.to_lowercase())
+            })
             .collect();
         served.sort_unstable();
         let mut seen = std::collections::HashSet::new();
-        served.retain(|n| seen.insert(n.1));
-        if served.iter().any(|n| n.1.to_lowercase() == q) {
-            return Vec::new();
-        }
-        let starts = served.iter().filter(|n| n.1.to_lowercase().starts_with(&q));
-        let contains = served.iter().filter(|n| {
-            let l = n.1.to_lowercase();
-            !l.starts_with(&q) && l.contains(&q)
-        });
-        starts.chain(contains).take(max).map(|s| s.1.to_string()).collect()
+        served.retain(|n| seen.insert(n.1.clone()));
+        let names = Arc::new(served);
+        self.names = Some((tt.clone(), names.clone()));
+        names
     }
 
     /// The exact station name for what the user typed, if there is one.
@@ -257,9 +334,113 @@ impl Session {
     /// `time`, latest first.
     pub fn plan_by(&mut self, date: Date, from: &str, to: &str, time: Seconds, arrive_by: bool) -> Result<Vec<OptionView>, String> {
         let cutoff = self.settings.cutoff_minutes;
-        let (views, journeys, times_live) = self.build(date, from, to, time, arrive_by, cutoff)?;
+        let (views, journeys, times_live) = self.build(date, from, to, time, arrive_by, cutoff, true)?;
         self.last_plan = Some((date, journeys, times_live));
         Ok(views)
+    }
+
+    /// The next `trains` trains for the trip, each with its ways to change: options grouped
+    /// by the train (or tram or bus) they leave on, the quickest way first in each, trains in
+    /// the order they leave (the latest first with `arrive_by`). Plans again from just after
+    /// the last train found until there are enough. Live news and the map work on these as on
+    /// [Session::plan_by]'s, in this order.
+    pub fn plan_trains(&mut self, date: Date, from: &str, to: &str, time: Seconds, arrive_by: bool, trains: usize) -> Result<Vec<OptionView>, String> {
+        let cutoff = self.settings.cutoff_minutes;
+        let (views, journeys, times_live) = self.build(date, from, to, time, arrive_by, cutoff, false)?;
+        let mut groups: Vec<Vec<(OptionView, Option<Journey>)>> = Vec::new();
+        let mut round: Vec<(OptionView, Option<Journey>)> = views.into_iter().zip(journeys).collect();
+        if !round.iter().any(|(v, _)| v.has_journey) {
+            // Nothing fits: show the options as they are, each saying so.
+            let (views, journeys): (Vec<_>, Vec<_>) = round.into_iter().unzip();
+            self.last_plan = Some((date, journeys, times_live));
+            return Ok(views);
+        }
+        let key = |v: &OptionView| (v.depart_at, v.legs.iter().find(|l| l.kind != "walk").map(|l| l.what.clone()).unwrap_or_default());
+        for _ in 0..trains + 3 {
+            let before = groups.len();
+            for (v, j) in round.drain(..).filter(|(v, _)| v.has_journey) {
+                match groups.iter_mut().find(|g| key(&g[0].0) == key(&v)) {
+                    Some(g) if g.iter().any(|(o, _)| o.label == v.label) => {}
+                    Some(g) => g.push((v, j)),
+                    None => groups.push(vec![(v, j)]),
+                }
+            }
+            if groups.len() >= trains || groups.len() == before {
+                break;
+            }
+            // Plan again from just past the trains found so far.
+            let next = if arrive_by {
+                groups.iter().map(|g| g.iter().map(|(v, _)| v.arrive_at).min().unwrap_or(0)).min().unwrap_or(0) - 60
+            } else {
+                groups.iter().map(|g| g[0].0.depart_at).max().unwrap_or(time) + 60
+            };
+            if !(0..48 * 3600).contains(&next) {
+                break;
+            }
+            match self.build(date, from, to, next, arrive_by, cutoff, false) {
+                Ok((v, j, _)) => round = v.into_iter().zip(j).collect(),
+                Err(_) => break,
+            }
+        }
+        if arrive_by {
+            groups.sort_by_key(|g| std::cmp::Reverse(g[0].0.depart_at));
+        } else {
+            groups.sort_by_key(|g| g[0].0.depart_at);
+        }
+        groups.truncate(trains);
+        let changes = |v: &OptionView| v.changes.parse::<i32>().unwrap_or(0);
+        for g in &mut groups {
+            g.sort_by_key(|(v, _)| (v.arrive_at, changes(v)));
+        }
+        // In the order they get in, so two that get in together show the one with fewer
+        // changes first; for trains that don't overtake, that's the order they leave.
+        if arrive_by {
+            groups.sort_by_key(|g| (std::cmp::Reverse(g[0].0.arrive_at), changes(&g[0].0), std::cmp::Reverse(g[0].0.depart_at)));
+        } else {
+            groups.sort_by_key(|g| (g[0].0.arrive_at, changes(&g[0].0), g[0].0.depart_at));
+        }
+        let mut views = Vec::new();
+        let mut journeys = Vec::new();
+        for (t, g) in groups.into_iter().enumerate() {
+            let others = g.len() - 1;
+            for (i, (mut v, j)) in g.into_iter().enumerate() {
+                v.train = t;
+                v.first_of_train = i == 0;
+                v.fastest = i == 0;
+                v.others = if i == 0 { others } else { 0 };
+                views.push(v);
+                journeys.push(j);
+            }
+        }
+        // Maps only for the options shown: drawing one for each found along the way, most
+        // of them dropped, was a good part of the time a plan took.
+        if let Some((tt, _)) = self.plan_tt(date) {
+            for (v, j) in views.iter_mut().zip(&journeys) {
+                if let Some(j) = j {
+                    v.map = Some(journey_map(j, tt, self.shapes.as_deref()));
+                }
+            }
+        }
+        self.last_plan = Some((date, journeys, times_live));
+        Ok(views)
+    }
+
+    /// For "Earlier trains" with [Session::plan_trains]: the time to leave after to see the
+    /// `trains` trains before those that get in at `arrive_before`, or None.
+    pub fn leave_for_earlier_trains(&mut self, date: Date, from: &str, to: &str, arrive_before: Seconds, trains: usize) -> Option<Seconds> {
+        let kept = self.last_plan.take();
+        let views = self.plan_trains(date, from, to, arrive_before - 60, true, trains);
+        self.last_plan = kept;
+        views.ok()?.iter().filter(|v| v.has_journey).map(|v| v.depart_at).min()
+    }
+
+    /// For "Later trains" when arriving by a time, with [Session::plan_trains]: when the last
+    /// of the next `trains` trains leaving at `leave_after` or later gets in, or None.
+    pub fn arrive_for_later_trains(&mut self, date: Date, from: &str, to: &str, leave_after: Seconds, trains: usize) -> Option<Seconds> {
+        let kept = self.last_plan.take();
+        let views = self.plan_trains(date, from, to, leave_after, false, trains);
+        self.last_plan = kept;
+        views.ok()?.iter().filter(|v| v.has_journey && v.first_of_train).map(|v| v.arrive_at).max()
     }
 
     /// For "Earlier trains" when leaving after a time: the latest leave time of a trip that
@@ -270,7 +451,7 @@ impl Session {
             return None;
         }
         let cutoff = self.settings.cutoff_minutes;
-        let (views, _, _) = self.build(date, from, to, by, true, cutoff).ok()?;
+        let (views, _, _) = self.build(date, from, to, by, true, cutoff, false).ok()?;
         views.iter().filter(|v| v.has_journey).map(|v| v.depart_at).max()
     }
 
@@ -278,7 +459,7 @@ impl Session {
     /// `leave_after` or later gets in, or None.
     pub fn arrive_for_later(&mut self, date: Date, from: &str, to: &str, leave_after: Seconds) -> Option<Seconds> {
         let cutoff = self.settings.cutoff_minutes;
-        let (views, _, _) = self.build(date, from, to, leave_after, false, cutoff).ok()?;
+        let (views, _, _) = self.build(date, from, to, leave_after, false, cutoff, false).ok()?;
         views.iter().filter(|v| v.has_journey).map(|v| v.arrive_at).min()
     }
 
@@ -292,7 +473,7 @@ impl Session {
     /// [Session::trip], with which live trains go on its map.
     pub fn trip_and_trains(&mut self, date: Date, from: &str, to: &str, depart_at: Seconds, label: &str, feed: Option<&LiveFeed>) -> Option<(OptionView, Option<TrainPick>)> {
         // Every option, however slow, so the one wanted isn't cut.
-        let (views, journeys, times_live) = self.build(date, from, to, depart_at, false, 24 * 60).ok()?;
+        let (views, journeys, times_live) = self.build(date, from, to, depart_at, false, 24 * 60, false).ok()?;
         let i = views.iter().position(|v| v.has_journey && v.label == label)?;
         let mut v = views.into_iter().nth(i)?;
         let car_parks = self.settings.car_park_alerts;
@@ -301,6 +482,9 @@ impl Session {
         if let (Some(feed), Some(j)) = (feed, &j) {
             lay_live(&mut v, j, tt, feed, times_live, car_parks);
         }
+        if let Some(j) = &j {
+            v.map = Some(journey_map(j, tt, self.shapes.as_deref()));
+        }
         let pick = j.map(|j| TrainPick::new(&j, tt));
         Some((v, pick))
     }
@@ -308,35 +492,89 @@ impl Session {
     /// The pinned trip, with `feed`'s news laid over it: its trains as timetabled first, so a
     /// cancelled one shows as cancelled; else as planned on live times, for a trip pinned
     /// from a plan on live times (its first train running late, or a way round a cancelled
-    /// one); else, without live info, a train with its name that was timetabled a little
-    /// earlier. The session is left without live times.
-    pub fn find_pinned(&mut self, date: Date, from: &str, to: &str, depart_at: Seconds, label: &str, feed: Option<&LiveFeed>) -> Option<OptionView> {
-        self.find_pinned_with_trains(date, from, to, depart_at, label, feed).map(|t| t.0)
+    /// one). With `trips`, the timetable's ids of the trains pinned, it is the trip on those
+    /// very trains, however late they run; else (a pin from before the ids were kept, or a
+    /// new timetable with new ids) the train with its name timetabled latest at or before the
+    /// time it was pinned at. Never a train timetabled to leave after the pinned time.
+    /// The session is left without live times.
+    #[allow(clippy::too_many_arguments)]
+    pub fn find_pinned(&mut self, date: Date, from: &str, to: &str, depart_at: Seconds, label: &str, trips: &[String], feed: Option<&LiveFeed>) -> Option<OptionView> {
+        self.find_pinned_with_trains(date, from, to, depart_at, label, trips, feed).map(|t| t.0)
     }
 
     /// [Session::find_pinned], with which live trains go on its map.
-    pub fn find_pinned_with_trains(&mut self, date: Date, from: &str, to: &str, depart_at: Seconds, label: &str, feed: Option<&LiveFeed>) -> Option<(OptionView, Option<TrainPick>)> {
+    #[allow(clippy::too_many_arguments)]
+    pub fn find_pinned_with_trains(
+        &mut self,
+        date: Date,
+        from: &str,
+        to: &str,
+        depart_at: Seconds,
+        label: &str,
+        trips: &[String],
+        feed: Option<&LiveFeed>,
+    ) -> Option<(OptionView, Option<TrainPick>)> {
+        type Found = Option<(OptionView, Option<TrainPick>)>;
         const SAME: Seconds = 60;
-        let near = |t: &Option<(OptionView, Option<TrainPick>)>| t.as_ref().is_some_and(|t| (t.0.depart_at - depart_at).abs() <= SAME);
+        let near = |t: &Found| t.as_ref().is_some_and(|t| (t.0.depart_at - depart_at).abs() <= SAME);
+        let all_trains = |t: &Found| !trips.is_empty() && t.as_ref().is_some_and(|t| t.0.trip_ids == trips);
+        let first_train = |t: &Found| !trips.is_empty() && t.as_ref().is_some_and(|t| t.0.trip_ids.first() == trips.first());
+        let fits = |t: &Found| if trips.is_empty() { near(t) } else { all_trains(t) };
         self.set_live(date, None);
         let timetabled = self.trip_and_trains(date, from, to, depart_at, label, feed);
-        if near(&timetabled) {
+        if fits(&timetabled) {
             return timetabled;
         }
         if let Some(f) = feed {
             self.set_live(date, Some(f));
             let live = self.trip_and_trains(date, from, to, depart_at, label, feed);
             self.set_live(date, None);
-            if near(&live) {
+            if fits(&live) {
                 return live;
             }
         }
-        // Up to 20 minutes late: the train timetabled before the time it was pinned at.
-        let earlier = self.trip_and_trains(date, from, to, depart_at - 20 * 60, label, feed).filter(|t| t.0.depart_at <= depart_at);
-        [earlier, timetabled].into_iter().flatten().min_by_key(|t| (t.0.depart_at - depart_at).abs())
+        if !trips.is_empty() {
+            // Step through the trains with its name around the pinned time for the one on
+            // the trains pinned: all of them, else the same first train.
+            let mut same_first = None;
+            let mut start = depart_at - 30 * 60;
+            for _ in 0..16 {
+                let t = self.trip_and_trains(date, from, to, start, label, feed);
+                let Some(dep) = t.as_ref().map(|t| t.0.depart_at).filter(|d| *d <= depart_at + 30 * 60) else { break };
+                if all_trains(&t) {
+                    return t;
+                }
+                if same_first.is_none() && first_train(&t) {
+                    same_first = t;
+                }
+                start = dep.max(start) + 60;
+            }
+            if same_first.is_some() {
+                return same_first;
+            }
+            if near(&timetabled) {
+                return timetabled;
+            }
+        }
+        // Up to 20 minutes late: step through the trains with its name timetabled from 20
+        // minutes before the pinned time, one after another, and keep the last that leaves
+        // by then. A single search from 20 minutes before finds the first of them, not the
+        // one pinned, so the closest train after the pinned time used to win instead.
+        let mut found = None;
+        let mut start = depart_at - 20 * 60;
+        for _ in 0..12 {
+            match self.trip_and_trains(date, from, to, start, label, feed) {
+                Some(t) if t.0.depart_at <= depart_at + SAME => {
+                    start = t.0.depart_at.max(start) + 60;
+                    found = Some(t);
+                }
+                _ => break,
+            }
+        }
+        found
     }
 
-    #[allow(clippy::type_complexity)]
+    #[allow(clippy::type_complexity, clippy::too_many_arguments)]
     fn build(
         &mut self,
         date: Date,
@@ -345,6 +583,7 @@ impl Session {
         time: Seconds,
         arrive_by: bool,
         cutoff: i32,
+        maps: bool,
     ) -> Result<(Vec<OptionView>, Vec<Option<Journey>>, bool), String> {
         let shapes = self.shapes.clone();
         self.ensure(date).ok_or("Load a timetable first")?;
@@ -353,10 +592,10 @@ impl Session {
         if tune && !matches!(&self.tuned, Some((d, l, _)) if *d == date && *l == times_live) {
             let (base, _) = self.plan_tt(date).ok_or("Load a timetable first")?;
             let t = settings::tuned(base, &self.settings).expect("settings change the timetable");
-            self.tuned = Some((date, times_live, t));
+            self.tuned = Some((date, times_live, Arc::new(t)));
         }
         let tt = match &self.tuned {
-            Some((_, _, t)) if tune => t,
+            Some((_, _, t)) if tune => &**t,
             _ => self.plan_tt(date).ok_or("Load a timetable first")?.0,
         };
         let a = tt.station_by_name(from).ok_or_else(|| format!("No station called \"{from}\""))?;
@@ -395,7 +634,13 @@ impl Session {
                         let names: Vec<&str> = buses.iter().map(|b| b.strip_suffix(" replacement bus").unwrap_or(b)).collect();
                         v.bus_note = format!("Replacement bus: {}", names.join(", "));
                     }
-                    v.map = Some(journey_map(j, tt, shapes.as_deref()));
+                    if maps {
+                        v.map = Some(journey_map(j, tt, shapes.as_deref()));
+                    }
+                    v.trip_ids = j.rides().filter_map(|l| match *l {
+                        Leg::Ride { trip, .. } => Some(tt.trips[trip as usize].gtfs_id.clone()),
+                        _ => None,
+                    }).collect();
                 } else {
                     v.arrive = "-".into();
                 }
@@ -666,6 +911,109 @@ pub(crate) mod tests {
         let sat = Date::from_ymd(2026, 12, 19);
         let rows = s.plan(sat, "Westall", "Upfield", 8 * 3600).unwrap_or_default();
         assert!(rows.is_empty() || !rows[0].has_journey);
+    }
+
+    /// [feed] with the same three trips every 15 minutes, four times.
+    fn feed_every_15_min() -> Feed {
+        let mut f = feed();
+        let (trips, times) = (f.trips.clone(), f.stop_times.clone());
+        for k in 1..4 {
+            let base = f.trips.len() as u32;
+            for (t, st) in trips.iter().zip(&times) {
+                f.trips.push(Trip { id: format!("{}-{k}", t.id), ..t.clone() });
+                f.stop_times.push(st.iter().map(|x| StopTime { arrival: x.arrival + k * 900, departure: x.departure + k * 900, ..*x }).collect());
+            }
+            f.transfers.push(Transfer { from_stop: 1, to_stop: 1, kind: 4, min_seconds: None, from_trip: Some(base), to_trip: Some(base + 1) });
+        }
+        f
+    }
+
+    #[test]
+    fn a_pinned_train_running_late_is_never_swapped_for_the_next_one() {
+        let mut s = Session::default();
+        s.set_feed(Arc::new(feed_every_15_min()));
+        let d = Date::from_ymd(2026, 12, 14);
+        let hm = |h: i32, m: i32| h * 3600 + m * 60;
+        let rows = s.plan_trains(d, "Westall", "Upfield", hm(8, 10), false, 1).unwrap();
+        let pinned = rows[0].clone();
+        assert_eq!(pinned.depart_at, hm(8, 15));
+        // Pinned at its timetabled time, or at a late time from live news since changed.
+        for late in [0, 2, 4, 9, 12] {
+            let v = s.find_pinned(d, "Westall", "Upfield", hm(8, 15) + late * 60, &pinned.label, &[], None).unwrap();
+            assert_eq!(v.depart_at, hm(8, 15), "pinned {late} min late");
+        }
+        // Gone from the timetable: nothing, rather than the next train.
+        let gone = s.find_pinned(d, "Westall", "Upfield", hm(9, 10), &pinned.label, &[], None);
+        assert!(gone.is_none(), "{gone:?}");
+    }
+
+    #[test]
+    fn a_pin_with_its_trains_stays_on_them_however_late() {
+        let mut s = Session::default();
+        s.set_feed(Arc::new(feed_every_15_min()));
+        let d = Date::from_ymd(2026, 12, 14);
+        let hm = |h: i32, m: i32| h * 3600 + m * 60;
+        let rows = s.plan_trains(d, "Westall", "Upfield", hm(8, 10), false, 1).unwrap();
+        let pinned = rows[0].clone();
+        assert_eq!(pinned.depart_at, hm(8, 15));
+        assert!(!pinned.trip_ids.is_empty());
+        // Saved at a late time, even later than the next train: still its own trains.
+        for late in [0, 3, 12, 16, 25] {
+            let v = s.find_pinned(d, "Westall", "Upfield", hm(8, 15) + late * 60, &pinned.label, &pinned.trip_ids, None).unwrap();
+            assert_eq!((v.depart_at, &v.trip_ids), (hm(8, 15), &pinned.trip_ids), "pinned {late} min late");
+        }
+        // Ids from another timetable: found by its time, as before.
+        let other = vec!["gone".to_string()];
+        let v = s.find_pinned(d, "Westall", "Upfield", hm(8, 19), &pinned.label, &other, None).unwrap();
+        assert_eq!(v.depart_at, hm(8, 15));
+    }
+
+    #[test]
+    fn a_plan_made_on_a_copy_is_taken_back() {
+        let mut s = Session::default();
+        s.set_feed(Arc::new(feed_every_15_min()));
+        let d = Date::from_ymd(2026, 12, 14);
+        let mut copy = s.clone();
+        let rows = copy.plan_trains(d, "Westall", "Upfield", 7 * 3600 + 55 * 60, false, 3).unwrap();
+        assert!(s.train_pick(0).is_none());
+        s.adopt_plan(copy);
+        assert!(s.train_pick(rows.len() - 1).is_some());
+        assert_eq!(s.last_plan.as_ref().unwrap().1.len(), rows.len());
+    }
+
+    #[test]
+    fn the_next_three_trains_each_with_their_ways_to_change() {
+        let mut s = Session::default();
+        s.set_feed(Arc::new(feed_every_15_min()));
+        let d = Date::from_ymd(2026, 12, 14);
+        let hm = |h: i32, m: i32| h * 3600 + m * 60;
+        let rows = s.plan_trains(d, "Westall", "Upfield", hm(7, 55), false, 3).unwrap();
+        // One train after another, each with its quickest way first and the rest under it.
+        let firsts: Vec<OptionView> = rows.iter().filter(|r| r.first_of_train).cloned().collect();
+        assert_eq!(firsts.iter().map(|r| r.depart_at).collect::<Vec<_>>(), vec![hm(8, 0), hm(8, 15), hm(8, 30)], "{rows:?}");
+        assert!(rows.windows(2).all(|w| w[0].train <= w[1].train));
+        for r in &rows {
+            let first = &firsts[r.train];
+            assert_eq!(r.depart_at, first.depart_at);
+            assert!(r.arrive_at >= first.arrive_at);
+            assert_eq!(r.fastest, r.first_of_train);
+        }
+        assert!(firsts.iter().all(|f| f.others == rows.iter().filter(|r| r.train == f.train).count() - 1));
+        // Live news and the maps line up with these rows.
+        assert_eq!(s.last_plan.as_ref().unwrap().1.len(), rows.len());
+        let mut rows = rows;
+        s.apply_live(&mut rows, Some(&crate::live::LiveFeed::default()));
+        assert!(s.train_pick(rows.len() - 1).is_some());
+        // Arriving by: the three latest that make it, latest first.
+        let by = s.plan_trains(d, "Westall", "Upfield", firsts[2].arrive_at, true, 3).unwrap();
+        let deps: Vec<i32> = by.iter().filter(|r| r.first_of_train).map(|r| r.depart_at).collect();
+        assert_eq!(deps, vec![hm(8, 30), hm(8, 15), hm(8, 0)], "{by:?}");
+        // Earlier: three trains back; later when arriving by: the third train after.
+        assert_eq!(s.leave_for_earlier_trains(d, "Westall", "Upfield", firsts[2].arrive_at, 3), Some(hm(8, 0)));
+        let later = s.arrive_for_later_trains(d, "Westall", "Upfield", hm(8, 1), 3).unwrap();
+        assert!(later > firsts[2].arrive_at, "{later}");
+        // Those two leave the plan on screen alone.
+        assert_eq!(s.last_plan.as_ref().unwrap().1.len(), by.len());
     }
 
     #[test]

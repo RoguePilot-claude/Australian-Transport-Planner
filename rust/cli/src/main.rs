@@ -26,6 +26,7 @@ fn main() {
     let links_file = option("--links");
     let save_cache = option("--save-cache");
     let map_file = option("--map");
+    let bench = args.iter().position(|a| a == "--bench").map(|i| args.remove(i)).is_some();
     if args.len() < 3 {
         eprintln!("Usage: <gtfs.zip|feed.cache> <from> <to> [HH:MM] [YYYY-MM-DD] [--via 'Station:Line;A>B'] [--links file] [--save-cache file] [--map out.geojson]");
         exit(2);
@@ -54,6 +55,11 @@ fn main() {
     if let Some(c) = save_cache {
         feed.save_cache(Path::new(&c)).unwrap_or_else(|e| die(&e.to_string()));
         println!("Saved cache to {c}");
+    }
+
+    if bench {
+        run_bench(feed, date, time);
+        return;
     }
 
     let t0 = Instant::now();
@@ -166,6 +172,54 @@ fn main() {
             std::fs::write(&path, journey_map(j, tt, Some(&shapes)).to_geojson()).unwrap_or_else(|e| die(&e.to_string()));
             println!("Wrote the first option's map to {path}");
         }
+    }
+}
+
+/// Times what the app does most, as the app does it (a Session with the default settings),
+/// so a change to the planner can be measured on the real timetable.
+fn run_bench(feed: Feed, date: Date, time: i32) {
+    use std::sync::atomic::Ordering;
+    use trainplanner_core::router::SEARCHES;
+    use trainplanner_core::session::Session;
+    let mut session = Session::default();
+    session.set_feed(std::sync::Arc::new(feed));
+    let t = Instant::now();
+    session.ensure(date);
+    println!("bench: day's timetable built in {} ms", t.elapsed().as_millis());
+    let trips = [("Westall", "Upfield"), ("Upfield", "Westall"), ("Southern Cross", "Westall"), ("Flinders Street", "Frankston")];
+    for (from, to) in trips {
+        for arrive_by in [false, true] {
+            let at = if arrive_by { time + 3600 } else { time };
+            for round in 0..2 {
+                SEARCHES.store(0, Ordering::Relaxed);
+                let t = Instant::now();
+                let r = session.plan_trains(date, from, to, at, arrive_by, 3);
+                let ms = t.elapsed().as_millis();
+                let first = r.as_ref().ok().and_then(|v| v.first()).map(|v| format!("{} {} -> {}", v.label, clock(v.depart_at), v.arrive)).unwrap_or_else(|| format!("{:?}", r.as_ref().err()));
+                // A fingerprint of every option, to check a faster planner finds the same trips.
+                let mut h = std::collections::hash_map::DefaultHasher::new();
+                if let Ok(v) = &r {
+                    use std::hash::Hash;
+                    for o in v {
+                        (&o.label, o.depart_at, o.arrive_at, o.train, o.first_of_train).hash(&mut h);
+                    }
+                }
+                let digest = std::hash::Hasher::finish(&h) % 1_000_000;
+                println!(
+                    "bench: {from} to {to} {} {}{}: {ms} ms, {} searches, {} options [{digest:06}]; first {first}",
+                    if arrive_by { "arrive by" } else { "leave after" },
+                    clock(at),
+                    if round == 0 { "" } else { " (again)" },
+                    SEARCHES.load(Ordering::Relaxed),
+                    r.as_ref().map(|v| v.len()).unwrap_or(0)
+                );
+            }
+        }
+    }
+    for q in ["w", "we", "wes", "westa", "flin"] {
+        let t = Instant::now();
+        let found = session.search(date, q, 6);
+        println!("bench: search \"{q}\": {} us, {:?}", t.elapsed().as_micros(), found);
     }
 }
 

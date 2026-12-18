@@ -80,11 +80,12 @@ impl HomeWork {
 
 /// What the widget shows, from `widget_trip.txt`: the saved trips to pass to
 /// [crate::widget::widget_view] and which of them. "home" (or nothing at all, once home and
-/// work are set) is home to work; a number is that saved trip.
+/// work are set) is home to work; a number is that saved trip. Once home and work are set the
+/// widget always shows them.
 pub fn widget_trip(favs: &[Favourite], home: &HomeWork, choice: &str) -> (Vec<Favourite>, usize) {
+    // Home and work always win once set: Settings no longer picks a trip for the widget.
     let choice = choice.trim();
-    let home_wanted = choice == WIDGET_HOME || choice.is_empty();
-    if home.is_set() && home_wanted {
+    if home.is_set() {
         return (vec![home.trip()], 0);
     }
     (favs.to_vec(), choice.parse().unwrap_or(0))
@@ -153,11 +154,11 @@ mod tests {
         // Not set: the number as before.
         let (list, i) = widget_trip(&favs, &HomeWork::default(), "1");
         assert_eq!((list.len(), i), (2, 1));
-        // Set: home and work unless a saved trip was picked.
+        // Set: always home and work, even if a saved trip was picked before.
         let (list, i) = widget_trip(&favs, &hw(), "");
         assert_eq!((list[i].from.as_str(), list[i].to.as_str()), ("Sunshine", "Box Hill"));
         let (list, i) = widget_trip(&favs, &hw(), "1");
-        assert_eq!(list[i].from, "Frankston");
+        assert_eq!(list[i].from, "Sunshine");
         // The Settings list puts home and work first.
         let (choices, i) = widget_choices(&favs, &hw(), "home");
         assert_eq!((choices.len(), i), (3, 0));

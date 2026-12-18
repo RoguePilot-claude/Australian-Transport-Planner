@@ -19,6 +19,10 @@
 use crate::timetable::{Journey, Leg, Timetable};
 use std::cell::RefCell;
 use crate::Seconds;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+/// How many searches have run, for timing the planner (the command-line bench reads it).
+pub static SEARCHES: AtomicUsize = AtomicUsize::new(0);
 
 const INF: Seconds = Seconds::MAX;
 const NONE: u32 = u32::MAX;
@@ -370,6 +374,7 @@ impl<'a> Router<'a> {
     }
 
     fn search(&self, sc: &mut Scratch, slots: &mut [Slot], origin: u32, ready_at: Seconds, first_line: Option<u16>, pruning: Option<&Pruning>) {
+        SEARCHES.fetch_add(1, Ordering::Relaxed);
         let tt = self.tt;
         let least_times = pruning.map(|p| p.least.as_slice());
         // Pruning by `least_times` to the pruning's target. Every label on the trip returned
