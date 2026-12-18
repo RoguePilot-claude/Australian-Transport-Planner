@@ -25,15 +25,15 @@ pub struct TripDelay {
     pub next: Option<i32>,
 }
 
-/// A disruption notice. Times are epoch seconds; 0 means open-ended.
+/// A disruption notice. Active periods are (start, end) in epoch seconds; 0 means open-ended,
+/// and no periods at all means always active.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct LiveAlert {
     pub header: String,
     pub description: String,
     pub route_ids: HashSet<String>,
     pub stop_ids: HashSet<String>,
-    pub start: u64,
-    pub end: u64,
+    pub periods: Vec<(u64, u64)>,
 }
 
 impl LiveAlert {
@@ -51,7 +51,8 @@ impl LiveAlert {
 
     pub fn active_at(&self, now: i64) -> bool {
         let now = now.max(0) as u64;
-        (self.start == 0 || now >= self.start) && (self.end == 0 || now <= self.end)
+        // An alert can list several periods (works over two weekends): any of them counts.
+        self.periods.is_empty() || self.periods.iter().any(|&(s, e)| (s == 0 || now >= s) && (e == 0 || now <= e))
     }
 }
 
@@ -534,14 +535,16 @@ fn alert(b: &[u8]) -> Result<LiveAlert, String> {
     while let Some((f, v)) = r.next()? {
         match (f, v) {
             (1, Field::Bytes(p)) => {
+                let (mut start, mut end) = (0, 0);
                 let mut pr = Reader::new(p);
                 while let Some((f, v)) = pr.next()? {
                     match (f, v) {
-                        (1, Field::Varint(x)) => a.start = x,
-                        (2, Field::Varint(x)) => a.end = x,
+                        (1, Field::Varint(x)) => start = x,
+                        (2, Field::Varint(x)) => end = x,
                         _ => {}
                     }
                 }
+                a.periods.push((start, end));
             }
             (5, Field::Bytes(e)) => {
                 let mut er = Reader::new(e);
@@ -770,8 +773,7 @@ pub(crate) mod tests {
             description: String::new(),
             route_ids: r.iter().map(|x| x.to_string()).collect(),
             stop_ids: s.iter().map(|x| x.to_string()).collect(),
-            start,
-            end,
+            periods: vec![(start, end)],
         };
         f.alerts = vec![
             a("Buses replace Upfield trains", &["r-ufd"], &[], 0, 0),
@@ -834,6 +836,7 @@ pub(crate) mod tests {
             5,
             &cat(&[
                 msg(1, &cat(&[int(1, 100), int(2, 200)])),
+                msg(1, &cat(&[int(1, 500), int(2, 600)])),
                 msg(5, &s(2, "r-ufd")),
                 msg(5, &s(5, "FSS")),
                 msg(10, &cat(&[translation("Bonjour", "fr"), translation("Buses replace trains", "en")])),
@@ -853,7 +856,9 @@ pub(crate) mod tests {
         let a = &f.alerts[0];
         assert_eq!((a.header.as_str(), a.description.as_str()), ("Buses replace trains", "Between Upfield and Coburg"));
         assert!(a.route_ids.contains("r-ufd") && a.stop_ids.contains("FSS"));
-        assert_eq!((a.start, a.end), (100, 200));
+        assert_eq!(a.periods, vec![(100, 200), (500, 600)]);
+        // Each period counts, not just the last one read.
+        assert!(a.active_at(150) && a.active_at(550) && !a.active_at(300) && !a.active_at(700));
         assert!(read_feed(&[0x0A, 0x05, 1], &mut f).is_err(), "cut off feed");
     }
 
