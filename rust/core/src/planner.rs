@@ -34,7 +34,7 @@ impl Interchange {
     pub fn label(&self, tt: &Timetable) -> String {
         let mut s = format!("Change at {}", tt.station(self.alight).name);
         if self.is_walk() {
-            s += &format!(", walk to {}", tt.station(self.board).name);
+            s += &format!(", walk to {}", crate::timetable::walk_target(tt, self.alight, self.board));
         }
         if let Some(l) = self.board_line {
             s += &format!(", {}", crate::timetable::vehicle_name(tt.line_name(l)));
@@ -1020,5 +1020,25 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn a_walk_between_two_stops_with_one_name_says_the_other_stop() {
+        // Bus stops on each side of the road share a name; "walk to Station St/Burwood Hwy"
+        // from Station St/Burwood Hwy read as walking to where you already are.
+        let name = "Station St/Burwood Hwy";
+        let stations = vec![Station::new("a", name), Station::new("b", name), Station::new("w", "Westall"), Station::new("u", "Upfield")];
+        let lines = vec!["Bus 767".to_string(), "Bus 732".to_string()];
+        let trips = vec![
+            TripInfo { gtfs_id: "t0".into(), line: 0, headsign: "x".into(), parts: vec![] },
+            TripInfo { gtfs_id: "t1".into(), line: 1, headsign: "y".into(), parts: vec![] },
+        ];
+        let conns = vec![
+            Connection { from: 2, to: 0, departure: hm(8, 0), arrival: hm(8, 10), trip: 0, line: 0, platforms: [0, 0] },
+            Connection { from: 1, to: 3, departure: hm(8, 15), arrival: hm(8, 30), trip: 1, line: 1, platforms: [0, 0] },
+        ];
+        let tt = Timetable::new(stations, trips, lines, conns, &[(0, 1, 60)], None);
+        let rows = Planner::new(&tt).compare(2, 3, hm(7, 55), None, REASONABLE_EXTRA_MINUTES);
+        assert_eq!(rows[0].label, "Change at Station St/Burwood Hwy, walk to the other stop");
     }
 }

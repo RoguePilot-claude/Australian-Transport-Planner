@@ -891,15 +891,26 @@ fn leg_view(tt: &Timetable, leg: &Leg) -> LegView {
         }
         Leg::Walk { from, to, start, end } => LegView {
             kind: "walk",
-            title: format!("{}  Walk to {}", clock(start), tt.station(to).name),
-            detail: format!("{} → {}, {} min", tt.station(from).name, tt.station(to).name, (end - start) / 60),
-            what: format!("Walk {} min to {}", ((end - start) / 60).max(1), tt.station(to).name),
+            title: format!("{}  Walk to {}", clock(start), walk_place(tt, from, to)),
+            detail: format!("{} → {}, {} min", tt.station(from).name, walk_place(tt, from, to), (end - start) / 60),
+            what: format!("Walk {} min to {}", ((end - start) / 60).max(1), walk_place(tt, from, to)),
             from: tt.station(from).name.clone(),
             to: tt.station(to).name.clone(),
             start,
             end,
             ..Default::default()
         },
+    }
+}
+
+/// Where a walk leg goes: the stop's name, or "the other X stop" when it has the same name
+/// as the stop the walk starts from.
+fn walk_place(tt: &Timetable, from: u32, to: u32) -> String {
+    let name = &tt.station(to).name;
+    if tt.station(from).name == *name {
+        format!("the other {name} stop")
+    } else {
+        name.clone()
     }
 }
 

@@ -6,7 +6,6 @@
 //! Each option shown is checked for:
 //!  - a walk straight after a walk;
 //!  - a station reached twice (a detour: walk to Arden and back);
-//!  - a walk between two stops with the same name;
 //!  - a name that doesn't list the changes the trip makes, at the stations it makes them;
 //!  - "Fastest" on an option that isn't the quickest on its train;
 //!  - a quicker or equal trip on the same train with fewer changes listed below it.
@@ -126,18 +125,21 @@ fn show(r: &OptionView) -> String {
     s
 }
 
-/// The name the planner gives a trip that changes at `changes` (got off at, boarded at).
-fn expected_label(changes: &[(String, String)]) -> String {
+/// The name the planner gives a trip that changes at `changes` (got off at, boarded at,
+/// walked between).
+fn expected_label(changes: &[(String, String, bool)]) -> String {
     if changes.is_empty() {
         return "Direct, no change".into();
     }
     changes
         .iter()
         .enumerate()
-        .map(|(i, (a, b))| {
+        .map(|(i, (a, b, walked))| {
             let mut p = format!("{} at {a}", if i == 0 { "Change" } else { "change" });
             if a != b {
                 p += &format!(", walk to {b}");
+            } else if *walked {
+                p += ", walk to the other stop";
             }
             p
         })
@@ -163,18 +165,17 @@ fn check(rows: &[OptionView], what: &str, found: &mut BTreeMap<&'static str, Vec
             add("walk after a walk", r, "");
         }
         let mut seen = vec![r.legs[0].from.clone()];
-        if r.legs.iter().any(|l| {
+        // A walk to the other stop with the same name (across the road) is no detour.
+        if r.legs.iter().filter(|l| !(l.kind == "walk" && l.from == l.to)).any(|l| {
             let again = seen.contains(&l.to);
             seen.push(l.to.clone());
             again
         }) {
             add("station reached twice", r, "");
         }
-        if r.legs.iter().any(|l| l.kind == "walk" && l.from == l.to) {
-            add("walk between stops with the same name", r, "");
-        }
-        let rides: Vec<_> = r.legs.iter().filter(|l| l.kind != "walk").collect();
-        let changes: Vec<(String, String)> = rides.windows(2).map(|w| (w[0].to.clone(), w[1].from.clone())).collect();
+        let rides: Vec<usize> = (0..r.legs.len()).filter(|&i| r.legs[i].kind != "walk").collect();
+        let changes: Vec<(String, String, bool)> =
+            rides.windows(2).map(|w| (r.legs[w[0]].to.clone(), r.legs[w[1]].from.clone(), w[1] > w[0] + 1)).collect();
         let want = expected_label(&changes);
         if without_lines(&r.label) != want && r.label != want {
             add("name doesn't match the changes", r, &format!(" (expected \"{want}\")"));

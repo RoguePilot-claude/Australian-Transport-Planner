@@ -584,6 +584,18 @@ pub fn area_name(raw: &str) -> String {
     }
 }
 
+/// Where a walk from `from` to `to` goes, in words: the stop's name, or "the other stop"
+/// between two stops with the same name (a bus stop on each side of the road), where the
+/// name alone would read as walking to where you already are.
+pub fn walk_target(tt: &Timetable, from: u32, to: u32) -> String {
+    let (a, b) = (&tt.station(from).name, &tt.station(to).name);
+    if a == b {
+        "the other stop".into()
+    } else {
+        b.clone()
+    }
+}
+
 /// True when this ride starts on a replacement bus rather than a train.
 pub fn is_bus(tt: &Timetable, ride: &Leg) -> bool {
     tt.ride_segments(ride).first().is_some_and(|&(l, _)| is_replacement_bus(tt.line_name(l)))
