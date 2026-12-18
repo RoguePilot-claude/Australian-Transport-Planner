@@ -151,6 +151,18 @@ impl Journey {
         });
         !walks_twice && !revisits
     }
+    /// The same trip with the walk to the first train started as late as it can be, so the
+    /// trip leaves when it has to and not when it was asked for. Two plans made a minute
+    /// apart then give the same trip, not one that leaves a minute later and waits longer.
+    pub fn leave_late(mut self) -> Journey {
+        if let [Leg::Walk { start, end, .. }, next, ..] = self.legs.as_mut_slice() {
+            if next.is_ride() && next.start() > *end {
+                *start += next.start() - *end;
+                *end = next.start();
+            }
+        }
+        self
+    }
     /// (got off at, boarded at) for each change of train.
     pub fn interchanges(&self) -> Vec<(u32, u32)> {
         let rides: Vec<&Leg> = self.rides().collect();

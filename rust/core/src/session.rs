@@ -447,12 +447,18 @@ impl Session {
             self.last_plan = Some((date, journeys, times_live));
             return Ok(views);
         }
-        let key = |v: &OptionView| (v.depart_at, v.legs.iter().find(|l| l.kind != "walk").map(|l| l.what.clone()).unwrap_or_default());
+        // A train is the first one ridden: its timetable id where there is one.
+        let key = |v: &OptionView| match v.trip_ids.first() {
+            Some(id) => (0, id.clone()),
+            None => (v.depart_at, v.legs.iter().find(|l| l.kind != "walk").map(|l| l.what.clone()).unwrap_or_default()),
+        };
+        // The same trains as one already found: the same trip, however it was planned.
+        let same = |a: &OptionView, b: &OptionView| a.label == b.label || (!a.trip_ids.is_empty() && a.trip_ids == b.trip_ids);
         for _ in 0..trains + 3 {
             let before = groups.len();
             for (v, j) in round.drain(..).filter(|(v, _)| v.has_journey) {
                 match groups.iter_mut().find(|g| key(&g[0].0) == key(&v)) {
-                    Some(g) if g.iter().any(|(o, _)| o.label == v.label) => {}
+                    Some(g) if g.iter().any(|(o, _)| same(o, &v)) => {}
                     Some(g) => g.push((v, j)),
                     None => groups.push(vec![(v, j)]),
                 }
@@ -1437,6 +1443,67 @@ pub(crate) mod tests {
         // A trip pinned on build 51 by the change it was planned for is still found.
         let found = s.trip_and_trains(d, "Westall", "Upfield", hm(1, 50), "Change at Town Hall, walk to Flinders Street", None);
         assert_eq!(found.map(|f| f.0.label), Some(top.label.clone()));
+    }
+
+    /// Westall to Upfield at night by Bus 630: walk to the bus stop, bus to Huntingdale,
+    /// walk to the station, train on. Two buses, half an hour apart.
+    fn bus_first_feed() -> Feed {
+        let stop = |id: &str, name: &str| Stop { id: id.into(), name: name.into(), parent: None, location_type: 0, lat: f64::NAN, lon: f64::NAN, platform: String::new() };
+        let st = |stop: u32, t: i32| StopTime { stop, arrival: t, departure: t };
+        let hm = |h: i32, m: i32| h * 3600 + m * 60;
+        let walk = |from_stop: u32, to_stop: u32, s: i32| Transfer { from_stop, to_stop, kind: 2, min_seconds: Some(s), from_trip: None, to_trip: None };
+        Feed {
+            stops: vec![
+                stop("W", "Westall Railway Station"),
+                stop("B", "Best St/North Rd"),
+                stop("H", "Huntingdale Station/Haughton Rd"),
+                stop("D", "Huntingdale Railway Station"),
+                stop("U", "Upfield Railway Station"),
+            ],
+            routes: vec![
+                Route { id: "630".into(), short_name: "630".into(), long_name: "Elwood - Monash".into(), color: None, mode: Mode::Bus },
+                Route { id: "PKM".into(), short_name: "Pakenham".into(), long_name: "Pakenham Line".into(), color: None, mode: Mode::Train },
+            ],
+            trips: vec![
+                Trip { id: "b1".into(), route: 0, service: 0, headsign: "Monash".into() },
+                Trip { id: "b2".into(), route: 0, service: 0, headsign: "Monash".into() },
+                Trip { id: "t1".into(), route: 1, service: 0, headsign: "Upfield".into() },
+                Trip { id: "t2".into(), route: 1, service: 0, headsign: "Upfield".into() },
+            ],
+            stop_times: vec![
+                vec![st(1, hm(1, 49)), st(2, hm(1, 52))],
+                vec![st(1, hm(2, 19)), st(2, hm(2, 22))],
+                vec![st(3, hm(2, 0)), st(4, hm(2, 40))],
+                vec![st(3, hm(2, 30)), st(4, hm(3, 10))],
+            ],
+            services: vec!["SAT".into()],
+            calendars: vec![Calendar { service: 0, days: 0b1111111, start: Date::from_ymd(2026, 12, 1), end: Date::from_ymd(2026, 12, 31) }],
+            calendar_dates: vec![],
+            transfers: vec![walk(0, 1, 180), walk(2, 3, 120)],
+            shapes: vec![],
+        }
+    }
+
+    #[test]
+    fn a_trip_planned_a_minute_later_is_the_same_trip_not_another_option() {
+        let mut s = Session::default();
+        s.set_feed(Arc::new(bus_first_feed()));
+        let d = Date::from_ymd(2026, 12, 19);
+        let hm = |h: i32, m: i32| h * 3600 + m * 60;
+        for asked in [hm(1, 37), hm(1, 39), hm(1, 46)] {
+            let rows = s.plan_trains(d, "Westall", "Upfield", asked, false, 3).unwrap();
+            let firsts: Vec<&OptionView> = rows.iter().filter(|r| r.first_of_train).collect();
+            // It leaves to walk to the 01:49 bus at 01:46, not when it was asked for, and
+            // waits only for the train at Huntingdale.
+            assert_eq!(firsts[0].depart_at, hm(1, 46), "{rows:?}");
+            assert_eq!(firsts[0].wait, "6", "{rows:?}");
+            // Each option rides other buses and trains: the next one is the 02:19 bus.
+            assert_eq!(firsts.len(), 2, "{rows:?}");
+            assert_eq!(firsts[1].depart_at, hm(2, 16), "{rows:?}");
+            for (i, a) in rows.iter().enumerate() {
+                assert!(rows[i + 1..].iter().all(|b| b.trip_ids != a.trip_ids), "{rows:?}");
+            }
+        }
     }
 
     #[test]

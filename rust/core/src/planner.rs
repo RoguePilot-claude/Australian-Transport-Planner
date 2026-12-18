@@ -399,7 +399,8 @@ fn merge_same_trips(rows: Vec<RouteOption>) -> Vec<RouteOption> {
         r.journey.as_ref().map_or(&[], |j| &j.legs)
     }
     let mut kept: Vec<RouteOption> = Vec::with_capacity(rows.len());
-    for r in rows {
+    for mut r in rows {
+        r.journey = r.journey.map(Journey::leave_late);
         if !kept.iter().any(|k| legs(k) == legs(&r)) {
             kept.push(r);
         }

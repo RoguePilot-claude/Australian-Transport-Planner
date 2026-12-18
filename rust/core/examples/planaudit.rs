@@ -8,7 +8,9 @@
 //!  - a station reached twice (a detour: walk to Arden and back);
 //!  - a name that doesn't list the changes the trip makes, at the stations it makes them;
 //!  - "Fastest" on an option that isn't the quickest on its train;
-//!  - a quicker or equal trip on the same train with fewer changes listed below it.
+//!  - a quicker or equal trip on the same train with fewer changes listed below it;
+//!  - the same buses and trains shown twice (planned a minute apart);
+//!  - a walk to the first train that leaves earlier than it has to.
 //!
 //! It prints how many of each it found, with the first few in full, and exits 1 if any.
 
@@ -179,6 +181,17 @@ fn check(rows: &[OptionView], what: &str, found: &mut BTreeMap<&'static str, Vec
         let want = expected_label(&changes);
         if without_lines(&r.label) != want && r.label != want {
             add("name doesn't match the changes", r, &format!(" (expected \"{want}\")"));
+        }
+    }
+    let shown: Vec<&OptionView> = rows.iter().filter(|r| r.has_journey && !r.trip_ids.is_empty()).collect();
+    for (i, a) in shown.iter().enumerate() {
+        if shown[i + 1..].iter().any(|b| b.trip_ids == a.trip_ids) {
+            add("the same trains shown twice", a, "");
+        }
+    }
+    for r in rows.iter().filter(|r| r.has_journey && r.legs.len() > 1) {
+        if r.legs[0].kind == "walk" && r.legs[1].kind != "walk" && r.legs[0].end < r.legs[1].start {
+            add("walks to the first train earlier than it has to", r, "");
         }
     }
     // Per train: the first option is the quickest, and nothing below it is as quick with
