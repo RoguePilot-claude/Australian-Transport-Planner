@@ -128,15 +128,23 @@ live times (a late train is moved, a cancelled one left out) and the map shows l
 
 ### Settings tab
 
-- **Layout to try** (at the top, while a new look is chosen):
-  - **Tabs on top (as before)**: the five tabs across the top.
-  - **Tabs at the bottom**: Plan, Now, Map, Saved and Settings along the bottom, and each
-    option as one card with its times first and its legs as a coloured bar.
-  - **Map first**: the map fills the top of the screen with Plan, Now, Saved, Map and Settings under
-    it; drag the handle above them to make the map taller or shorter, and Map ↑ fills the
-    screen with it.
+- **Look** (at the top): how the app looks and where its tabs go.
+  - **Network Navy** (the default): a navy band with the tab's name, Plan, Now, Map, Saved
+    and Settings along the bottom with icons, and each trip as a white card: when it leaves
+    and how soon, when it gets in, its lines as labels in their own colours, then whether
+    it's on time, the platform and where you change.
+  - **Departure Board**: black and amber in capitals, like a station's board, with the
+    next train big at the top and each trip's lines as a coloured bar too.
+  - **Map First**: the map fills the top of the screen with Plan, Now, Saved, Map and
+    Settings under it in teal; drag the handle above them to make the map taller or
+    shorter, and Map ↑ fills the screen with it.
+  - **Aurora**: dark teal to purple, the next train in a ring that counts down the minutes,
+    and the tabs floating at the bottom.
+  - **Tabs at the bottom**: as Network Navy, in the phone's own light or dark colours.
   - **One home screen**: the pinned trip, Where to?, the saved trips and the next trains on
-    one page, with Back to it from everything else.
+    one page, with Back to it from everything else, in the phone's own colours.
+  - **Old look (tabs on top)**: the five tabs across the top and the options as a table,
+    as the app first was.
   The widget looks the same in all of them.
 - **Home and work**: the two stations or stops you travel between most, picked from the
   list as you type, then **Save**. The widget and the home screen then show home to work,
