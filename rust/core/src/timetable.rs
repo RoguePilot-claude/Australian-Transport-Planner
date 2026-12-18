@@ -4,7 +4,9 @@ use crate::date::Date;
 use crate::gtfs::{Feed, Mode};
 use crate::links::WalkingLink;
 use crate::{clock, Seconds};
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeSet, BinaryHeap, HashMap, HashSet};
+use std::cmp::Reverse;
+use std::sync::OnceLock;
 
 pub const DEFAULT_MIN_CHANGE: Seconds = 180;
 /// Time to change at the same tram or bus stop.
@@ -220,6 +222,16 @@ pub struct Timetable {
     station_trips: Vec<Vec<u32>>,
     /// Lines whose services leave each station, sorted.
     station_lines: Vec<Vec<u16>>,
+    /// Made the first time the router wants it; see [Timetable::least_times_to].
+    ride_graph: OnceLock<Option<RideGraph>>,
+}
+
+/// Every ride between two stations next to each other on some trip, and every walk, with the
+/// least time any of them takes, stored by where it ends.
+struct RideGraph {
+    /// Edges into station `v` are `edges[start[v]..start[v + 1]]`, as (from, seconds).
+    start: Vec<u32>,
+    edges: Vec<(u32, Seconds)>,
 }
 
 impl Timetable {
@@ -298,7 +310,64 @@ impl Timetable {
             by_name,
             station_trips,
             station_lines,
+            ride_graph: OnceLock::new(),
         }
+    }
+
+    /// For each station, the least time it could possibly take from there to `target`: riding
+    /// and walking with no waits and no change time. Lets the router drop labels that can't
+    /// reach the target in time. None if the timetable has a ride, a walk, a change or a stop
+    /// that goes back in time, since then waiting less is no lower bound.
+    pub fn least_times_to(&self, target: u32) -> Option<Vec<Seconds>> {
+        let g = self.ride_graph.get_or_init(|| self.make_ride_graph()).as_ref()?;
+        let mut best = vec![Seconds::MAX; self.stations.len()];
+        let mut heap = BinaryHeap::new();
+        best[target as usize] = 0;
+        heap.push(Reverse((0, target)));
+        while let Some(Reverse((d, v))) = heap.pop() {
+            if d > best[v as usize] {
+                continue;
+            }
+            for &(u, secs) in &g.edges[g.start[v as usize] as usize..g.start[v as usize + 1] as usize] {
+                let du = d + secs;
+                if du < best[u as usize] {
+                    best[u as usize] = du;
+                    heap.push(Reverse((du, u)));
+                }
+            }
+        }
+        Some(best)
+    }
+
+    fn make_ride_graph(&self) -> Option<RideGraph> {
+        if self.min_change.iter().any(|&m| m < 0) || self.footpaths_from.iter().flatten().any(|f| f.seconds < 0) {
+            return None;
+        }
+        for trip in &self.trip_connections {
+            let mut ready = Seconds::MIN;
+            for &ci in trip {
+                let c = self.connections[ci as usize];
+                if c.departure < ready || c.arrival < c.departure {
+                    return None;
+                }
+                ready = c.arrival;
+            }
+        }
+        // (to, from, seconds), least first.
+        let mut all: Vec<(u32, u32, Seconds)> = self.connections.iter().map(|c| (c.to, c.from, c.arrival - c.departure)).collect();
+        for (from, paths) in self.footpaths_from.iter().enumerate() {
+            all.extend(paths.iter().map(|f| (f.to, from as u32, f.seconds)));
+        }
+        all.sort_unstable();
+        all.dedup_by_key(|e| (e.0, e.1));
+        let mut start = vec![0u32; self.stations.len() + 1];
+        for e in &all {
+            start[e.0 as usize + 1] += 1;
+        }
+        for v in 0..self.stations.len() {
+            start[v + 1] += start[v];
+        }
+        Some(RideGraph { start, edges: all.into_iter().map(|(_, u, s)| (u, s)).collect() })
     }
 
     /// Copies what [build] fills in after [Timetable::new] (line colours and modes, the live

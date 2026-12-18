@@ -17,6 +17,7 @@
 //!    (State Library to Melbourne Central and back) over staying on a train.
 
 use crate::timetable::{Journey, Leg, Timetable};
+use std::cell::RefCell;
 use crate::Seconds;
 
 const INF: Seconds = Seconds::MAX;
@@ -47,42 +48,293 @@ fn better(a: &Label, b: &Label) -> bool {
 
 pub struct Router<'a> {
     tt: &'a Timetable,
+    scratch: RefCell<Scratch>,
+}
+
+/// Working space kept between searches: on the real timetable the labels are megabytes, and
+/// setting them all up for every search cost more than the search. Only what a search
+/// touched is cleared for the next.
+struct Scratch {
+    /// ready[s * ROUNDS + r]: earliest time you can board at s having ridden exactly r
+    /// trains. One station's rounds sit together, so finding the first that is ready is one
+    /// short run of memory.
+    ready: Vec<Label>,
+    /// The earliest of a station's ready times over all rounds: most connections leave a
+    /// station nobody has reached yet, and this rules them out with one look.
+    soonest: Vec<Seconds>,
+    /// Stations with a label, to clear after the search.
+    stations: Vec<u32>,
+    boarded_at: Vec<u32>,
+    /// Trains ridden, this one included, and walking done, when the trip was boarded.
+    trip_rides: Vec<usize>,
+    trip_walked: Vec<Seconds>,
+    /// Trips boarded, to clear after the search.
+    trips: Vec<u32>,
+}
+
+const ROUNDS: usize = MAX_RIDES + 1;
+
+/// "Can't make it" in [LatestTimes].
+const NO: Seconds = Seconds::MIN;
+
+/// From [Router::latest_times]: guesses at the latest time you can be ready at a station and
+/// still reach the target by the deadline.
+pub struct LatestTimes {
+    target: u32,
+    deadline: Seconds,
+    board: Vec<Seconds>,
+    lines: Vec<(u32, u16, Seconds)>,
+}
+
+impl LatestTimes {
+    /// The guess for `origin`, with `first_line` as in [Router::earliest_arrival] (only for
+    /// a (station, line) pair the scan was asked for). None if it can't make it, or the scan
+    /// stopped before finding out.
+    pub fn from(&self, tt: &Timetable, origin: u32, first_line: Option<u16>) -> Option<Seconds> {
+        if origin == self.target {
+            return None;
+        }
+        let best = match first_line {
+            Some(l) => self.lines.iter().find(|x| x.0 == origin && x.1 == l)?.2,
+            None => {
+                let mut best = self.board[origin as usize];
+                for f in &tt.footpaths_from[origin as usize] {
+                    let on = if f.to == self.target { self.deadline } else { self.board[f.to as usize] };
+                    if on != NO {
+                        best = best.max(on - f.seconds);
+                    }
+                }
+                best
+            }
+        };
+        (best != NO).then_some(best)
+    }
+}
+
+/// What searches can skip when only trips that reach `target` by `deadline` matter, worked
+/// out once for many searches: those to the target itself, and those for a part of a trip on
+/// to it (see [Router::earliest_arrival_by]).
+pub struct Pruning {
+    deadline: Seconds,
+    /// [Timetable::least_times_to] the target.
+    least: Vec<Seconds>,
+    /// Searches starting before this use all the connections.
+    from: Seconds,
+    /// The connections from `from` on, in order, that could still get you to the target by
+    /// the deadline with no waiting at all. A trip's later stops come no sooner, so once one
+    /// connection of a trip is left out so is the rest of it, and the trip's state is never
+    /// wanted again.
+    keep: Vec<u32>,
+}
+
+impl Pruning {
+    /// For searches starting from `from` on. None when the timetable gives no lower bounds.
+    pub fn new(tt: &Timetable, target: u32, from: Seconds, deadline: Seconds) -> Option<Pruning> {
+        let least = tt.least_times_to(target)?;
+        let conns = &tt.connections;
+        let (a, b) = (conns.partition_point(|c| c.departure < from), conns.partition_point(|c| c.departure <= deadline));
+        let keep: Vec<u32> = (a as u32..b.max(a) as u32)
+            .filter(|&i| {
+                let c = &tt.connections[i as usize];
+                c.arrival.saturating_add(least[c.to as usize]) <= deadline
+            })
+            .collect();
+        Some(Pruning { deadline, from, least, keep })
+    }
+
+    /// The least time from station `s` to the target, riding and walking without waiting.
+    pub fn least_time(&self, s: u32) -> Seconds {
+        self.least[s as usize]
+    }
+}
+
+impl Scratch {
+    fn new(stations: usize, trips: usize) -> Self {
+        Scratch {
+            ready: vec![EMPTY; ROUNDS * stations],
+            soonest: vec![INF; stations],
+            stations: Vec::new(),
+            boarded_at: vec![NONE; trips],
+            trip_rides: vec![usize::MAX; trips],
+            trip_walked: vec![0; trips],
+            trips: Vec::new(),
+        }
+    }
+
+    /// Sets the label for station `s` in round `r` if `l` beats it.
+    #[inline]
+    fn offer(&mut self, s: usize, r: usize, l: Label) {
+        let x = &mut self.ready[s * ROUNDS + r];
+        if better(&l, x) {
+            *x = l;
+            if self.soonest[s] == INF {
+                self.stations.push(s as u32);
+            }
+            self.soonest[s] = self.soonest[s].min(l.time);
+        }
+    }
+
+    fn clear(&mut self) {
+        for s in self.stations.drain(..) {
+            let s = s as usize;
+            self.soonest[s] = INF;
+            self.ready[s * ROUNDS..(s + 1) * ROUNDS].fill(EMPTY);
+        }
+        for t in self.trips.drain(..) {
+            let t = t as usize;
+            self.boarded_at[t] = NONE;
+            self.trip_rides[t] = usize::MAX;
+            self.trip_walked[t] = 0;
+        }
+    }
 }
 
 impl<'a> Router<'a> {
     pub fn new(tt: &'a Timetable) -> Self {
-        Router { tt }
+        Router { tt, scratch: RefCell::new(Scratch::new(tt.stations.len(), tt.trips.len())) }
     }
 
     /// Earliest arrival at `target` when you can board at `origin` from `ready_at`, using as
     /// few trains as that arrival allows. With `first_line` set, the first train must be on
     /// that line (and you may not walk off to another station first).
     pub fn earliest_arrival(&self, origin: u32, target: u32, ready_at: Seconds, first_line: Option<u16>) -> Option<Journey> {
+        self.earliest_arrival_by(origin, target, ready_at, first_line, INF, None)
+    }
+
+    /// [Router::earliest_arrival] when only a trip arriving by `deadline` is any use: gives
+    /// the same trip if it arrives by then, and otherwise None, sooner. A [Pruning] lets it
+    /// skip what can't arrive in time: one for `target` by `deadline`, or for a station the
+    /// trip goes on to, by a time it can't reach from `target` sooner than `deadline` allows.
+    pub fn earliest_arrival_by(
+        &self,
+        origin: u32,
+        target: u32,
+        ready_at: Seconds,
+        first_line: Option<u16>,
+        deadline: Seconds,
+        pruning: Option<&Pruning>,
+    ) -> Option<Journey> {
+        // Then a trip to `target` by `deadline` can still go on to arrive in time, so nothing
+        // the pruning drops is on it.
+        assert!(
+            pruning.is_none_or(|p| deadline.saturating_add(p.least[target as usize]) <= p.deadline),
+            "pruning for a deadline this search can't meet"
+        );
         if origin == target {
             return None;
         }
+        let mut guard = self.scratch.borrow_mut();
+        let sc = &mut *guard;
+        let found = self.search(sc, origin, target, ready_at, first_line, deadline, pruning);
+        sc.clear();
+        found
+    }
+
+    /// Guesses at the latest time you can be ready at each station and still reach `target` by
+    /// `deadline`, for times from `not_before` on; see [LatestTimes]. With `origin`, it stops
+    /// once the guess for that station (walking off at the start allowed) can't get later.
+    /// `lines` are (station, line) pairs to also find the latest for when the first train
+    /// from that station must be on that line. One scan backwards in time, so much cheaper
+    /// than searching with [Router::earliest_arrival]; but it doesn't count trains or follow
+    /// every tie the forward scan does, so callers check what it gives.
+    pub fn latest_times(
+        &self,
+        target: u32,
+        deadline: Seconds,
+        not_before: Seconds,
+        origin: Option<u32>,
+        lines: &[(u32, u16)],
+    ) -> LatestTimes {
         let tt = self.tt;
         let n = tt.stations.len();
+        // board[s]: latest departure from s that still makes it. alight[s]: latest time you
+        // can get off a train at s and still make it: by changing there, by walking on to a
+        // train, or by being at (or walking into) the target.
+        let mut out = LatestTimes { target, deadline, board: vec![NO; n], lines: lines.iter().map(|&(s, l)| (s, l, NO)).collect() };
+        let mut alight = vec![NO; n];
+        let mut on_trip = vec![false; tt.trips.len()];
+        let mut has_line = vec![false; if lines.is_empty() { 0 } else { n }];
+        for &(s, _) in lines {
+            has_line[s as usize] = true;
+        }
+        alight[target as usize] = deadline;
+        for f in &tt.footpaths_from[target as usize] {
+            if let Some(secs) = tt.walk_seconds(f.to, target) {
+                alight[f.to as usize] = alight[f.to as usize].max(deadline - secs);
+            }
+        }
+        let mut stop = origin.map_or(NO, |o| out.from(tt, o, None).unwrap_or(NO)).max(not_before);
+        let conns = &tt.connections;
+        let mut i = conns.partition_point(|c| c.departure <= deadline);
+        while i > 0 {
+            i -= 1;
+            let c = conns[i];
+            if c.departure < stop {
+                break;
+            }
+            let trip = c.trip as usize;
+            if !(on_trip[trip] || c.arrival <= alight[c.to as usize]) {
+                continue;
+            }
+            on_trip[trip] = true;
+            let from = c.from as usize;
+            if !has_line.is_empty() && has_line[from] {
+                for x in out.lines.iter_mut().filter(|x| x.0 == c.from && x.1 == c.line && x.2 == NO) {
+                    x.2 = c.departure;
+                }
+            }
+            if out.board[from] == NO {
+                // Scanning backwards, the first departure that works is the latest.
+                out.board[from] = c.departure;
+                alight[from] = alight[from].max(c.departure - tt.min_change[from]);
+                for f in &tt.footpaths_from[from] {
+                    if let Some(secs) = tt.walk_seconds(f.to, c.from) {
+                        alight[f.to as usize] = alight[f.to as usize].max(c.departure - secs);
+                    }
+                }
+                if let Some(o) = origin {
+                    if c.from == o || tt.footpaths_from[o as usize].iter().any(|f| f.to == c.from) {
+                        stop = stop.max(out.from(tt, o, None).unwrap_or(NO));
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    fn search(
+        &self,
+        sc: &mut Scratch,
+        origin: u32,
+        target: u32,
+        ready_at: Seconds,
+        first_line: Option<u16>,
+        deadline: Seconds,
+        pruning: Option<&Pruning>,
+    ) -> Option<Journey> {
+        let tt = self.tt;
+        let least_times = pruning.map(|p| p.least.as_slice());
+        // Pruning by `least_times` to the pruning's target. Every label on the trip returned
+        // reaches that target by `cap`: by the pruning's deadline, and once the best arrival
+        // here is known, by it plus the least time on. A label that can't is never on the trip
+        // returned, and can't displace one that is (it would have to be at least as early, so it
+        // could make `cap` too). Nor can a train boarded from it: everything after boarding
+        // arrives later still. So such labels are simply not made.
+        let mut cap = pruning.map_or(INF, |p| p.deadline);
+        let on_from_target = least_times.map_or(0, |lt| lt[target as usize]);
+        let hopeless = |time: Seconds, s: usize, cap: Seconds| least_times.is_some_and(|lt| time.saturating_add(lt[s]) > cap);
         let k = MAX_RIDES;
-        // ready[r * n + s]: earliest time you can board at s having ridden exactly r trains.
-        let mut ready = vec![EMPTY; (k + 1) * n];
         // arrive[r]: earliest arrival at the target with exactly r trains.
-        let mut arrive = vec![EMPTY; k + 1];
-        let mut boarded_at = vec![NONE; tt.trips.len()];
-        // Trains ridden, this one included, and walking done, when the trip was boarded.
-        let mut trip_rides = vec![usize::MAX; tt.trips.len()];
-        let mut trip_walked = vec![0; tt.trips.len()];
+        let mut arrive = [EMPTY; ROUNDS];
         let (o, tg) = (origin as usize, target as usize);
         let mut best = INF;
 
-        ready[o].time = ready_at;
+        sc.offer(o, 0, Label { time: ready_at, ..EMPTY });
         if first_line.is_none() {
             for f in &tt.footpaths_from[o] {
                 let t = ready_at + f.seconds;
                 let walk = Label { time: t, walked: f.seconds, walk_from: origin, walk_secs: f.seconds, ..EMPTY };
-                if better(&walk, &ready[f.to as usize]) {
-                    ready[f.to as usize] = walk;
-                }
+                sc.offer(f.to as usize, 0, walk);
                 if f.to == target && better(&walk, &arrive[0]) {
                     arrive[0] = walk;
                     best = best.min(t);
@@ -91,61 +343,81 @@ impl<'a> Router<'a> {
         }
 
         let conns = &tt.connections;
-        let mut i = conns.partition_point(|c| c.departure < ready_at);
-        while i < conns.len() {
+        // The connections to look at, in order: all of them, or only those the pruning keeps.
+        let keep = pruning.filter(|p| ready_at >= p.from).map(|p| p.keep.as_slice());
+        let (mut pos, end) = match keep {
+            Some(k) => (k.partition_point(|&i| conns[i as usize].departure < ready_at), k.len()),
+            None => (conns.partition_point(|c| c.departure < ready_at), conns.len()),
+        };
+        while pos < end {
+            let i = keep.map_or(pos, |k| k[pos] as usize);
+            pos += 1;
             let c = conns[i];
-            if c.departure >= best {
+            // A train leaving after the deadline can't arrive by it. While the best arrival
+            // is by the deadline the first test stops the scan, so the trip is unchanged.
+            if c.departure >= best || c.departure > deadline {
                 break;
             }
             let (from, to, trip) = (c.from as usize, c.to as usize, c.trip as usize);
-            let line_ok = first_line.is_none() || c.from != origin || Some(c.line) == first_line;
-            if line_ok {
-                // Board, or re-board the same train further along if that needs fewer trains.
-                // Among equal trains, board where less walking came before.
-                if let Some(r) = (0..k).find(|&r| ready[r * n + from].time <= c.departure) {
-                    let walked = ready[r * n + from].walked;
-                    if r + 1 < trip_rides[trip] || (r + 1 == trip_rides[trip] && walked < trip_walked[trip]) {
-                        trip_rides[trip] = r + 1;
-                        trip_walked[trip] = walked;
-                        boarded_at[trip] = i as u32;
+            if sc.soonest[from] <= c.departure {
+                let line_ok = first_line.is_none() || c.from != origin || Some(c.line) == first_line;
+                if line_ok {
+                    // Board, or re-board the same train further along if that needs fewer
+                    // trains. Among equal trains, board where less walking came before.
+                    let rounds = &sc.ready[from * ROUNDS..from * ROUNDS + k];
+                    if let Some(r) = rounds.iter().position(|l| l.time <= c.departure) {
+                        let walked = rounds[r].walked;
+                        let rides = sc.trip_rides[trip];
+                        if r + 1 < rides || (r + 1 == rides && walked < sc.trip_walked[trip]) {
+                            if rides == usize::MAX {
+                                sc.trips.push(trip as u32);
+                            }
+                            sc.trip_rides[trip] = r + 1;
+                            sc.trip_walked[trip] = walked;
+                            sc.boarded_at[trip] = i as u32;
+                        }
                     }
                 }
             }
-            if boarded_at[trip] != NONE {
-                let q = trip_rides[trip];
+            if sc.boarded_at[trip] != NONE {
+                let q = sc.trip_rides[trip];
                 let ride = Label {
                     time: c.arrival,
-                    walked: trip_walked[trip],
+                    walked: sc.trip_walked[trip],
                     alight: i as u32,
-                    board: boarded_at[trip],
+                    board: sc.boarded_at[trip],
                     from_round: (q - 1) as u8,
                     ..EMPTY
                 };
                 if to == tg && better(&ride, &arrive[q]) {
                     arrive[q] = ride;
                     best = best.min(c.arrival);
+                    cap = cap.min(best.saturating_add(on_from_target));
                 }
-                let x = q * n + to;
-                let after_change = Label { time: c.arrival + tt.min_change[to], ..ride };
-                if better(&after_change, &ready[x]) {
-                    ready[x] = after_change;
+                // Nothing from here can make it: not the change, nor a walk (its time to the
+                // target is at least the walk), nor staying on (later stops come later still).
+                if hopeless(c.arrival, to, cap) {
+                    continue;
+                }
+                let after_change = c.arrival + tt.min_change[to];
+                if !hopeless(after_change, to, cap) {
+                    sc.offer(to, q, Label { time: after_change, ..ride });
                 }
                 for f in &tt.footpaths_from[to] {
                     let t = c.arrival + f.seconds;
                     let walk = Label { time: t, walked: ride.walked + f.seconds, walk_from: c.to, walk_secs: f.seconds, ..ride };
-                    let y = q * n + f.to as usize;
-                    if better(&walk, &ready[y]) {
-                        ready[y] = walk;
-                    }
                     if f.to == target && better(&walk, &arrive[q]) {
                         arrive[q] = walk;
                         best = best.min(t);
+                        cap = cap.min(best.saturating_add(on_from_target));
+                    }
+                    if !hopeless(t, f.to as usize, cap) {
+                        sc.offer(f.to as usize, q, walk);
                     }
                 }
             }
-            i += 1;
         }
-        if best == INF {
+        if best == INF || best > deadline {
             return None;
         }
 
@@ -172,7 +444,7 @@ impl<'a> Router<'a> {
             if at == origin {
                 break;
             }
-            label = ready[label.from_round as usize * n + at as usize];
+            label = sc.ready[at as usize * ROUNDS + label.from_round as usize];
         }
         legs.reverse();
         Some(Journey { legs })
