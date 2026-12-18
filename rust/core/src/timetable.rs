@@ -139,6 +139,18 @@ impl Journey {
     pub fn wait_seconds(&self) -> Seconds {
         self.legs.windows(2).map(|w| (w[1].start() - w[0].end()).max(0)).sum()
     }
+    /// No walk straight after another, and no station reached twice: a trip that does
+    /// either has a detour in it (North Melbourne to Arden and back) that staying put beats.
+    pub fn is_sensible(&self) -> bool {
+        let walks_twice = self.legs.windows(2).any(|w| !w[0].is_ride() && !w[1].is_ride());
+        let mut seen: Vec<u32> = self.legs.first().map(|l| vec![l.from()]).unwrap_or_default();
+        let revisits = self.legs.iter().any(|l| {
+            let again = seen.contains(&l.to());
+            seen.push(l.to());
+            again
+        });
+        !walks_twice && !revisits
+    }
     /// (got off at, boarded at) for each change of train.
     pub fn interchanges(&self) -> Vec<(u32, u32)> {
         let rides: Vec<&Leg> = self.rides().collect();

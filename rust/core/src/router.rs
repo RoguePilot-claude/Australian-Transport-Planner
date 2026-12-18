@@ -99,6 +99,22 @@ impl Slot {
 
 const ROUNDS: usize = MAX_RIDES + 1;
 
+/// Whether a search may start or end with a walk. A part of a trip that changes somewhere
+/// is searched without them: "change at Arden" means getting off a train at Arden, not walking
+/// in from North Melbourne, and after a change the next thing is a train, not another walk.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Ends {
+    /// Walk off to another station before the first train.
+    pub walk_off: bool,
+    /// Walk into the target after the last train.
+    pub walk_in: bool,
+}
+
+impl Ends {
+    /// Walks allowed at both ends: a whole trip.
+    pub const ANY: Ends = Ends { walk_off: true, walk_in: true };
+}
+
 /// "Can't make it" in [LatestTimes].
 const NO: Seconds = Seconds::MIN;
 
@@ -133,6 +149,12 @@ impl LatestTimes {
             }
         };
         (best != NO).then_some(best)
+    }
+
+    /// The guess for boarding a train at `s` itself, walking nowhere first.
+    pub fn boarding(&self, s: u32) -> Option<Seconds> {
+        let b = self.board[s as usize];
+        (s != self.target && b != NO).then_some(b)
     }
 }
 
@@ -224,13 +246,15 @@ impl<'a> Router<'a> {
     /// few trains as that arrival allows. With `first_line` set, the first train must be on
     /// that line (and you may not walk off to another station first).
     pub fn earliest_arrival(&self, origin: u32, target: u32, ready_at: Seconds, first_line: Option<u16>) -> Option<Journey> {
-        self.earliest_arrival_by(origin, target, ready_at, first_line, INF, None)
+        self.earliest_arrival_by(origin, target, ready_at, first_line, INF, None, Ends::ANY)
     }
 
     /// [Router::earliest_arrival] when only a trip arriving by `deadline` is any use: gives
     /// the same trip if it arrives by then, and otherwise None, sooner. A [Pruning] lets it
     /// skip what can't arrive in time: one for `target` by `deadline`, or for a station the
     /// trip goes on to, by a time it can't reach from `target` sooner than `deadline` allows.
+    /// `ends` says whether the trip may start or end with a walk.
+    #[allow(clippy::too_many_arguments)]
     pub fn earliest_arrival_by(
         &self,
         origin: u32,
@@ -239,6 +263,7 @@ impl<'a> Router<'a> {
         first_line: Option<u16>,
         deadline: Seconds,
         pruning: Option<&Pruning>,
+        ends: Ends,
     ) -> Option<Journey> {
         // Then a trip to `target` by `deadline` can still go on to arrive in time, so nothing
         // the pruning drops is on it.
@@ -252,7 +277,7 @@ impl<'a> Router<'a> {
         let mut slots = [Slot { target, deadline, arrive: [EMPTY; ROUNDS], best: INF, done: false, journey: None }];
         let mut guard = self.scratch.borrow_mut();
         let sc = &mut *guard;
-        self.search(sc, &mut slots, origin, ready_at, first_line, pruning);
+        self.search(sc, &mut slots, origin, ready_at, first_line, pruning, ends);
         sc.clear();
         let [slot] = slots;
         slot.journey
@@ -269,6 +294,7 @@ impl<'a> Router<'a> {
         ready_at: Seconds,
         first_line: Option<u16>,
         pruning: Option<&Pruning>,
+        ends: Ends,
     ) -> Vec<Option<Journey>> {
         let mut guard = self.scratch.borrow_mut();
         let sc = &mut *guard;
@@ -288,7 +314,7 @@ impl<'a> Router<'a> {
             slots.push(Slot { target, deadline, arrive: [EMPTY; ROUNDS], best: INF, done, journey: None });
         }
         if slots.iter().any(|s| !s.done) {
-            self.search(sc, &mut slots, origin, ready_at, first_line, pruning);
+            self.search(sc, &mut slots, origin, ready_at, first_line, pruning, ends);
         }
         for slot in &slots {
             sc.slot_of[slot.target as usize] = NONE;
@@ -303,7 +329,8 @@ impl<'a> Router<'a> {
     /// `lines` are (station, line) pairs to also find the latest for when the first train
     /// from that station must be on that line. One scan backwards in time, so much cheaper
     /// than searching with [Router::earliest_arrival]; but it doesn't count trains or follow
-    /// every tie the forward scan does, so callers check what it gives.
+    /// every tie the forward scan does, so callers check what it gives. With `walk_in` false
+    /// the trip must ride into the target, as [Ends::walk_in].
     pub fn latest_times(
         &self,
         target: u32,
@@ -311,6 +338,7 @@ impl<'a> Router<'a> {
         not_before: Seconds,
         origin: Option<u32>,
         lines: &[(u32, u16)],
+        walk_in: bool,
     ) -> LatestTimes {
         let tt = self.tt;
         let n = tt.stations.len();
@@ -325,7 +353,7 @@ impl<'a> Router<'a> {
             has_line[s as usize] = true;
         }
         alight[target as usize] = deadline;
-        for f in &tt.footpaths_from[target as usize] {
+        for f in tt.footpaths_from[target as usize].iter().filter(|_| walk_in) {
             if let Some(secs) = tt.walk_seconds(f.to, target) {
                 alight[f.to as usize] = alight[f.to as usize].max(deadline - secs);
             }
@@ -369,7 +397,17 @@ impl<'a> Router<'a> {
         out
     }
 
-    fn search(&self, sc: &mut Scratch, slots: &mut [Slot], origin: u32, ready_at: Seconds, first_line: Option<u16>, pruning: Option<&Pruning>) {
+    #[allow(clippy::too_many_arguments)]
+    fn search(
+        &self,
+        sc: &mut Scratch,
+        slots: &mut [Slot],
+        origin: u32,
+        ready_at: Seconds,
+        first_line: Option<u16>,
+        pruning: Option<&Pruning>,
+        ends: Ends,
+    ) {
         SEARCHES.fetch_add(1, Ordering::Relaxed);
         let tt = self.tt;
         let least_times = pruning.map(|p| p.least.as_slice());
@@ -399,12 +437,12 @@ impl<'a> Router<'a> {
         let mut next = slots.iter().filter(|s| !s.done).map(Slot::stop).min().unwrap_or(INF);
 
         sc.offer(o, 0, Label { time: ready_at, ..EMPTY });
-        if first_line.is_none() {
+        if first_line.is_none() && ends.walk_off {
             for f in &tt.footpaths_from[o] {
                 let t = ready_at + f.seconds;
                 let walk = Label { time: t, walked: f.seconds, walk_from: origin, walk_secs: f.seconds, ..EMPTY };
                 sc.offer(f.to as usize, 0, walk);
-                if let Some(slot) = slots.get_mut(slot_at(&sc.slot_of, f.to as usize)) {
+                if let Some(slot) = slots.get_mut(slot_at(&sc.slot_of, f.to as usize)).filter(|_| ends.walk_in) {
                     if better(&walk, &slot.arrive[0]) {
                         slot.arrive[0] = walk;
                         slot.best = slot.best.min(t);
@@ -491,7 +529,7 @@ impl<'a> Router<'a> {
                 for f in &tt.footpaths_from[to] {
                     let t = c.arrival + f.seconds;
                     let walk = Label { time: t, walked: ride.walked + f.seconds, walk_from: c.to, walk_secs: f.seconds, ..ride };
-                    if let Some(slot) = slots.get_mut(slot_at(&sc.slot_of, f.to as usize)) {
+                    if let Some(slot) = slots.get_mut(slot_at(&sc.slot_of, f.to as usize)).filter(|_| ends.walk_in) {
                         if !slot.done && better(&walk, &slot.arrive[q]) {
                             slot.arrive[q] = walk;
                             slot.best = slot.best.min(t);

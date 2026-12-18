@@ -1,6 +1,6 @@
 //! Pinned interchanges, suggestions of where to change, and the side-by-side comparison.
 
-use crate::router::{LatestTimes, Pruning, Router};
+use crate::router::{Ends, LatestTimes, Pruning, Router};
 use crate::timetable::{Journey, Leg, Timetable};
 use crate::Seconds;
 use std::cell::RefCell;
@@ -80,8 +80,8 @@ pub const MAX_SUGGESTIONS: usize = 40;
 /// The label of a trip with no change of train.
 pub const DIRECT: &str = "Direct, no change";
 
-/// A search: (from, to, ready at, first line).
-type SearchKey = (u32, u32, Seconds, Option<u16>);
+/// A search: (from, to, ready at, first line, walks allowed at its ends).
+type SearchKey = (u32, u32, Seconds, Option<u16>, Ends);
 
 pub struct Planner<'a> {
     tt: &'a Timetable,
@@ -109,7 +109,7 @@ impl<'a> Planner<'a> {
     }
 
     pub fn fastest(&self, origin: u32, destination: u32, depart_after: Seconds) -> Option<Journey> {
-        self.route(origin, destination, depart_after, None, Seconds::MAX, None)
+        self.route(origin, destination, depart_after, None, Seconds::MAX, None, Ends::ANY)
     }
 
     /// Pruning for searches to `destination` by `deadline` starting from `from` on, made once
@@ -126,14 +126,24 @@ impl<'a> Planner<'a> {
     }
 
     /// The router's earliest arrival, if it is by `deadline`, remembering each answer.
-    fn route(&self, from: u32, to: u32, ready: Seconds, line: Option<u16>, deadline: Seconds, pruning: Option<&Pruning>) -> Option<Journey> {
-        let key = (from, to, ready, line);
+    #[allow(clippy::too_many_arguments)]
+    fn route(
+        &self,
+        from: u32,
+        to: u32,
+        ready: Seconds,
+        line: Option<u16>,
+        deadline: Seconds,
+        pruning: Option<&Pruning>,
+        ends: Ends,
+    ) -> Option<Journey> {
+        let key = (from, to, ready, line, ends);
         match self.known.borrow().get(&key) {
             Some(Known::Trip(j)) => return j.clone().filter(|j| j.arrival() <= deadline),
             Some(Known::NoneBy(d)) if deadline <= *d => return None,
             _ => {}
         }
-        let found = self.router.earliest_arrival_by(from, to, ready, line, deadline, pruning);
+        let found = self.router.earliest_arrival_by(from, to, ready, line, deadline, pruning, ends);
         self.remember(key, &found, deadline);
         found
     }
@@ -152,6 +162,12 @@ impl<'a> Planner<'a> {
         Some(deadline.saturating_sub(then).saturating_sub(pruning.least_time(ic.board)))
     }
 
+    /// The ends of a part of a trip that changes: it rides into the station where you change,
+    /// and only the part from the origin may walk off first.
+    fn part_ends(first: bool) -> Ends {
+        Ends { walk_off: first, walk_in: false }
+    }
+
     /// Finds the first ride of each of `ics` as a change from `origin` (leaving at `ready`, as
     /// [Planner::via_by] would search for it), all in one scan, and remembers them.
     fn first_rides(&self, origin: u32, destination: u32, ready: Seconds, ics: &[Interchange], deadline: Seconds, pruning: Option<&Pruning>) {
@@ -162,16 +178,17 @@ impl<'a> Planner<'a> {
             by_target.insert(ic.alight, d);
         }
         let known = self.known.borrow();
+        let ends = Self::part_ends(true);
         let mut targets: Vec<(u32, Seconds)> =
-            by_target.into_iter().filter(|&(t, _)| !known.contains_key(&(origin, t, ready, None))).collect();
+            by_target.into_iter().filter(|&(t, _)| !known.contains_key(&(origin, t, ready, None, ends))).collect();
         drop(known);
         if targets.len() < 2 {
             return;
         }
         targets.sort_unstable();
-        let found = self.router.earliest_arrivals_by(origin, &targets, ready, None, pruning);
+        let found = self.router.earliest_arrivals_by(origin, &targets, ready, None, pruning, ends);
         for ((t, d), j) in targets.into_iter().zip(found) {
-            self.remember((origin, t, ready, None), &j, d);
+            self.remember((origin, t, ready, None, ends), &j, d);
         }
     }
 
@@ -223,7 +240,7 @@ impl<'a> Planner<'a> {
                 Some(p) => self.part_deadline(ic, deadline, p)?,
                 None => deadline,
             };
-            let part = self.route(from, ic.alight, ready, line, part_deadline, part_bounds)?;
+            let part = self.route(from, ic.alight, ready, line, part_deadline, part_bounds, Self::part_ends(legs.is_empty() && from == origin))?;
             let arr = part.arrival();
             legs.extend(part.legs);
             if ic.is_walk() {
@@ -238,11 +255,14 @@ impl<'a> Planner<'a> {
         }
         // A change pinned at the destination itself: the trip already ends there.
         if from == destination && !legs.is_empty() {
-            return Some(Journey { legs: join_same_train(legs) });
+            return Some(Journey { legs: join_same_train(legs) }).filter(|j| j.is_sensible());
         }
-        let last = self.route(from, destination, ready, line, deadline, pruning)?;
+        let ends = Ends { walk_off: interchanges.is_empty(), walk_in: true };
+        let last = self.route(from, destination, ready, line, deadline, pruning, ends)?;
         legs.extend(last.legs);
-        Some(Journey { legs: join_same_train(legs) })
+        // A trip that comes back to where it has been, or walks twice in a row, is a detour
+        // (walk to Arden and back) that a change where you already were beats.
+        Some(Journey { legs: join_same_train(legs) }).filter(|j| j.is_sensible())
     }
 
     /// Changes worth offering: a station where a train from the origin meets a train to the
@@ -347,11 +367,19 @@ impl<'a> Planner<'a> {
 
 /// The row for the trip found changing at `ic`. A trip that stays on board through the
 /// "change" station is really a direct train, and is shown as one.
+/// It is named by every change it makes, the one asked for with its line, so a trip that
+/// changes again further on says so ("Change at Town Hall, walk to Flinders Street, then
+/// change at North Melbourne").
 fn change_row(ic: Interchange, journey: Journey, tt: &Timetable) -> RouteOption {
     if journey.changes() == 0 {
         return RouteOption { label: DIRECT.into(), interchanges: vec![], journey: Some(journey), fastest: false };
     }
-    RouteOption { label: ic.label(tt), interchanges: vec![ic], journey: Some(journey), fastest: false }
+    let all: Vec<Interchange> = journey
+        .interchanges()
+        .into_iter()
+        .map(|(alight, board)| if (alight, board) == (ic.alight, ic.board) { ic.clone() } else { Interchange::walk(alight, board) })
+        .collect();
+    RouteOption { label: label_all(&all, tt), interchanges: vec![ic], journey: Some(journey), fastest: false }
 }
 
 /// Adds the overall best trip as a row of its own, named by the changes it makes, unless a
@@ -455,9 +483,9 @@ impl<'a> Planner<'a> {
         // One scan back from the destination guesses the latest leave time from the origin and
         // from every place to change.
         let lines: Vec<(u32, u16)> = ics.iter().filter_map(|ic| Some((ic.board, ic.board_line?))).collect();
-        let latest = self.router.latest_times(destination, arrive_by, start - 1800, None, &lines);
+        let latest = self.router.latest_times(destination, arrive_by, start - 1800, None, &lines, true);
         let guess = latest.from(tt, origin, None).filter(|&g| g >= start);
-        let best = self.latest_by(arrive_by, start, guess, |t| self.route(origin, destination, t, None, arrive_by, pruning));
+        let best = self.latest_by(arrive_by, start, guess, |t| self.route(origin, destination, t, None, arrive_by, pruning, Ends::ANY));
         let Some(best) = best else { return Vec::new() };
         let floor = (best.departure() - max_extra_minutes * 60).max(0);
         let mut rows: Vec<RouteOption> = ics
@@ -491,9 +519,14 @@ impl<'a> Planner<'a> {
         if origin == ic.alight || ic.board == destination {
             return None;
         }
-        let ready = latest.from(self.tt, ic.board, ic.board_line)?;
+        // After the change the next thing is a train from `ic.board` itself, and the ride to the
+        // change gets off a train at `ic.alight` (see [Planner::part_ends]).
+        let ready = match ic.board_line {
+            Some(_) => latest.from(self.tt, ic.board, ic.board_line)?,
+            None => latest.boarding(ic.board)?,
+        };
         let then = if ic.is_walk() { self.tt.walk_seconds(ic.alight, ic.board)? } else { self.tt.min_change[ic.alight as usize] };
-        self.router.latest_times(ic.alight, ready - then, not_before, Some(origin), &[]).from(self.tt, origin, None).filter(|&g| g >= not_before)
+        self.router.latest_times(ic.alight, ready - then, not_before, Some(origin), &[], false).from(self.tt, origin, None).filter(|&g| g >= not_before)
     }
 }
 
@@ -518,6 +551,7 @@ mod tests {
     //! Westall to Upfield and other planner checks, on a small made-up network.
     use super::*;
     use crate::timetable::{Connection, Station, TripInfo};
+    use crate::clock;
 
     const NAMES: [&str; 17] = [
         "Westall", "Clayton", "Caulfield", "Richmond", "Anzac", "Town Hall", "State Library", "Parkville", "Arden",
@@ -759,7 +793,7 @@ mod tests {
         let want = p.latest_by(by, start, None, find).expect("something arrives by 9");
         let dep = want.departure();
         // The backwards scan's guess is the right one here.
-        assert_eq!(p.router.latest_times(b, by, start, None, &[]).from(&tt, a, None), Some(dep));
+        assert_eq!(p.router.latest_times(b, by, start, None, &[], true).from(&tt, a, None), Some(dep));
         for g in [start, hm(6, 30), dep - 1, dep, dep + 1, by - 60, by] {
             assert_eq!(p.latest_by(by, start, Some(g), find).as_ref(), Some(&want), "guess {g}");
         }
@@ -774,7 +808,7 @@ mod tests {
             let want = r.earliest_arrival(a, b, t, None);
             for deadline in [hm(8, 30), hm(9, 0), hm(11, 0)] {
                 let pruning = Pruning::new(&tt, b, hm(5, 0), deadline).expect("times only go forward");
-                let got = r.earliest_arrival_by(a, b, t, None, deadline, Some(&pruning));
+                let got = r.earliest_arrival_by(a, b, t, None, deadline, Some(&pruning), Ends::ANY);
                 assert_eq!(got, want.clone().filter(|j| j.arrival() <= deadline), "leaving {t}, by {deadline}");
             }
         }
@@ -788,10 +822,13 @@ mod tests {
         let targets: Vec<(u32, Seconds)> = (0..tt.stations.len() as u32)
             .map(|s| (s, if s % 3 == 0 { hm(8, 40) } else { Seconds::MAX }))
             .collect();
+        let ends = [Ends::ANY, Ends { walk_off: true, walk_in: false }, Ends { walk_off: false, walk_in: false }];
         for t in (hm(6, 0)..hm(10, 0)).step_by(300) {
-            let all = r.earliest_arrivals_by(a, &targets, t, None, None);
-            for (&(s, d), got) in targets.iter().zip(all) {
-                assert_eq!(got, r.earliest_arrival_by(a, s, t, None, d, None), "to {s} leaving {t}");
+            for e in ends {
+                let all = r.earliest_arrivals_by(a, &targets, t, None, None, e);
+                for (&(s, d), got) in targets.iter().zip(all) {
+                    assert_eq!(got, r.earliest_arrival_by(a, s, t, None, d, None, e), "to {s} leaving {t}, {e:?}");
+                }
             }
         }
     }
@@ -809,7 +846,8 @@ mod tests {
         let town_hall = "Change at Town Hall, walk to Flinders Street".to_string();
         assert!(labels(REASONABLE_EXTRA_MINUTES).contains(&town_hall));
         assert!(!labels(15).contains(&town_hall), "20 minutes later is past a 15 minute limit");
-        assert!(labels(15).contains(&"Change at Caulfield, Frankston train".to_string()));
+        // That trip changes again at Parliament, and its label says so.
+        assert!(labels(15).contains(&"Change at Caulfield, Frankston train, then change at Parliament".to_string()), "{:?}", labels(15));
     }
 
     #[test]
@@ -891,5 +929,96 @@ mod tests {
         assert_eq!(tt.station_by_name("flinders street railway station"), Some(id("Flinders Street")));
         assert_eq!(tt.station_by_name("Town Hall Station"), Some(id("Town Hall")));
         assert_eq!(crate::timetable::display_name("St Albans Railway Station (St Albans)"), "St Albans");
+    }
+
+    /// Build 51, Westall to Upfield just before 2 am: the tunnel train ends at Town Hall, so
+    /// the quickest way to Arden was the Craigieburn train to North Melbourne and a walk back
+    /// to Arden. "Change at Arden, walk to North Melbourne" then walked to Arden and straight
+    /// back again.
+    fn night_network() -> Timetable {
+        small_network(
+            |n| {
+                n.add("Pakenham", hm(1, 54), &[("Westall", 0), ("Caulfield", 13), ("Anzac", 25), ("Town Hall", 31)]);
+                n.add("Pakenham", hm(3, 30), &[("Westall", 0), ("Caulfield", 13), ("Anzac", 25), ("Town Hall", 31), ("Arden", 37)]);
+                n.add("Craigieburn", hm(2, 42), &[("Flinders Street", 0), ("North Melbourne", 7)]);
+                n.add("Upfield", hm(3, 19), &[("North Melbourne", 0), ("Coburg", 16), ("Upfield", 28)]);
+            },
+            &[("Town Hall", "Flinders Street", 480), ("Arden", "North Melbourne", 480)],
+        )
+    }
+
+    #[test]
+    fn no_walk_to_arden_and_back() {
+        let tt = night_network();
+        let p = Planner::new(&tt);
+        let rows = p.compare(id("Westall"), id("Upfield"), hm(1, 50), None, REASONABLE_EXTRA_MINUTES);
+        let top = rows[0].journey.as_ref().unwrap();
+        assert!(top.is_sensible(), "{}", top.describe(&tt));
+        assert_eq!(top.arrival(), hm(3, 47));
+        assert_eq!(rows[0].label, "Change at Town Hall, walk to Flinders Street, then change at North Melbourne");
+        assert_eq!(top.interchanges().last(), Some(&(id("North Melbourne"), id("North Melbourne"))), "a platform change, no walk");
+        for r in &rows {
+            let j = r.journey.as_ref().unwrap();
+            assert!(j.is_sensible(), "{}: {}", r.label, j.describe(&tt));
+            assert!(!r.label.contains("Arden"), "{}: {}", r.label, j.describe(&tt));
+        }
+        // Pinned, the change at Arden gets off a train at Arden; none gets to Upfield from it.
+        let ic = Interchange::walk(id("Arden"), id("North Melbourne"));
+        assert_eq!(p.via(id("Westall"), id("Upfield"), hm(1, 50), &[ic]), None);
+    }
+
+    #[test]
+    fn a_change_rides_in_and_the_next_part_starts_on_a_train() {
+        // The change at Flinders Street must be made getting off a train there, not by walking
+        // in from Town Hall; after the walk the next part starts on a train, not another walk.
+        let tt = night_network();
+        let p = Planner::new(&tt);
+        let at_fss = p.via(id("Westall"), id("Upfield"), hm(1, 50), &[Interchange::at(id("Flinders Street"))]);
+        assert_eq!(at_fss, None, "no train from Westall gets off at Flinders Street");
+        let j = p.via(id("Westall"), id("Upfield"), hm(1, 50), &[Interchange::walk(id("Town Hall"), id("Flinders Street"))]).unwrap();
+        assert!(j.is_sensible(), "{}", j.describe(&tt));
+        assert_eq!(j.walk_seconds(), 480, "{}", j.describe(&tt));
+    }
+
+    /// The checks every row of a plan passes: no walk after a walk, no station twice, and a
+    /// label naming every change the trip makes.
+    fn check_rows(tt: &Timetable, rows: &[RouteOption], what: &str) {
+        for r in rows {
+            let j = r.journey.as_ref().unwrap();
+            assert!(j.is_sensible(), "{what}: {}: {}", r.label, j.describe(tt));
+            let changes = j.interchanges();
+            if changes.is_empty() {
+                assert_eq!(r.label, DIRECT, "{what}");
+                continue;
+            }
+            let plain: Vec<Interchange> = changes.iter().map(|&(a, b)| Interchange::walk(a, b)).collect();
+            let named = label_all(&plain, tt);
+            // An "onto a line" change adds the line after its station.
+            let without_lines = r.label.split(", then ").map(|part| {
+                part.split(", ").filter(|w| !w.ends_with(" train") && !w.ends_with(" tram") && !w.ends_with(" bus")).collect::<Vec<_>>().join(", ")
+            });
+            assert_eq!(without_lines.collect::<Vec<_>>().join(", then "), named, "{what}: {}", j.describe(tt));
+        }
+        assert!(rows.iter().filter(|r| r.fastest).count() <= 1, "{what}");
+    }
+
+    #[test]
+    fn every_row_is_sensible_and_named_by_its_changes() {
+        for tt in [westall_network(), night_network()] {
+            let p = Planner::new(&tt);
+            for a in 0..NAMES.len() as u32 {
+                for b in 0..NAMES.len() as u32 {
+                    if a == b {
+                        continue;
+                    }
+                    for t in [hm(1, 40), hm(7, 50), hm(8, 20)] {
+                        let rows = p.compare(a, b, t, None, REASONABLE_EXTRA_MINUTES);
+                        check_rows(&tt, &rows, &format!("{} to {} after {}", NAMES[a as usize], NAMES[b as usize], clock(t)));
+                    }
+                    let rows = p.compare_arrive_by(a, b, hm(9, 30), None, REASONABLE_EXTRA_MINUTES);
+                    check_rows(&tt, &rows, &format!("{} to {} by 09:30", NAMES[a as usize], NAMES[b as usize]));
+                }
+            }
+        }
     }
 }

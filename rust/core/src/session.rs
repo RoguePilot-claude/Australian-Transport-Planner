@@ -541,7 +541,10 @@ impl Session {
     pub fn trip_and_trains(&mut self, date: Date, from: &str, to: &str, depart_at: Seconds, label: &str, feed: Option<&LiveFeed>) -> Option<(OptionView, Option<TrainPick>)> {
         // Every option, however slow, so the one wanted isn't cut.
         let (views, journeys, times_live) = self.build(date, from, to, depart_at, false, 24 * 60, false).ok()?;
-        let i = views.iter().position(|v| v.has_journey && v.label == label)?;
+        let i = views
+            .iter()
+            .position(|v| v.has_journey && v.label == label)
+            .or_else(|| views.iter().position(|v| v.has_journey && names_change(&v.label, label)))?;
         let mut v = views.into_iter().nth(i)?;
         let car_parks = self.settings.car_park_alerts;
         let (tt, _) = self.plan_tt(date)?;
@@ -898,6 +901,17 @@ fn leg_view(tt: &Timetable, leg: &Leg) -> LegView {
             ..Default::default()
         },
     }
+}
+
+/// True when `label`, the name of a trip, names the change `change` among others: before
+/// build 52 a trip that changed again further on was named only by the change it was
+/// planned for, and a trip pinned then still goes by that name.
+fn names_change(label: &str, change: &str) -> bool {
+    let lower = |s: &str| {
+        let mut c = s.chars();
+        c.next().map(|f| f.to_lowercase().collect::<String>() + c.as_str()).unwrap_or_default()
+    };
+    !change.is_empty() && label.split(", then ").any(|part| part == change || lower(part) == lower(change))
 }
 
 /// A ride's line as a short name and colour, for the coloured labels of the newer looks.
@@ -1367,5 +1381,59 @@ pub(crate) mod tests {
         assert_eq!(s.plan(d, "Westall", "Upfield", t).unwrap()[0].arrive, "09:26");
         s.set_settings(Settings::default());
         assert_eq!(walk(&mut s), normal);
+    }
+
+    /// Build 51 at night: the tunnel train ends at Town Hall, a Craigieburn train runs from
+    /// Flinders Street to North Melbourne, and the Upfield train starts at North Melbourne.
+    fn night_feed() -> Feed {
+        let stop = |id: &str, name: &str| Stop { id: id.into(), name: format!("{name} Railway Station"), parent: None, location_type: 1, lat: f64::NAN, lon: f64::NAN, platform: String::new() };
+        let st = |stop: u32, t: i32| StopTime { stop, arrival: t, departure: t };
+        let hm = |h: i32, m: i32| h * 3600 + m * 60;
+        let route = |id: &str, name: &str| Route { id: id.into(), short_name: name.into(), long_name: format!("{name} Line"), color: None, mode: Mode::Train };
+        let trip = |id: &str, route: u32, to: &str| Trip { id: id.into(), route, service: 0, headsign: to.into() };
+        Feed {
+            stops: vec![stop("W", "Westall"), stop("T", "Town Hall"), stop("F", "Flinders Street"), stop("N", "North Melbourne"), stop("A", "Arden"), stop("U", "Upfield")],
+            routes: vec![route("PKM", "Pakenham"), route("CGB", "Craigieburn"), route("UFD", "Upfield")],
+            trips: vec![trip("p1", 0, "Sunbury via Metro Tunnel"), trip("p2", 0, "Sunbury via Metro Tunnel"), trip("c1", 1, "Craigieburn"), trip("u1", 2, "Upfield")],
+            stop_times: vec![
+                vec![st(0, hm(1, 54)), st(1, hm(2, 25))],
+                vec![st(0, hm(3, 30)), st(1, hm(4, 1)), st(4, hm(4, 7))],
+                vec![st(2, hm(2, 42)), st(3, hm(2, 49))],
+                vec![st(3, hm(3, 19)), st(5, hm(3, 47))],
+            ],
+            services: vec!["SAT".into()],
+            calendars: vec![Calendar { service: 0, days: 0b1111111, start: Date::from_ymd(2026, 12, 1), end: Date::from_ymd(2026, 12, 31) }],
+            calendar_dates: vec![],
+            transfers: vec![],
+            shapes: vec![],
+        }
+    }
+
+    #[test]
+    fn the_night_train_changes_at_north_melbourne_without_walking_to_arden() {
+        let mut s = Session::default();
+        s.set_feed(Arc::new(night_feed()));
+        let d = Date::from_ymd(2026, 12, 19);
+        let hm = |h: i32, m: i32| h * 3600 + m * 60;
+        let rows = s.plan_trains(d, "Westall", "Upfield", hm(1, 50), false, 3).unwrap();
+        let top = rows.iter().find(|r| r.depart_at == hm(1, 54)).expect("the 01:54 train is offered");
+        assert_eq!(top.label, "Change at Town Hall, walk to Flinders Street, then change at North Melbourne", "{rows:?}");
+        assert_eq!(top.arrive_at, hm(3, 47));
+        for r in &rows {
+            assert!(!r.legs.windows(2).any(|w| w[0].kind == "walk" && w[1].kind == "walk"), "{r:?}");
+            assert!(!r.label.contains("Arden"), "{r:?}");
+        }
+        // A trip pinned on build 51 by the change it was planned for is still found.
+        let found = s.trip_and_trains(d, "Westall", "Upfield", hm(1, 50), "Change at Town Hall, walk to Flinders Street", None);
+        assert_eq!(found.map(|f| f.0.label), Some(top.label.clone()));
+    }
+
+    #[test]
+    fn a_change_is_found_among_the_changes_a_name_lists() {
+        let label = "Change at Caulfield, Frankston train, then change at Parliament";
+        assert!(names_change(label, "Change at Caulfield, Frankston train"));
+        assert!(names_change(label, "Change at Parliament"));
+        assert!(!names_change(label, "Change at Caulfield"));
+        assert!(!names_change(label, ""));
     }
 }
