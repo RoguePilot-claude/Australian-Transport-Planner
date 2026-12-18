@@ -114,6 +114,8 @@ export global Look {
     out property <brush> page-solid: id == 3 ? #171a3c : page;
     out property <brush> surface: id == 0 ? #ffffff : id == 1 ? #141414 : id == 2 ? #f3f5f4
         : id == 3 ? #ffffff.with-alpha(0.08) : Palette.alternate-background;
+    // A card over other things, where see-through would muddle them.
+    out property <brush> sheet: id == 3 ? #1d2145 : surface;
     out property <brush> ink: id == 0 ? #13233f : id == 1 ? #f2f2f2 : id == 2 ? #1d2522
         : id == 3 ? #eef2ff : Palette.foreground;
     out property <brush> accent: id == 0 ? #0072ce : id == 1 ? #ffb300 : id == 2 ? #00796b
@@ -433,7 +435,9 @@ component LegBar inherits HorizontalLayout {
 component Card inherits Rectangle {
     // flat: no card of its own, for a list whose rows are cards.
     in property <bool> flat;
-    background: root.flat ? transparent : Look.surface;
+    // solid: over other things, so nothing shows through (Aurora's cards are see-through).
+    in property <bool> solid;
+    background: root.flat ? transparent : root.solid ? Look.sheet : Look.surface;
     border-radius: Look.radius;
     border-width: root.flat || Look.legacy || Look.system ? 0px : 1px;
     border-color: Look.border;
@@ -2765,6 +2769,7 @@ export component AppWindow inherits Window {
         background: #000000a0;
         TouchArea { }
         Card {
+            solid: true;
             x: 16px;
             y: root.top-inset + 24px;
             width: root.width - 32px;
