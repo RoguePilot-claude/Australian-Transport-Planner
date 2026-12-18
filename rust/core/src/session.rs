@@ -317,6 +317,13 @@ impl Session {
         names
     }
 
+    /// The station or stop `text` names, as planning finds it, for Settings' home and work.
+    /// [Session::search] can't be used to check a name: it lists nothing for a name that's
+    /// already exact, which is what picking from the list gives.
+    pub fn station_named(&mut self, date: Date, text: &str) -> Option<String> {
+        self.resolve(date, text.trim())
+    }
+
     /// The exact station name for what the user typed, if there is one.
     pub fn resolve(&mut self, date: Date, name: &str) -> Option<String> {
         let tt = self.tt(date)?;
@@ -874,6 +881,10 @@ pub(crate) mod tests {
         assert_eq!(s.search(d, "nor", 6), vec!["North Melbourne"]);
         assert_eq!(s.search(d, "town", 6), vec!["Town Hall"]);
         assert!(s.search(d, "Upfield", 6).is_empty(), "exact name needs no suggestions");
+        // Picked from the list, the exact name has no suggestions but still names a station.
+        assert_eq!(s.station_named(d, "Upfield").as_deref(), Some("Upfield"));
+        assert_eq!(s.station_named(d, " North Melbourne ").as_deref(), Some("North Melbourne"));
+        assert_eq!(s.station_named(d, "Nowhere"), None);
         let rows = s.plan(d, "Westall", "Upfield", 7 * 3600 + 55 * 60).unwrap();
         assert_eq!(rows[0].arrive, "09:26");
         assert_eq!(rows[0].changes, "1");

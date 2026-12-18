@@ -510,8 +510,7 @@ pub fn run(data_dir: PathBuf, external_dir: Option<PathBuf>) -> Result<(), slint
             if !g.session.has_feed() {
                 return Some(text.trim().to_string());
             }
-            let want = trainplanner_core::timetable::normalise_name(text);
-            g.session.search(date, text, 6).into_iter().find(|n| trainplanner_core::timetable::normalise_name(n) == want)
+            g.session.station_named(date, text)
         };
         let (home_text, work_text) = (ui.get_home_text(), ui.get_work_text());
         let (Some(h), Some(w)) = (check(&home_text), check(&work_text)) else {

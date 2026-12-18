@@ -1138,6 +1138,11 @@ export component AppWindow inherits Window {
     property <bool> typing-fav;
     property <bool> typing-key;
     property <bool> typing-search;
+    // Settings' home and work boxes, and the first-open ones.
+    property <bool> typing-home;
+    property <bool> typing-work;
+    property <bool> typing-ask-home;
+    property <bool> typing-ask-work;
     // Whether the delays and alerts of the open option, or of the pinned trip, are opened.
     property <bool> problems-open;
     property <bool> pin-problems-open;
@@ -1153,8 +1158,14 @@ export component AppWindow inherits Window {
         root.typing-fav = false;
         root.typing-key = false;
         root.typing-search = false;
+        root.typing-home = false;
+        root.typing-work = false;
         keys.focus();
         root.tab-shown(root.tab);
+    }
+    changed ask-home => {
+        root.typing-ask-home = false;
+        root.typing-ask-work = false;
     }
     changed key-editing => {
         root.typing-key = false;
@@ -1828,6 +1839,7 @@ export component AppWindow inherits Window {
                             edited(t) => { root.home-edited(1, t); }
                             focused => { root.home-focused(1); }
                             picked(s) => { root.home-picked(1, s); }
+                            changed editing => { root.typing-home = self.editing; }
                         }
                         StationField {
                             label: "Work";
@@ -1837,6 +1849,7 @@ export component AppWindow inherits Window {
                             edited(t) => { root.home-edited(2, t); }
                             focused => { root.home-focused(2); }
                             picked(s) => { root.home-picked(2, s); }
+                            changed editing => { root.typing-work = self.editing; }
                         }
                         HorizontalLayout {
                             spacing: 8px;
@@ -2231,7 +2244,8 @@ export component AppWindow inherits Window {
         interval: 400ms;
         running: true;
         triggered => {
-            if !keys.has-focus && !root.typing-from && !root.typing-to && !root.typing-time && !root.typing-fav && !root.typing-key && !root.typing-search {
+            if !keys.has-focus && !root.typing-from && !root.typing-to && !root.typing-time && !root.typing-fav && !root.typing-key && !root.typing-search
+                && !root.typing-home && !root.typing-work && !root.typing-ask-home && !root.typing-ask-work {
                 keys.focus();
             }
         }
@@ -2314,6 +2328,7 @@ export component AppWindow inherits Window {
                     edited(t) => { root.home-edited(1, t); }
                     focused => { root.home-focused(1); }
                     picked(s) => { root.home-picked(1, s); }
+                    changed editing => { root.typing-ask-home = self.editing; }
                 }
                 StationField {
                     label: "Work";
@@ -2323,6 +2338,7 @@ export component AppWindow inherits Window {
                     edited(t) => { root.home-edited(2, t); }
                     focused => { root.home-focused(2); }
                     picked(s) => { root.home-picked(2, s); }
+                    changed editing => { root.typing-ask-work = self.editing; }
                 }
                 if root.home-note != "" && !root.home-set: Text { text: root.home-note; font-size: 12px; wrap: word-wrap; color: Palette.foreground.with-alpha(0.75); }
                 HorizontalLayout {
