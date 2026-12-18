@@ -454,8 +454,8 @@ impl Session {
         };
         // The same trains as one already found: the same trip, however it was planned.
         let same = |a: &OptionView, b: &OptionView| a.label == b.label || (!a.trip_ids.is_empty() && a.trip_ids == b.trip_ids);
+        let mut last = time;
         for _ in 0..trains + 3 {
-            let before = groups.len();
             for (v, j) in round.drain(..).filter(|(v, _)| v.has_journey) {
                 match groups.iter_mut().find(|g| key(&g[0].0) == key(&v)) {
                     Some(g) if g.iter().any(|(o, _)| same(o, &v)) => {}
@@ -463,18 +463,20 @@ impl Session {
                     None => groups.push(vec![(v, j)]),
                 }
             }
-            if groups.len() >= trains || groups.len() == before {
+            if groups.len() >= trains {
                 break;
             }
-            // Plan again from just past the trains found so far.
+            // Plan again from just past the trips found so far, every way of taking them,
+            // until enough other trains turn up or the search stops moving.
             let next = if arrive_by {
-                groups.iter().map(|g| g.iter().map(|(v, _)| v.arrive_at).min().unwrap_or(0)).min().unwrap_or(0) - 60
+                groups.iter().flatten().map(|(v, _)| v.arrive_at).min().unwrap_or(0) - 60
             } else {
-                groups.iter().map(|g| g[0].0.depart_at).max().unwrap_or(time) + 60
+                groups.iter().flatten().map(|(v, _)| v.depart_at).max().unwrap_or(time) + 60
             };
-            if !(0..48 * 3600).contains(&next) {
+            if !(0..48 * 3600).contains(&next) || next == last {
                 break;
             }
+            last = next;
             match self.build(date, from, to, next, arrive_by, cutoff, false) {
                 Ok((v, j, _)) => round = v.into_iter().zip(j).collect(),
                 Err(_) => break,

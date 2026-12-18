@@ -57,6 +57,7 @@ fn main() {
     let mut options = 0;
     let started = Instant::now();
     let mut slowest = (0u128, String::new());
+    let mut short = 0;
     let fixed = [("Westall", "Upfield"), ("Flinders Street", "Upfield"), ("Pakenham", "Sunbury"), ("Frankston", "Craigieburn")];
     for k in 0..pairs + fixed.len() {
         let (a, b) = match fixed.get(k) {
@@ -84,10 +85,16 @@ fn main() {
                 }
                 plans += 1;
                 options += rows.iter().filter(|r| r.has_journey).count();
+                // Trains offered: distinct first rides among the options shown.
+                let mut firsts: Vec<&String> = rows.iter().filter_map(|r| r.trip_ids.first()).collect();
+                firsts.sort();
+                firsts.dedup();
+                short += usize::from(firsts.len() < 3);
                 check(&rows, &what, &mut found);
             }
         }
     }
+    println!("{short} plans offer fewer than 3 different trains (not counted as a problem)");
     println!(
         "{plans} plans, {options} options in {:.1}s; slowest {} ms ({})",
         started.elapsed().as_secs_f64(),
