@@ -1101,7 +1101,7 @@ fn wire_map_view(ui: &AppWindow, app: &Shared) {
                 // search list above it: same zoom, same place on screen.
                 g.view.resize_keep_top(w, h);
                 // Keep a tapped stop in sight above the card.
-                let picked = g.picked.zip(g.stops.clone()).filter(|(i, s)| (*i as usize) < s.len()).map(|(i, s)| s.get(i).at);
+                let picked = g.picked.zip(g.stops.as_ref()).filter(|(i, s)| (*i as usize) < s.len()).map(|(i, s)| s.get(i).at);
                 if let Some(at) = picked {
                     let (_, y) = g.view.project(at);
                     if y > h - 40.0 {
