@@ -4,7 +4,7 @@
 
 /// The looks in the order Settings lists them, by the name `look.txt` keeps; app.slint
 /// numbers them the same way.
-pub const LOOKS: [&str; 7] = ["navy", "board", "mapfirst", "aurora", "bottom", "home", "old"];
+pub const LOOKS: [&str; 9] = ["navy", "board", "mapfirst", "aurora", "bottom", "home", "old", "purple", "rusty"];
 
 /// The look to open with: the one saved, else the layout tried before looks came (Map first
 /// and One home screen carry over, Tabs at the bottom too), else Network Navy, the default.
@@ -25,7 +25,7 @@ pub fn look_from(saved_look: &str, saved_layout: &str) -> usize {
 /// widget's Java code picks from its drawables (`widget_bg_<key>`, `widget_row_<key>`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct WidgetLook {
-    /// "navy", "board", "mapfirst", "aurora", "light" or "dark".
+    /// "navy", "board", "mapfirst", "aurora", "purple", "rusty", "light" or "dark".
     pub key: &'static str,
     /// The widget's background, and the card each train sits on over it (for checking that
     /// text reads; the drawables draw them).
@@ -110,6 +110,40 @@ pub fn widget_look(look: &str, night: bool) -> WidgetLook {
             button: 0xFFC7D2FE,
             footer: 0xFF9AA5E8,
             plain: 0xFF4FE3C1,
+            good: GOOD_DARK,
+            late: LATE_DARK,
+            bad: BAD_DARK,
+            caps: false,
+        },
+        // Purple Train, from the purple app icon: lavender page, deep purple ink, violet.
+        "purple" => WidgetLook {
+            key: "purple",
+            page: 0xFFF4F0FF,
+            row: 0xFFFFFFFF,
+            title: 0xFF3B1785,
+            ink: 0xFF1E0B45,
+            label: 0xFF2D1660,
+            faint: 0xFF6B5A92,
+            button: 0xFF7C3AED,
+            footer: 0xFF6B5A92,
+            plain: 0xFF7C3AED,
+            good: GOOD_LIGHT,
+            late: LATE_LIGHT,
+            bad: BAD_LIGHT,
+            caps: false,
+        },
+        // Rusty Robot, from the rusty app icon: charcoal, cream lettering and rust orange.
+        "rusty" => WidgetLook {
+            key: "rusty",
+            page: 0xFF1F1918,
+            row: 0xFF2C2321,
+            title: 0xFFF08A32,
+            ink: 0xFFF1E4C8,
+            label: 0xFFE6D7B8,
+            faint: 0xFFA8998A,
+            button: 0xFFF08A32,
+            footer: 0xFF9A8B7C,
+            plain: 0xFFF08A32,
             good: GOOD_DARK,
             late: LATE_DARK,
             bad: BAD_DARK,
@@ -236,7 +270,7 @@ mod tests {
         assert_eq!(widget_look("bottom", false).key, "light");
         assert_eq!(widget_look("home", true).key, "dark");
         assert_eq!(widget_look("old", false).key, "dark");
-        for look in ["navy", "board", "mapfirst", "aurora"] {
+        for look in ["navy", "board", "mapfirst", "aurora", "purple", "rusty"] {
             assert_eq!(widget_look(look, false), widget_look(look, true));
             assert_eq!(widget_look(look, true).key, look);
         }
@@ -250,6 +284,7 @@ mod tests {
         assert_eq!(LOOKS[look_from("", "2")], "mapfirst");
         assert_eq!(LOOKS[look_from("", "1")], "bottom");
         assert_eq!(LOOKS[look_from("", "")], "navy");
+        assert_eq!(LOOKS[look_from("rusty", "1")], "rusty");
     }
 
     #[test]

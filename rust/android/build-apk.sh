@@ -40,7 +40,37 @@ rm -rf "$W" && mkdir -p "$W/gen" "$W/classes" "$W/dex" "$W/native"
 BADGING=$("$BT/aapt2" dump badging "$APK")
 VERSION_CODE=$(printf '%s\n' "$BADGING" | sed -n "s/.*versionCode='\([0-9]*\)'.*/\1/p" | head -1)
 VERSION_NAME=$(printf '%s\n' "$BADGING" | sed -n "s/.*versionName='\([^']*\)'.*/\1/p" | head -1)
-sed -e "s/@VERSION_CODE@/${VERSION_CODE:-1}/" -e "s/@VERSION_NAME@/${VERSION_NAME:-0.1.0}/" AndroidManifest.xml.in > "$W/AndroidManifest.xml"
+# One launcher alias for each app icon in icons/icons.txt (id | name); the first is on.
+ALIASES="$W/icon-aliases.xml"
+: > "$ALIASES"
+DEFAULT_ICON=""
+grep -v '^[[:space:]]*#' icons/icons.txt | while IFS='|' read -r ID NAME; do
+  ID=$(printf '%s' "$ID" | tr -d '[:space:]')
+  [ -n "$ID" ] || continue
+  [ -f "res/mipmap-anydpi-v26/ic_mtp_$ID.xml" ] || { echo "Icon $ID has no res files: run python3 icons/make_icons.py" >&2; exit 1; }
+  if [ -s "$ALIASES" ]; then ON=false; else ON=true; fi
+  cat >> "$ALIASES" <<ALIAS
+        <activity-alias
+            android:name=".Icon_$ID"
+            android:enabled="$ON"
+            android:exported="true"
+            android:icon="@mipmap/ic_mtp_$ID"
+            android:roundIcon="@mipmap/ic_mtp_$ID"
+            android:targetActivity="android.app.NativeActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+ALIAS
+done
+DEFAULT_ICON=$(grep -v '^[[:space:]]*#' icons/icons.txt | grep '|' | head -1 | cut -d'|' -f1 | tr -d '[:space:]')
+[ -n "$DEFAULT_ICON" ] && [ -s "$ALIASES" ] || { echo "icons/icons.txt lists no icons" >&2; exit 1; }
+sed -e "s/@VERSION_CODE@/${VERSION_CODE:-1}/" -e "s/@VERSION_NAME@/${VERSION_NAME:-0.1.0}/" \
+  -e "s/@DEFAULT_ICON@/$DEFAULT_ICON/g" -e "/@ICON_ALIASES@/{
+r $ALIASES
+d
+}" AndroidManifest.xml.in > "$W/AndroidManifest.xml"
 "$BT/aapt2" compile --dir res -o "$W/res.zip"
 "$BT/aapt2" link -I "$PLATFORM" --manifest "$W/AndroidManifest.xml" --java "$W/gen" -o "$W/base.apk" "$W/res.zip"
 javac -nowarn --release 11 -encoding UTF-8 -cp "$PLATFORM" -d "$W/classes" $(find java "$W/gen" -name '*.java')

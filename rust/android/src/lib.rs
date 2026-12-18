@@ -44,6 +44,9 @@ mod tiles_store;
 mod update;
 mod widget;
 
+// APP_ICONS: the app icons' ids from icons/icons.txt (build.rs).
+include!(concat!(env!("OUT_DIR"), "/app_icons.rs"));
+
 use location::{Fix, Permission};
 use tiles_store::TileStore;
 
@@ -76,6 +79,8 @@ const LAYOUT_FILE: &str = "layout.txt";
 /// The look chosen in Settings, by its name in [LOOKS]. The home-screen widgets take its
 /// colours too (see widget.rs).
 const LOOK_FILE: &str = "look.txt";
+/// The app icon chosen in Settings, by its id in [APP_ICONS]; AppIcons.java reads it too.
+const APP_ICON_FILE: &str = "app_icon.txt";
 /// How many trains a plan shows, each with its ways to change.
 const TRAINS_SHOWN: usize = 3;
 /// Live info is refreshed this often while today's options are on screen...
@@ -271,6 +276,7 @@ pub fn run(data_dir: PathBuf, external_dir: Option<PathBuf>) -> Result<(), slint
     let current = CurrentTrip::decode(&read(CURRENT_FILE));
     let location_note = read(LOCATION_FILE);
     ui.set_look(trainplanner_core::look::look_from(&read(LOOK_FILE), &read(LAYOUT_FILE)) as i32);
+    ui.set_app_icon(app_icon_index(&read(APP_ICON_FILE)) as i32);
     if ui.get_layout() == 3 {
         ui.set_tab(5);
     }
@@ -904,6 +910,12 @@ fn line_tones(argb: u32) -> (slint::Color, slint::Color) {
     (c, ink)
 }
 
+/// Where the app icon saved as `saved` is in [APP_ICONS]; the first (the default) when none
+/// is saved or it's no longer listed.
+fn app_icon_index(saved: &str) -> usize {
+    APP_ICONS.iter().position(|id| *id == saved.trim()).unwrap_or(0)
+}
+
 /// The Settings tab.
 fn wire_settings(ui: &AppWindow, app: &Shared) {
     // The look, kept for next time.
@@ -919,6 +931,15 @@ fn wire_settings(ui: &AppWindow, app: &Shared) {
         show_home(&ui, &a);
         // Stay on Settings so the choice can be changed again straight away.
         ui.set_tab(3);
+    });
+    // The app icon: saved, then the launcher swapped to it.
+    let a = app.clone();
+    ui.on_app_icon_chosen(move |i| {
+        let Some(id) = APP_ICONS.get(i as usize) else { return };
+        let _ = std::fs::write(a.lock().unwrap().data_dir.join(APP_ICON_FILE), id);
+        if let Err(e) = widget::call_static("au.trainplanner.rust.AppIcons", "apply", None) {
+            log::warn!("app icon: {e}");
+        }
     });
     ui.on_open_key_site(|| {
         if let Err(e) = widget::open_url(KEY_SITE) {

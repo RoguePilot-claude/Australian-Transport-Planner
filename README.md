@@ -192,7 +192,14 @@ live times (a late train is moved, a cancelled one left out) and the map shows l
     one page, with Back to it from everything else, in the phone's own colours.
   - **Old look (tabs on top)**: the five tabs across the top and the options as a table,
     as the app first was.
+  - **Purple Train**: from the purple app icon. A lavender page with white cards, a violet
+    band at the top, the next train in a ring that counts down the minutes, and the tabs
+    floating at the bottom.
+  - **Rusty Robot**: from the rusty app icon. Charcoal with cream writing and rust orange,
+    the next train big at the top as on a loco's panel, and the open tab marked in orange.
   The home-screen widgets take the look's colours too (see below).
+- **App icon**: the icon on your home screen, Purple train or Rusty robot. Tap one and the
+  home screen swaps to it after a few seconds.
 - **Home and work**: the two stations or stops you travel between most, picked from the
   list as you type, then **Save**. The widget and the home screen then show home to work,
   the Trip tab gets a **Home trip** button (home to work, or the way back; tap again for
@@ -294,7 +301,8 @@ widget flips together) and ↻ to update; they also update themselves about ever
 
 The widgets take the colours of the look chosen in Settings and change with it: Network
 Navy's pale page and white cards, Departure Board's black and amber in capitals, Map First's
-white and teal, Aurora's dark gradient with see-through cards. Tabs at the bottom and One home
+white and teal, Aurora's dark gradient with see-through cards, Purple Train's lavender and
+white, Rusty Robot's charcoal with orange headings. Tabs at the bottom and One home
 screen follow the phone's light or dark colours, picked up at the widget's next update (a tap
 on ↻ does it at once); the Old look keeps the widget dark, as it first was. Android widgets
 can't change their font, so Departure Board's widget isn't in the board's typewriter font.
@@ -367,6 +375,30 @@ Run `planbench` before and after a speed change: the digest must match. The **Em
 workflow (by hand, from the Actions tab) runs the app on an Android emulator through
 `rust/android/emulator/steps.txt` and keeps the screenshots; **Planner bench** times the
 planner on the real timetable.
+
+### App icons
+
+Each app icon is a folder in `rust/android/icons/` plus one line in
+`rust/android/icons/icons.txt` (`id | Name`; the first line is the icon a new install
+starts with). To add one:
+
+1. Make two square pictures, 108 dp across (1080 × 1080 px is plenty), and put them in
+   `rust/android/icons/<id>/` (id in a–z, 0–9 and `_`):
+   - `foreground.png`: the picture and the MTP text, see-through around them. Phones show
+     only the middle two thirds (72 dp) and cut it to a circle, squircle or rounded square,
+     so keep everything that matters inside the middle 66 dp circle.
+   - `background.png`: fills the whole square, nothing see-through.
+2. Add `<id> | <Name>` to `icons.txt`.
+3. Run `python3 rust/android/icons/make_icons.py` (needs Pillow). It writes the layers at
+   every density into `rust/android/res/mipmap-*/ic_mtp_<id>_fg.png` and `_bg.png`, the
+   adaptive icon `res/mipmap-anydpi-v26/ic_mtp_<id>.xml`, and `icons/<id>/preview.png`,
+   the picture Settings shows. Commit them all.
+
+That's all: `build.rs` reads `icons.txt` for Settings > App icon, and `build-apk.sh` adds a
+launcher alias of the app named `.Icon_<id>` for each icon, the first one turned on.
+`AppIcons.java` turns on the chosen one and turns the others off. Once an icon has been in a
+build, keep its id: renaming or removing it takes the app off the home screen of anyone
+using that icon.
 
 ## Licence of the data
 

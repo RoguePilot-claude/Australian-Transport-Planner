@@ -1,0 +1,4 @@
+# The app icons Settings offers, one a line: id | name. The first is the icon a new
+# install starts with. To add one, see "App icons" in the README.
+purple | Purple train
+rusty | Rusty robot

@@ -60,6 +60,8 @@ final class WidgetLook {
                     case "board": return R.drawable.widget_pill_amber;
                     case "mapfirst": return R.drawable.widget_pill_teal;
                     case "aurora": return R.drawable.widget_pill_mint;
+                    case "purple": return R.drawable.widget_pill_violet;
+                    case "rusty": return R.drawable.widget_pill_rust;
                     default: return R.drawable.widget_pill_blue;
                 }
         }
@@ -72,6 +74,8 @@ final class WidgetLook {
             case "board": return R.drawable.widget_bg_board;
             case "mapfirst": return R.drawable.widget_bg_mapfirst;
             case "aurora": return R.drawable.widget_bg_aurora;
+            case "purple": return R.drawable.widget_bg_purple;
+            case "rusty": return R.drawable.widget_bg_rusty;
             case "light": return R.drawable.widget_bg_light;
             default: return R.drawable.widget_bg_dark;
         }
@@ -84,6 +88,8 @@ final class WidgetLook {
             case "board": return R.drawable.widget_row_board;
             case "mapfirst": return R.drawable.widget_row_mapfirst;
             case "aurora": return R.drawable.widget_row_aurora;
+            case "purple": return R.drawable.widget_row_purple;
+            case "rusty": return R.drawable.widget_row_rusty;
             case "light": return R.drawable.widget_row_light;
             default: return R.drawable.widget_row_dark;
         }

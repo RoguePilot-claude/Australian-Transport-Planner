@@ -5,6 +5,7 @@
 
 import "fonts/DejaVuSansMono.ttf";
 import "fonts/DejaVuSansMono-Bold.ttf";
+import { AppIcons } from "app_icons.slint";
 import { Button, ComboBox, LineEdit, ScrollView, ProgressIndicator, Palette, DatePickerPopup, TimePickerPopup } from "std-widgets.slint";
 
 export struct StopRow {
@@ -91,52 +92,68 @@ export struct HomeTrain {
 
 // The look picked in Settings. 0 Network Navy (the default), 1 Departure Board, 2 Map First,
 // 3 Aurora, 4 Tabs at the bottom and 5 One home screen (both in the phone's own light or
-// dark colours), 6 Old look (tabs on top, as the app first was). Every colour the screens
-// use comes from here, so the looks stay alike in how they're laid out.
+// dark colours), 6 Old look (tabs on top, as the app first was), 7 Purple Train and
+// 8 Rusty Robot (from the two app icons). Every colour the screens use comes from here, so
+// the looks stay alike in how they're laid out.
 // The home-screen widgets take their colours from the same ones (core/src/look.rs).
 export global Look {
     in-out property <int> id;
     out property <bool> legacy: id == 6;
-    out property <bool> system: id >= 4;
+    out property <bool> system: id >= 4 && id <= 6;
     out property <bool> board: id == 1;
     out property <bool> aurora: id == 3;
+    out property <bool> purple: id == 7;
+    out property <bool> rusty: id == 8;
+    // The tabs at the bottom float over the page, in a rounded bar.
+    out property <bool> float-nav: id == 3 || id == 7;
+    // The open tab marked with a solid block, as on a departure board or a loco's panel.
+    out property <bool> block-tab: id == 1 || id == 8;
     // Light or dark colours the look always uses (the rest follow the phone).
-    out property <bool> force-dark: id == 1 || id == 3;
-    out property <bool> force-light: id == 0 || id == 2;
+    out property <bool> force-dark: id == 1 || id == 3 || id == 8;
+    out property <bool> force-light: id == 0 || id == 2 || id == 7;
     // The line coloured bar under each trip, and the big next-train card at the top.
-    out property <bool> bars: id == 1 || id == 3;
-    out property <bool> hero: id == 1 || id == 3;
+    out property <bool> bars: id == 1 || id == 3 || id == 7 || id == 8;
+    out property <bool> hero: id == 1 || id == 3 || id == 7 || id == 8;
     // Capitals, as on a station's departure board.
     out property <bool> caps: id == 1;
     out property <string> font: id == 1 ? "DejaVu Sans Mono" : "";
     out property <brush> page: id == 0 ? #eef1f6 : id == 1 ? #000000 : id == 2 ? #ffffff
-        : id == 3 ? @linear-gradient(165deg, #113848 0%, #1e1b4b 55%, #0b1020 100%) : Palette.background;
+        : id == 3 ? @linear-gradient(165deg, #113848 0%, #1e1b4b 55%, #0b1020 100%)
+        : id == 7 ? @linear-gradient(170deg, #f6f1ff 0%, #ede4ff 100%)
+        : id == 8 ? @linear-gradient(170deg, #2a211f 0%, #1c1716 60%, #141010 100%) : Palette.background;
     // A solid colour near the page's, for bars drawn over it.
-    out property <brush> page-solid: id == 3 ? #171a3c : page;
+    out property <brush> page-solid: id == 3 ? #171a3c : id == 7 ? #f1eaff : id == 8 ? #1f1918 : page;
     out property <brush> surface: id == 0 ? #ffffff : id == 1 ? #141414 : id == 2 ? #f3f5f4
-        : id == 3 ? #ffffff.with-alpha(0.08) : Palette.alternate-background;
+        : id == 3 ? #ffffff.with-alpha(0.08) : id == 7 ? #ffffff : id == 8 ? #2c2321 : Palette.alternate-background;
     // A card over other things, where see-through would muddle them.
     out property <brush> sheet: id == 3 ? #1d2145 : surface;
     out property <brush> ink: id == 0 ? #13233f : id == 1 ? #f2f2f2 : id == 2 ? #1d2522
-        : id == 3 ? #eef2ff : Palette.foreground;
+        : id == 3 ? #eef2ff : id == 7 ? #1e0b45 : id == 8 ? #f1e4c8 : Palette.foreground;
     out property <brush> accent: id == 0 ? #0072ce : id == 1 ? #ffb300 : id == 2 ? #00796b
-        : id == 3 ? #4fe3c1 : Palette.accent-background;
+        : id == 3 ? #4fe3c1 : id == 7 ? #7c3aed : id == 8 ? #e8792a : Palette.accent-background;
     out property <brush> accent-ink: id == 0 ? #ffffff : id == 1 ? #000000 : id == 2 ? #ffffff
-        : id == 3 ? #062b25 : Palette.accent-foreground;
+        : id == 3 ? #062b25 : id == 7 ? #ffffff : id == 8 ? #1c1210 : Palette.accent-foreground;
     out property <brush> border: id == 0 ? #d5dbe6 : id == 1 ? #2e2e2e : id == 2 ? #dfe5e3
-        : id == 3 ? #ffffff.with-alpha(0.14) : Palette.border;
+        : id == 3 ? #ffffff.with-alpha(0.14) : id == 7 ? #ddd2fb : id == 8 ? #3d3230 : Palette.border;
     out property <brush> link: id == 6 ? #1565c0 : accent;
     // The band at the top with the app's name and the tab's title.
-    out property <brush> header-bg: id == 0 ? #13254a : id == 1 ? #000000 : id == 3 ? transparent : Palette.alternate-background;
-    out property <brush> header-ink: id == 0 ? #ffffff : id == 1 ? #ffb300 : id == 3 ? #ffffff : Palette.foreground;
-    out property <brush> header-sub: id == 0 ? #9fb3d9 : id == 1 ? #8a8a8a : id == 3 ? #a5b4fc : Palette.foreground.with-alpha(0.6);
+    out property <brush> header-bg: id == 0 ? #13254a : id == 1 ? #000000 : id == 3 ? transparent
+        : id == 7 ? @linear-gradient(120deg, #8e3cf2 0%, #5b1ccf 100%) : id == 8 ? #120e0d : Palette.alternate-background;
+    out property <brush> header-ink: id == 0 ? #ffffff : id == 1 ? #ffb300 : id == 3 ? #ffffff
+        : id == 7 ? #ffffff : id == 8 ? #f08a32 : Palette.foreground;
+    out property <brush> header-sub: id == 0 ? #9fb3d9 : id == 1 ? #8a8a8a : id == 3 ? #a5b4fc
+        : id == 7 ? #e2d2ff : id == 8 ? #b8a58a : Palette.foreground.with-alpha(0.6);
     // The tabs at the bottom.
-    out property <brush> nav-bg: id == 0 ? #ffffff : id == 1 ? #0a0a0a : id == 3 ? #1b1f3a.with-alpha(0.94) : Palette.alternate-background;
-    out property <brush> nav-ink: id == 0 ? #5b6680 : id == 1 ? #9a9a9a : id == 3 ? #c7d2fe.with-alpha(0.75) : Palette.foreground.with-alpha(0.75);
-    out property <brush> nav-active-bg: id == 0 ? #dce8f7 : id == 1 ? #ffb300 : id == 3 ? #4fe3c1.with-alpha(0.18) : id == 2 ? #cdeee8 : Palette.accent-background.with-alpha(0.22);
-    out property <brush> nav-active-ink: id == 0 ? #0b4a8f : id == 1 ? #000000 : id == 3 ? #4fe3c1 : id == 2 ? #00574d : Palette.accent-background;
-    out property <length> radius: id == 1 ? 4px : id == 3 ? 18px : id == 6 ? 12px : 14px;
-    out property <length> pill-radius: id == 1 ? 2px : 11px;
+    out property <brush> nav-bg: id == 0 ? #ffffff : id == 1 ? #0a0a0a : id == 3 ? #1b1f3a.with-alpha(0.94)
+        : id == 7 ? #ffffff : id == 8 ? #161110 : Palette.alternate-background;
+    out property <brush> nav-ink: id == 0 ? #5b6680 : id == 1 ? #9a9a9a : id == 3 ? #c7d2fe.with-alpha(0.75)
+        : id == 7 ? #6b5a92 : id == 8 ? #a8998a : Palette.foreground.with-alpha(0.75);
+    out property <brush> nav-active-bg: id == 0 ? #dce8f7 : id == 1 ? #ffb300 : id == 3 ? #4fe3c1.with-alpha(0.18) : id == 2 ? #cdeee8
+        : id == 7 ? #ede4ff : id == 8 ? #e8792a : Palette.accent-background.with-alpha(0.22);
+    out property <brush> nav-active-ink: id == 0 ? #0b4a8f : id == 1 ? #000000 : id == 3 ? #4fe3c1 : id == 2 ? #00574d
+        : id == 7 ? #5b21b6 : id == 8 ? #1c1210 : Palette.accent-background;
+    out property <length> radius: id == 1 ? 4px : id == 3 ? 18px : id == 6 ? 12px : id == 7 ? 20px : id == 8 ? 6px : 14px;
+    out property <length> pill-radius: id == 1 || id == 8 ? 2px : 11px;
 }
 
 // Colours that read well in both the light and the dark theme.
@@ -173,7 +190,7 @@ component Btn inherits HorizontalLayout {
     if !Look.legacy: Rectangle {
         min-height: 40px;
         min-width: t.preferred-width + 28px;
-        border-radius: Look.board ? 3px : 20px;
+        border-radius: Look.board ? 3px : Look.rusty ? 5px : 20px;
         background: !root.enabled ? Look.ink.with-alpha(0.06)
             : root.primary ? (ta.pressed ? Look.accent.darker(0.15) : Look.accent)
             : (ta.pressed ? Look.ink.with-alpha(0.12) : Look.surface);
@@ -324,7 +341,7 @@ component NavButton inherits Rectangle {
     callback clicked();
     horizontal-stretch: 1;
     // The Departure Board marks the open tab with a solid block.
-    if Look.board && root.active: Rectangle {
+    if Look.block-tab && root.active: Rectangle {
         x: 4px;
         y: 6px;
         width: parent.width - 8px;
@@ -341,7 +358,7 @@ component NavButton inherits Rectangle {
                 width: 56px;
                 height: 30px;
                 border-radius: 15px;
-                background: root.active && !Look.board ? Look.nav-active-bg : transparent;
+                background: root.active && !Look.block-tab ? Look.nav-active-bg : transparent;
                 Path {
                     width: 22px;
                     height: 22px;
@@ -359,7 +376,7 @@ component NavButton inherits Rectangle {
             horizontal-alignment: center;
             font-size: 11px;
             font-weight: root.active ? 700 : 500;
-            color: root.active ? (Look.board ? Look.nav-active-ink : Look.legacy || Look.system ? Look.accent : Look.nav-active-ink) : Look.nav-ink;
+            color: root.active ? (Look.block-tab ? Look.nav-active-ink : Look.legacy || Look.system ? Look.accent : Look.nav-active-ink) : Look.nav-ink;
         }
     }
     TouchArea { clicked => { root.clicked(); } }
@@ -556,19 +573,20 @@ component JourneyRow inherits VerticalLayout {
     if root.r.bus-note != "": Text { text: "Replacement bus"; font-size: 11px; font-weight: 600; color: Tone.bus; }
 }
 
-// The Departure Board's and Aurora's big card for the next train in the plan.
+// The big card for the next train in the plan, in the Departure Board, Aurora, Purple Train
+// and Rusty Robot.
 component NextTrain inherits Rectangle {
     in property <OptionRow> r;
     property <float> frac: min(max(root.r.depart-mins, 0) / 30.0, 0.999);
-    border-radius: Look.board ? 4px : 24px;
-    background: Look.board ? #0d0d0d : #ffffff.with-alpha(0.07);
-    border-width: 1px;
-    border-color: Look.board ? #ffb300 : #ffffff.with-alpha(0.16);
+    border-radius: Look.board ? 4px : Look.rusty ? 6px : 24px;
+    background: Look.board ? #0d0d0d : Look.rusty ? #2c2321 : Look.purple ? #ffffff : #ffffff.with-alpha(0.07);
+    border-width: Look.rusty ? 2px : 1px;
+    border-color: Look.board ? #ffb300 : Look.rusty ? #e8792a : Look.purple ? #ddd2fb : #ffffff.with-alpha(0.16);
     HorizontalLayout {
         padding: 16px;
         spacing: 16px;
-        // Aurora: the minutes left in a ring that empties as the train gets closer.
-        if Look.aurora: VerticalLayout {
+        // Aurora and Purple Train: the minutes left in a ring that empties as the train gets closer.
+        if Look.aurora || Look.purple: VerticalLayout {
             alignment: center;
             Rectangle {
                 width: 96px;
@@ -580,7 +598,7 @@ component NextTrain inherits Rectangle {
                     viewbox-height: 100;
                     commands: "M 50 8 A 42 42 0 1 1 49.99 8";
                     fill: transparent;
-                    stroke: #ffffff.with-alpha(0.12);
+                    stroke: Look.ink.with-alpha(0.12);
                     stroke-width: 7px;
                 }
                 if root.r.depart-mins > 0: Path {
@@ -613,17 +631,17 @@ component NextTrain inherits Rectangle {
             alignment: center;
             spacing: 4px;
             Text {
-                text: Look.board ? "NEXT TRAIN" : "Next train";
+                text: Look.board || Look.rusty ? "NEXT TRAIN" : "Next train";
                 font-size: 12px;
                 font-weight: 700;
                 letter-spacing: 1.5px;
-                color: Look.board ? #ffb300 : #a5b4fc;
+                color: Look.board ? #ffb300 : Look.rusty ? #f08a32 : Look.purple ? #7c3aed : #a5b4fc;
             }
-            if Look.board: Text {
+            if Look.board || Look.rusty: Text {
                 text: root.r.depart-mins == 0 ? "NOW" : root.r.depart-mins + " MIN";
                 font-size: 46px;
-                font-weight: 700;
-                color: #ffb300;
+                font-weight: Look.rusty ? 900 : 700;
+                color: Look.board ? #ffb300 : #f08a32;
             }
             Text {
                 text: (Look.caps ? "DEP " : "Leaves ") + (root.r.legs.length > 0 ? root.r.legs[0].depart : "") + (Look.caps ? "  ARR " : " · arrives ") + root.r.arrive;
@@ -691,6 +709,76 @@ component ModeToggle inherits Rectangle {
         color: root.on ? #ffffff : root.tone;
     }
     ta := TouchArea { clicked => { root.clicked(); } }
+}
+
+// Settings > App icon: a picture of each icon in icons/icons.txt (AppIcons is made from it by
+// build.rs), the chosen one ringed. Tapping one swaps the icon on the home screen.
+component IconChoice inherits Rectangle {
+    in-out property <int> index;
+    callback chosen(int);
+    background: Look.surface;
+    border-radius: Look.radius;
+    border-width: Look.legacy || Look.system ? 0px : 1px;
+    border-color: Look.border;
+    VerticalLayout {
+        padding: 12px;
+        spacing: 8px;
+        SectionTitle { text: "App icon"; }
+        HorizontalLayout {
+            spacing: 14px;
+            alignment: start;
+            for name[i] in AppIcons.names: Rectangle {
+                width: 76px;
+                height: tile.preferred-height;
+                accessible-role: button;
+                accessible-label: name;
+                tile := VerticalLayout {
+                    spacing: 6px;
+                    HorizontalLayout {
+                        alignment: center;
+                        Rectangle {
+                            width: 72px;
+                            height: 72px;
+                            border-radius: 36px;
+                            border-width: i == root.index ? 3px : 1px;
+                            border-color: i == root.index ? Look.accent : Look.border;
+                            Rectangle {
+                                x: 5px;
+                                y: 5px;
+                                width: 62px;
+                                height: 62px;
+                                border-radius: 31px;
+                                clip: true;
+                                Image { width: 62px; height: 62px; source: AppIcons.pictures[i]; image-fit: cover; }
+                            }
+                        }
+                    }
+                    Text {
+                        text: name;
+                        font-size: 12px;
+                        font-weight: i == root.index ? 700 : 400;
+                        horizontal-alignment: center;
+                        wrap: word-wrap;
+                        color: Look.ink;
+                    }
+                }
+                TouchArea {
+                    clicked => {
+                        if i != root.index {
+                            root.index = i;
+                            root.chosen(i);
+                        }
+                    }
+                }
+            }
+        }
+        Text {
+            text: "Your home screen can take a few seconds to show the new icon.";
+            font-size: 12px;
+            wrap: word-wrap;
+            color: Look.ink.with-alpha(0.65);
+        }
+    }
 }
 
 // The selected journey over the whole train network (grey), drawn from the timetable's
@@ -1640,6 +1728,9 @@ export component AppWindow inherits Window {
     callback open-key-site();
     callback pin-way-back();
     callback look-chosen(int);
+    // The app icon chosen in Settings, by its place in icons/icons.txt.
+    in-out property <int> app-icon;
+    callback app-icon-chosen(int);
     // Steps a setting to its next choice: 0 change options, 1 change time, 2 walking pace,
     // 3 live updates on or off.
     callback setting-choose(int, int);
@@ -1677,7 +1768,7 @@ export component AppWindow inherits Window {
     in property <string> pin-fix;
     callback pin-fix-plan(bool);
     property <length> bottom-inset: root.safe-area-insets.bottom;
-    property <length> nav-height: root.layout == 1 ? (Look.aurora ? 78px : 66px) + root.bottom-inset : 0px;
+    property <length> nav-height: root.layout == 1 ? (Look.float-nav ? 78px : 66px) + root.bottom-inset : 0px;
     // Layout 2: how tall the map is above the rest (dragged with the handle), the whole
     // screen while the Map chip is on.
     in-out property <length> split: root.height * 0.42;
@@ -1819,19 +1910,19 @@ export component AppWindow inherits Window {
             }
             if !Look.aurora && Look.system: Rectangle { y: parent.height - 1px; height: 1px; background: Look.border; }
         }
-        // Layout 1: the tabs at the bottom, in thumb's reach; Aurora's float over the page.
+        // Layout 1: the tabs at the bottom, in thumb's reach; Aurora's and Purple Train's float over the page.
         if root.layout == 1: Rectangle {
-            x: Look.aurora ? 12px : 0px;
-            width: root.width - (Look.aurora ? 24px : 0px);
-            y: root.height - root.nav-height + (Look.aurora ? 6px : 0px);
-            height: root.nav-height - (Look.aurora ? 6px + root.bottom-inset + 8px : 0px);
-            border-radius: Look.aurora ? 28px : 0px;
+            x: Look.float-nav ? 12px : 0px;
+            width: root.width - (Look.float-nav ? 24px : 0px);
+            y: root.height - root.nav-height + (Look.float-nav ? 6px : 0px);
+            height: root.nav-height - (Look.float-nav ? 6px + root.bottom-inset + 8px : 0px);
+            border-radius: Look.float-nav ? 28px : 0px;
             background: Look.nav-bg;
-            border-width: Look.aurora ? 1px : 0px;
+            border-width: Look.float-nav ? 1px : 0px;
             border-color: Look.border;
-            if !Look.aurora: Rectangle { y: 0; height: 1px; background: Look.border; }
+            if !Look.float-nav: Rectangle { y: 0; height: 1px; background: Look.border; }
             HorizontalLayout {
-                padding-bottom: Look.aurora ? 0px : root.bottom-inset;
+                padding-bottom: Look.float-nav ? 0px : root.bottom-inset;
                 padding-left: 4px;
                 padding-right: 4px;
                 NavButton { text: "Plan"; icon: Icons.plan; active: root.tab == 0; clicked => { root.tab = 0; } }
@@ -2523,9 +2614,14 @@ export component AppWindow inherits Window {
                 // How the app looks: colours and where the tabs go.
                 SettingChoice {
                     title: "Look";
-                    choices: ["Network Navy", "Departure Board", "Map First", "Aurora", "Tabs at the bottom", "One home screen", "Old look (tabs on top)"];
+                    choices: ["Network Navy", "Departure Board", "Map First", "Aurora", "Tabs at the bottom", "One home screen", "Old look (tabs on top)", "Purple Train", "Rusty Robot"];
                     index: root.look;
                     chosen(i) => { root.look-chosen(i); }
+                }
+
+                IconChoice {
+                    index <=> root.app-icon;
+                    chosen(i) => { root.app-icon-chosen(i); }
                 }
 
                 // Home and work: the trip the widget, the home screen and the Home button use.

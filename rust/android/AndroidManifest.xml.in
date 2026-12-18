@@ -26,17 +26,20 @@
 
     <application
         android:hasCode="true"
+        android:icon="@mipmap/ic_mtp_@DEFAULT_ICON@"
+        android:roundIcon="@mipmap/ic_mtp_@DEFAULT_ICON@"
         android:label="MTP">
         <activity
             android:name="android.app.NativeActivity"
             android:configChanges="orientation|keyboardHidden|screenSize"
             android:exported="true">
             <meta-data android:name="android.app.lib_name" android:value="trainplanner_android" />
-            <intent-filter>
-                <action android:name="android.intent.action.MAIN" />
-                <category android:name="android.intent.category.LAUNCHER" />
-            </intent-filter>
         </activity>
+
+        <!-- The launcher icons: one alias of the app for each icon in icons/icons.txt, named
+             .Icon_<id>, each with its own icon. Only one is turned on at a time; Settings >
+             App icon swaps them (AppIcons.java). build-apk.sh writes them here. -->
+@ICON_ALIASES@
 
         <receiver
             android:name=".NextTrainWidget"
