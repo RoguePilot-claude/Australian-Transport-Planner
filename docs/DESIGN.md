@@ -52,6 +52,12 @@ Planner::compare / Planner::via ──► Slint screen, map, widget
   trains only). A lock stops the app and the job writing at the same time; the cache is
   written to a temporary file and renamed. The app notices the new file within 30 seconds
   and loads it. `freshness.rs` decides when to update and what to warn.
+- **New app builds**: the release workflow sets `TRAINPLANNER_BUILD` to its run number
+  (also the `build-N` tag), baked in with `option_env!`. `appcheck.rs` asks GitHub's
+  releases API at most every 20 hours on launch (and on Check now), and
+  `core/src/appupdate.rs` picks the highest non-draft `build-N` with an APK on github.com,
+  keeps what it saw in `update_check.txt` (when, which build, its links, and a build put
+  off with Not now), and words the notice. Download opens the APK link in the browser.
 - **Per-day timetable**: platforms are grouped under their parent station so "Flinders
   Street" is one place. Trams and buses add a lot of connections; the router stays fast
   because it is one pass over them.
@@ -193,8 +199,8 @@ row identical to the fastest trip is kept and flagged so you still see it.
   Tiles are fetched one at a time by a background thread, kept on disk for at least 7 days
   with ETag checks, and a missing tile is drawn from a zoomed part of an ancestor tile.
 - Saved and Settings tabs. Settings holds the timetable (Update now, Import zip,
-  weekly update on or off, which kinds of transport to plan with), the live API key and
-  the planning choices.
+  weekly update on or off, which kinds of transport to plan with), the app's build and
+  update check, the live API key and the planning choices.
 
 ## Settings and secrets
 

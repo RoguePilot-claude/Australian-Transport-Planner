@@ -1280,6 +1280,28 @@ component StationField inherits VerticalLayout {
     }
 }
 
+// A newer build of the app is out: what it is, "Download" and "Not now".
+component AppUpdateNotice inherits Rectangle {
+    in property <string> text;
+    callback get();
+    callback later();
+    border-radius: 8px;
+    background: Look.accent.with-alpha(0.12);
+    border-width: 1px;
+    border-color: Look.accent;
+    VerticalLayout {
+        padding: 12px;
+        spacing: 8px;
+        Text { text: root.text; wrap: word-wrap; font-size: 13px; color: Look.ink; }
+        HorizontalLayout {
+            alignment: start;
+            spacing: 8px;
+            Btn { text: "Download"; primary: true; clicked => { root.get(); } }
+            Btn { text: "Not now"; clicked => { root.later(); } }
+        }
+    }
+}
+
 export component AppWindow inherits Window {
     title: "Melbourne train planner";
     preferred-width: 420px;
@@ -1388,6 +1410,17 @@ export component AppWindow inherits Window {
     in-out property <int> pick-target;
     in-out property <int> street-map-index;
     in-out property <int> car-park-index;
+    // A newer build of the app: the notice on the Trip tab ("" for none), the line under
+    // Settings > App, whether "Check now" is running, and whether to check by itself.
+    in property <string> app-update-notice;
+    in property <string> app-update-status;
+    in property <bool> app-update-checking;
+    // A newer build was found, even if its notice was put off.
+    in property <bool> app-update-newer;
+    in-out property <int> app-update-check-index;
+    callback app-update-get();
+    callback app-update-later();
+    callback app-update-check();
     in-out property <int> way-back-index;
     // 0 = Trip (plan and options), 1 = Map, 2 = Saved trips, 3 = Settings, 4 = Current trip,
     // 5 = the home screen (layout 3).
@@ -1782,6 +1815,11 @@ export component AppWindow inherits Window {
                             Btn { text: "Open Settings"; clicked => { root.tab = 3; } }
                         }
                     }
+                }
+                if root.app-update-notice != "": AppUpdateNotice {
+                    text: root.app-update-notice;
+                    get => { root.app-update-get(); }
+                    later => { root.app-update-later(); }
                 }
                 if root.busy != "": VerticalLayout {
                     spacing: 4px;
@@ -2437,6 +2475,35 @@ export component AppWindow inherits Window {
                     index <=> root.auto-update-index;
                     chosen(i) => { root.setting-choose(6, i); }
                 }
+                // The app itself: which build this is, and looking for a newer one on GitHub.
+                Card {
+                    VerticalLayout {
+                        padding: 12px;
+                        spacing: 8px;
+                        SectionTitle { text: "App"; }
+                        Text { text: root.app-update-status; font-size: 12px; wrap: word-wrap; color: Look.ink.with-alpha(0.75); }
+                        HorizontalLayout {
+                            spacing: 8px;
+                            alignment: start;
+                            Btn {
+                                text: root.app-update-checking ? "Checking…" : "Check now";
+                                enabled: !root.app-update-checking;
+                                clicked => { root.app-update-check(); }
+                            }
+                            if root.app-update-newer: Btn {
+                                text: "Download";
+                                primary: true;
+                                clicked => { root.app-update-get(); }
+                            }
+                        }
+                    }
+                }
+                SettingChoice {
+                    title: "Look for new app builds";
+                    choices: ["Daily, when the app opens", "Only when I tap Check now"];
+                    index <=> root.app-update-check-index;
+                    chosen(i) => { root.setting-choose(10, i); }
+                }
                 SettingChoice {
                     title: "Plan with";
                     choices: root.modes-choices;
@@ -2638,6 +2705,11 @@ export component AppWindow inherits Window {
                 spacing: 12px;
                 alignment: start;
                 if root.timetable-warning != "": Text { text: root.timetable-warning; wrap: word-wrap; font-size: 13px; color: Tone.warn; }
+                if root.app-update-notice != "": AppUpdateNotice {
+                    text: root.app-update-notice;
+                    get => { root.app-update-get(); }
+                    later => { root.app-update-later(); }
+                }
                 if root.has-pin && root.pin-broken != "": BrokenTrip {
                     what: root.pin-broken;
                     fix: root.pin-fix;

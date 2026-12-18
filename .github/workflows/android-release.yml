@@ -66,6 +66,10 @@ jobs:
         run: cargo test --manifest-path rust/Cargo.toml -p trainplanner-core
 
       - name: Build the app (arm64)
+        env:
+          # The app's own build number, matching the build-N tag below, so it can tell when a
+          # newer test build is out.
+          TRAINPLANNER_BUILD: ${{ github.run_number }}
         run: |
           export CARGO_APK_RELEASE_KEYSTORE="$ANDROID_KEYSTORE"
           export CARGO_APK_RELEASE_KEYSTORE_PASSWORD="$ANDROID_KEYSTORE_PASSWORD"
@@ -92,5 +96,8 @@ jobs:
 
           The app fetches the timetable by itself on Wi-Fi (about 300 MB, streamed), and again about
           weekly. To fetch it now, open Settings and tap **Update now**.
+
+          This is build ${{ github.run_number }}. The app looks here about once a day for a newer build
+          and offers to download it (Settings > App > **Check now** to look straight away).
           EOF
           gh release create "$TAG" out/*.apk --target "$GITHUB_SHA" --title "$TITLE" --notes-file notes.md $PRE

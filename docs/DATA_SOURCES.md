@@ -89,6 +89,12 @@ Metro Tunnel. Upfield trains run through the City Loop. So the real choices are:
 The app works all of these out from the timetable and shows them side by side. Which one
 wins changes through the day with the loop direction and how the trains line up.
 
+## New app builds
+
+- GitHub's REST API, no account: `https://api.github.com/repos/RoguePilot-claude/Melbourne-train-planner/releases?per_page=30`.
+  Unauthenticated calls are limited to 60 an hour per address; the app asks at most about
+  once a day. Only links on github.com (and GitHub's download host) are opened.
+
 ## Things not yet confirmed
 
 - Checked against the 4 Dec 2026 feed: `transfers.txt` in the metro train zip has only

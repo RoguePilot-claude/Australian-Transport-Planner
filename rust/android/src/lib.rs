@@ -37,6 +37,7 @@ use std::collections::HashSet;
 
 slint::include_modules!();
 
+mod appcheck;
 mod location;
 mod tiles_store;
 mod update;
@@ -420,6 +421,7 @@ pub fn run(data_dir: PathBuf, external_dir: Option<PathBuf>) -> Result<(), slint
     wire_when(&ui, &app);
     wire_plans(&ui, &app);
     wire_settings(&ui, &app);
+    appcheck::start(&ui, &app);
     wire_options(&ui, &app);
     wire_map_view(&ui, &app);
     wire_map_search(&ui, &app);
@@ -978,6 +980,7 @@ fn wire_settings(ui: &AppWindow, app: &Shared) {
                 7 => s.street_map = index == 0,
                 8 => s.car_park_alerts = index == 0,
                 9 => s.way_back_from = WAY_BACK_CHOICES.get(index.max(0) as usize).copied().unwrap_or(0),
+                10 => s.app_update_check = index == 0,
                 _ => s.auto_update = index == 0,
             }
             g.session.set_settings(s);
@@ -991,6 +994,9 @@ fn wire_settings(ui: &AppWindow, app: &Shared) {
             }
         }
         show_settings(&ui, &s);
+        if which == 10 && s.app_update_check {
+            appcheck::check(&ui, a.lock().unwrap().data_dir.clone(), false);
+        }
         if which == 7 {
             draw_map(&ui, &a);
         }
@@ -1517,6 +1523,7 @@ fn show_settings(ui: &AppWindow, s: &Settings) {
     ui.set_auto_update_index(if s.auto_update { 0 } else { 1 });
     ui.set_street_map_index(if s.street_map { 0 } else { 1 });
     ui.set_car_park_index(if s.car_park_alerts { 0 } else { 1 });
+    ui.set_app_update_check_index(if s.app_update_check { 0 } else { 1 });
     ui.set_way_back_index(WAY_BACK_CHOICES.iter().position(|&h| h == s.way_back_from).unwrap_or(0) as i32);
     ui.set_options_note(
         format!(

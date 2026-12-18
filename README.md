@@ -12,7 +12,8 @@ other get a walk too, estimated from the distance plus two minutes for the platf
 the timetable gives none. Nothing is set up for one trip: set your own **Home and work** in
 Settings and any pair gets the same compared changes, walks, platforms, widget and alerts.
 
-Status (18 Dec 2026): test build 54 is the latest, from `main`. The core has 108 unit tests,
+Status (19 Dec 2026): test build 55 is the latest, from `main`, and the first that checks
+GitHub for newer builds by itself. The core has 113 unit tests,
 the router matches a brute-force reference on 16,000 random trips (`routercheck`), and
 `planaudit` checks the app's plans on the real timetable for detours and repeated trips.
 Builds 50 to 54 (the looks, the three widget sizes, the compact train card and the planner
@@ -55,6 +56,16 @@ Actions tab with **Run workflow**, or push a tag such as `v0.2.0` (a tag with a 
 (N is the workflow's run number), which is how every build so far has been released. Changes
 go to `main` once `cargo test` passes and a test build follows; a change to the README or
 docs alone needs no new build.
+
+The workflow bakes N into the app (`TRAINPLANNER_BUILD`), and the app reads this
+repository's releases from GitHub's API (no sign-in) about once a day when it opens. When a
+higher `build-N` with an APK is out, the Trip tab (and the home screen in **One home
+screen**) shows "Test build N is out" with **Download**, which opens the APK in the phone's
+browser to install over this one, and **Not now**, which hides that build's notice.
+Settings > **App** says which build this is, has **Check now**, and **Look for new app
+builds** turns the daily check off. Offline, the check fails quietly and tries again next
+time. A build made by hand has no number and is never told about one. See
+`rust/core/src/appupdate.rs` and `rust/android/src/appcheck.rs`.
 
 Builds are signed with a test key kept in the repository secrets `ANDROID_KEYSTORE_B64`
 (the PKCS12 keystore, base64) and `ANDROID_KEYSTORE_PASSWORD`, so each new build installs
@@ -186,6 +197,9 @@ live times (a late train is moved, a cancelled one left out) and the map shows l
   the other way), and the app opens on that trip. **Clear** takes them off.
 - **Timetable**: what's saved and until when, **Update now**, **Import zip**, **Update the
   timetable** (weekly by itself, or only when you tap) and **Plan with**.
+- **App**: which test build this is and what the last check found, **Check now**, and
+  **Download** when a newer build is out. **Look for new app builds**: daily when the app
+  opens, or only when you tap Check now.
 - **Live delays**: the API key.
 - **Home trip and widget go the way back from**: never, or from 11:00 to 15:00. From that
   hour home and work, the widget's trip, and the Trip tab when it opens on it, go the other

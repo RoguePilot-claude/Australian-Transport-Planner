@@ -1,6 +1,9 @@
 fn main() {
     let config = slint_build::CompilerConfiguration::new().with_style("material".into());
     slint_build::compile_with_config("ui/app.slint", config).expect("Slint build failed");
+    // The release workflow sets this to the run number, which is also the release's build-N,
+    // so the app can tell when a newer build is out (src/appcheck.rs).
+    println!("cargo:rerun-if-env-changed=TRAINPLANNER_BUILD");
 
     // Slint's Android backend draws with Skia, compiled C++ that expects the NDK's shared
     // C++ runtime. Link it so the library declares the dependency; build-apk.sh puts
