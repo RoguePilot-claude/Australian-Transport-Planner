@@ -57,6 +57,8 @@ grep -v '^[[:space:]]*#' icons/icons.txt | while IFS='|' read -r ID NAME; do
             android:icon="@mipmap/ic_mtp_$ID"
             android:roundIcon="@mipmap/ic_mtp_$ID"
             android:targetActivity="android.app.NativeActivity">
+            <!-- NativeActivity reads the library's name from the component it was started as. -->
+            <meta-data android:name="android.app.lib_name" android:value="trainplanner_android" />
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
