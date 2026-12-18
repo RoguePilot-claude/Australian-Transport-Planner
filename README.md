@@ -12,9 +12,12 @@ other get a walk too, estimated from the distance plus two minutes for the platf
 the timetable gives none. Nothing is set up for one trip: set your own **Home and work** in
 Settings and any pair gets the same compared changes, walks, platforms, widget and alerts.
 
-Status (13 Dec 2026): builds and runs. The core has 69 unit tests, and the router matches a
-brute-force reference on 16,000 random trips. Trams and buses are new in build 12 and have
-not yet been checked against the real timetable.
+Status (18 Dec 2026): test build 54 is the latest, from `main`. The core has 108 unit tests,
+the router matches a brute-force reference on 16,000 random trips (`routercheck`), and
+`planaudit` checks the app's plans on the real timetable for detours and repeated trips.
+Builds 50 to 54 (the looks, the three widget sizes, the compact train card and the planner
+fixes) have run on the emulator but not yet on a real phone, and the new widgets haven't
+been seen on a home screen. Trams and buses have not been checked as closely as trains.
 
 The app was first written in Kotlin. That version was removed in build 12; its last state is
 kept on the `kotlin-final` branch.
@@ -24,12 +27,21 @@ kept on the `kotlin-final` branch.
 
 ```
 rust/core/     GTFS reader, timetable builder, Connection Scan router, planner,
-               app session, timetable age, widget text and colours (+ tests)
-rust/cli/      desktop check against the real timetable
-rust/android/  Android app: Slint UI in Rust, plus small Java classes for the
-               home-screen widgets and the weekly timetable update
+               app session, live feed, stop names and ids, looks' colours,
+               timetable age, widget text (+ tests)
+rust/core/examples/  planbench (speed), planaudit (plans that make no sense),
+               routercheck (router against a brute-force search)
+rust/cli/      desktop check against the real timetable (`--bench` times it)
+rust/android/  Android app: Slint UI in Rust (ui/app.slint, src/lib.rs), plus small
+               Java classes for the three home-screen widgets, pinned-trip alerts
+               and the weekly timetable update; emulator/ holds the emulator steps
+.github/workflows/  android-release (tests, APK, release), emulator-test, bench
 docs/          data sources and design notes
 ```
+
+Key files, all under `rust/core/src/`: `router.rs` (Connection Scan), `planner.rs` (ways to
+change, leave-after and arrive-by), `session.rs` (what each screen shows), `live.rs` (GTFS
+Realtime), `look.rs` (the looks' colours), `names.rs` (stop ids and names).
 
 ## 1. Get the app on your phone
 
@@ -38,6 +50,11 @@ builds the app for 64-bit ARM phones and publishes it as a GitHub release. Start
 Actions tab with **Run workflow**, or push a tag such as `v0.2.0` (a tag with a dash, like
 `v0.2.0-test1`, makes a pre-release). On the phone, open the release page, download
 **TrainPlanner-Rust-arm64.apk** and open it. It installs as "Trains (Rust)".
+
+**Run workflow** on `main` publishes a pre-release called "Test build N", tagged `build-N`
+(N is the workflow's run number), which is how every build so far has been released. Changes
+go to `main` once `cargo test` passes and a test build follows; a change to the README or
+docs alone needs no new build.
 
 Builds are signed with a test key kept in the repository secrets `ANDROID_KEYSTORE_B64`
 (the PKCS12 keystore, base64) and `ANDROID_KEYSTORE_PASSWORD`, so each new build installs
@@ -78,8 +95,8 @@ day the timetable covers with **Pick a date**, and press **Plan**. It shows the 
 quickest way to change on top and a line under it, "N other ways to change on this train",
 that opens every other place to change from that train that gets you there within 30 minutes
 of the fastest (Caulfield onto a Frankston train, the Metro Tunnel walks, Flinders Street
-and so on), quickest first. The table
-shows arrive, total, changes, wait and walk for each option. Tap an option's row and its
+and so on), quickest first. Each option shows when it leaves and arrives, how long it
+takes, its changes, waits and walks (as cards in most looks, as a table in the Old look). Tap an option's row and its
 details open right under it (the top one is open after planning): a compact timeline with
 each station and time, the platform to board and get off at, and an "N stops · M min" line
 on each train, tram or bus that opens every stop on the way with its time (stops already
@@ -87,6 +104,23 @@ passed are dimmed). The **Map** tab shows the selected option full size.
 
 With **Arrive by** it finds, for each place to change, the latest trip that still gets you
 there by that time, latest leaving first.
+
+- **Each trip shows once**: the walk to the first ride starts as late as it can, and options
+  that ride the same trains are merged, so one bus no longer shows three times a minute
+  apart. Planning keeps going until it has three different trains to show.
+- **No detours**: a trip that walks twice in a row or comes back to a station it has already
+  been at (such as North Melbourne, walk to Arden and straight back) is dropped. A trip's
+  name lists every change it makes ("Change at Town Hall, walk to Flinders Street, then
+  change at North Melbourne"); a walk between two stops with the same name, as on each side
+  of a road, says "the other stop".
+- **Stops by id**: saved trips, home and work, and recent stops keep each stop's timetable id
+  beside its name, so a stop is never swapped for another with the same name. Stops that
+  share a name with one more than 400 m away show their suburb.
+- **Addresses and the nearest stop**: typing three letters or more in From or To adds
+  "Search addresses for ..." (OpenStreetMap's Nominatim, only when tapped), which lists the
+  stops near that address. **Nearest** beside From and To opens the stop nearest the phone.
+  Stops offered near a place always include the nearest train station, and the nearest tram
+  stop unless it is more than 2 km away.
 
 - **Trams and buses**: legs are marked TRAM or BUS. Walks between a station and a stop
   nearby (up to 400 m) are added automatically. Change options are offered at train
@@ -168,8 +202,9 @@ live times (a late train is moved, a cancelled one left out) and the map shows l
 
 ### Map
 
-Drag to move and pinch (or double-tap) to zoom, or use the +, − and Trip buttons (Trip fits the whole trip in). **Train** centres on your
-train while live info shows it, and **Me** on where you are. Only a
+Drag to move and pinch (or double-tap) to zoom, or use the +, − and Trip buttons (Trip fits the whole trip in). **Train** centres on the
+train you're on or boarding next while live info shows it, and follows it; **Me** centres on
+where you are. Only a
 single quick tap picks a stop: drags, pinches and double-taps never do, and opening a stop's
 card keeps the map where it was. Trains
 follow the real track; trams and buses are drawn stop to stop.
@@ -188,7 +223,15 @@ follow the real track; trams and buses are drawn stop to stop.
 - **Live trains:** with live info on, your train and others on your lines show on today's
   map, the pinned trip's included. Their positions are asked for every 20 seconds while the
   map shows them; the feed gives where a train was when it last reported, so the note under
-  the map says how old your train's position is once it's 20 seconds or more.
+  the map says how old your train's position is once it's 20 seconds or more. Trains glide
+  between updates and are drawn as triangles (trams squares, buses pentagons) pointing the
+  way they're heading.
+- **Train card:** tap a train for a compact card, only as tall as it needs: its line in the
+  line's colour, where it's going, how late it is, where and when it ends and how many stops
+  are left, its cars (the label the positions feed gives) and how fresh its position is, and
+  its next stops with their platforms. The map keeps the tapped train in the middle of the
+  space the card leaves and follows it until you drag the map. The live feed doesn't give a
+  run number or the type of train, so the card can't show them.
 - **Zoom:** in as close as about 0.2 m per pixel (street level); fitting a trip stops at
   3 m per pixel.
 - **Search:** finds stops by name as you type (offline). With the street map on, **Search
@@ -259,7 +302,8 @@ cd rust
 cargo test
 cargo run --release -p trainplanner-cli -- ~/Downloads/gtfs.zip Westall Upfield 08:00 2026-12-14
 ```
-It prints one block per way of making the trip, quickest first. `--via
+It prints one block per way of making the trip, quickest first. `--bench` times the
+planner instead. `--via
 'Caulfield:Frankston;Flinders Street'` pins your own changes (`Station:Line` boards that
 line, `A>B` walks from A to B), and `--links my_links.txt` uses your own walking times. Add
 `--save-cache feed.cache` once, then pass `feed.cache` instead of the zip.
@@ -280,6 +324,17 @@ cargo-apk can't add Java code, so `build-apk.sh` rebuilds the APK around cargo-a
 libraries with the SDK's aapt2, javac, d8, zipalign and apksigner, adding the widget and the
 timetable job from `rust/android/java/`. It signs with `~/.android/debug.keystore` unless
 `CARGO_APK_RELEASE_KEYSTORE` is set.
+
+Checks on the real timetable (give the zip or a saved `feed.cache`):
+```
+cargo run --release -p trainplanner-core --example planbench -- feed.cache     # planner speed + a digest of every result
+cargo run --release -p trainplanner-core --example planaudit -- feed.cache     # detours, double walks, repeated trips
+cargo run --release -p trainplanner-core --example routercheck -- gtfs.zip 2026-12-14 2026-12-20
+```
+Run `planbench` before and after a speed change: the digest must match. The **Emulator test**
+workflow (by hand, from the Actions tab) runs the app on an Android emulator through
+`rust/android/emulator/steps.txt` and keeps the screenshots; **Planner bench** times the
+planner on the real timetable.
 
 ## Licence of the data
 
