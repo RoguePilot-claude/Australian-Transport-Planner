@@ -62,8 +62,8 @@ jobs:
           mkdir -p "$RUNNER_TEMP/osm" "$RUNNER_TEMP/gtfs"
           cd "$RUNNER_TEMP/osm"
           if [ ! -s "$RUNNER_TEMP/cut/melbourne.osm.pbf" ]; then
-            curl -sSfL --retry 3 --max-time 2400 -o australia.osm.pbf https://download.geofabrik.de/australia-oceania/australia-latest.osm.pbf &
-            curl -sSfL --retry 3 --max-time 2400 -o new-zealand.osm.pbf https://download.geofabrik.de/australia-oceania/new-zealand-latest.osm.pbf &
+            curl -sSfL --retry 6 --retry-delay 60 --retry-connrefused --max-time 3000 -o australia.osm.pbf https://download.geofabrik.de/australia-oceania/australia-latest.osm.pbf &
+            curl -sSfL --retry 6 --retry-delay 60 --retry-connrefused --max-time 3000 -o new-zealand.osm.pbf https://download.geofabrik.de/australia-oceania/new-zealand-latest.osm.pbf &
           fi
           cd "$RUNNER_TEMP/gtfs"
           curl -sSfL --retry 2 --max-time 600 -o melbourne.zip "$VIC_GTFS_URL" &
