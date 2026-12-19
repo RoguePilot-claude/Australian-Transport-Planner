@@ -123,6 +123,14 @@ fn walk_flags(tags: &HashMap<&str, &str>) -> Option<u8> {
         return None;
     }
     let highway = get("highway");
+    // Driveways and farm tracks: nobody walks to a stop along them, and there are hundreds of
+    // thousands (a third of Melbourne's map was driveways and tracks).
+    if get("service") == "driveway" && !foot_yes {
+        return None;
+    }
+    if matches!(highway, "track" | "bridleway") && !foot_yes {
+        return None;
+    }
     let platform = get("railway") == "platform" || get("public_transport") == "platform";
     let ok = match highway {
         "footway" | "path" | "pedestrian" | "steps" | "living_street" | "residential" | "service" | "unclassified" | "tertiary"
@@ -431,6 +439,10 @@ mod tests {
         assert_eq!(walk_flags(&t(&[("highway", "trunk")])), None);
         assert_eq!(walk_flags(&t(&[("highway", "trunk"), ("sidewalk", "both")])), Some(0));
         assert_eq!(walk_flags(&t(&[("railway", "platform")])), Some(0));
+        assert_eq!(walk_flags(&t(&[("highway", "service"), ("service", "driveway")])), None);
+        assert_eq!(walk_flags(&t(&[("highway", "service"), ("service", "parking_aisle")])), Some(0));
+        assert_eq!(walk_flags(&t(&[("highway", "track")])), None);
+        assert_eq!(walk_flags(&t(&[("highway", "track"), ("foot", "designated")])), Some(0));
         assert_eq!(walk_flags(&t(&[("highway", "path"), ("incline", "-12%")])), Some(streets::STEEP));
     }
 
