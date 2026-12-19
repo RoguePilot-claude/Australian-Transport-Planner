@@ -158,6 +158,16 @@ pub fn call(class: &str, method: &str, arg: Arg) -> Result<String, String> {
         ("AppIcons", "apply") => on_main(apply_icon).map(ok),
         ("Accessibility", "fontScale") => Ok(main_only(font_scale).unwrap_or_else(|_| "1".into())),
         ("Accessibility", "nightMode") => main_only(|mtm| Ok(if night(mtm) { "1" } else { "0" }.to_string())),
+        // The riding screen keeps the screen on: no dimming or locking while it's open.
+        ("SystemBars", "keepOn") => {
+            let on = text() == "1";
+            on_main(move |mtm| {
+                if let Some(a) = app(mtm) {
+                    let _: () = unsafe { msg_send![&*a, setIdleTimerDisabled: on] };
+                }
+            })
+            .map(ok)
+        }
         ("SystemBars", "setIcons") => {
             let light = text().starts_with('l');
             on_main(move |mtm| status_bar(mtm, light)).map(ok)

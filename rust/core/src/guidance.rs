@@ -33,6 +33,21 @@ pub enum Turn {
 }
 
 impl Turn {
+    /// A number for the riding screen's arrow: 0 straight on, 1 bear left, 2 left, 3 sharp
+    /// left, 4 bear right, 5 right, 6 sharp right, 7 turn back.
+    pub fn code(self) -> i32 {
+        match self {
+            Turn::Straight => 0,
+            Turn::SlightLeft => 1,
+            Turn::Left => 2,
+            Turn::SharpLeft => 3,
+            Turn::SlightRight => 4,
+            Turn::Right => 5,
+            Turn::SharpRight => 6,
+            Turn::UTurn => 7,
+        }
+    }
+
     /// From the change of heading, degrees, positive to the right.
     fn from_angle(a: f64) -> Turn {
         let m = a.abs();
@@ -526,6 +541,32 @@ pub struct Update {
     pub arrived: bool,
 }
 
+/// What the riding screen shows: the next thing to do, where you are and what's left.
+#[derive(Clone, Debug, PartialEq)]
+pub struct NavView {
+    /// The next turn (None at the end).
+    pub turn: Option<Turn>,
+    /// A road to cross first, at the next thing.
+    pub cross: bool,
+    /// Getting off to walk at the next thing.
+    pub walk: bool,
+    /// The words for it, without the distance: "Cross Main Road at the lights, then turn left
+    /// onto Quiet Street".
+    pub text: String,
+    /// Metres to it (to the end when no turn is left).
+    pub to_next_m: f64,
+    /// The way you're on.
+    pub street: String,
+    /// Metres of the ride left.
+    pub left_m: f64,
+    /// Range the rest takes with a motor, metres.
+    pub range_left_m: f64,
+    /// Which way the route goes here, degrees clockwise from north.
+    pub heading: f64,
+    /// Where you are on the route.
+    pub at: LatLon,
+}
+
 /// Follows a ride along a [Guide].
 #[derive(Clone, Debug)]
 pub struct Navigator {
@@ -567,6 +608,30 @@ impl Navigator {
             self.far[i] = true;
         }
         out
+    }
+
+    /// What the riding screen shows now.
+    pub fn view(&self) -> NavView {
+        let g = &self.guide;
+        let total = g.total_m();
+        let left = (total - self.progress).max(0.0);
+        let at = point_at(&g.points, &g.cum, self.progress);
+        let ahead = point_at(&g.points, &g.cum, (self.progress + 20.0).min(total));
+        let heading = if geo::metres(at, ahead) > 1.0 { bearing(at, ahead) } else { g.heading };
+        let passed = g.maneuvers.iter().rfind(|m| m.along_m <= self.progress + 3.0);
+        let street = match passed {
+            Some(m) => Guide::way_words(&m.onto, m.onto_part),
+            None => Guide::way_words(&g.first_name, g.first_part),
+        };
+        let (turn, cross, walk, text, to_next_m) = match self.next() {
+            Some((i, d)) => {
+                let m = &g.maneuvers[i];
+                (Some(m.turn), m.cross.is_some(), m.walk_from_here.is_some(), g.words(m, None).trim_end_matches('.').to_string(), d)
+            }
+            None => (None, false, false, g.end_text.trim_end_matches('.').to_string(), left),
+        };
+        let range_left_m = if total > 0.0 { g.range_m * left / total } else { 0.0 };
+        NavView { turn, cross, walk, text, to_next_m, street, left_m: left, range_left_m, heading, at }
     }
 
     fn banner(&self) -> String {
@@ -732,6 +797,29 @@ mod tests {
         assert_eq!(g.words(m, None), "Cross Main Road at the lights, then turn left onto Quiet Street.");
         assert_eq!(g.words(m, Some(212.0)), "In 200 metres, cross Main Road at the lights, then turn left onto Quiet Street.");
         assert!(g.start_words(None).starts_with("Head north on Merri Creek Trail. The ride is 600 metres"), "{}", g.start_words(None));
+    }
+
+    #[test]
+    fn the_riding_screen_shows_the_next_thing_and_whats_left() {
+        let (g, _) = guide();
+        let total = g.total_m();
+        let mut nav = Navigator::new(g);
+        nav.start(None);
+        let v = nav.view();
+        assert_eq!(v.turn, Some(Turn::Left));
+        assert!(v.cross);
+        assert_eq!(v.street, "Merri Creek Trail");
+        assert!(v.text.starts_with("Cross Main Road at the lights, then turn left"), "{}", v.text);
+        assert!((v.to_next_m - 330.0).abs() < 5.0, "{}", v.to_next_m);
+        assert!((v.heading - 0.0).abs() < 5.0 || (v.heading - 360.0).abs() < 5.0, "north: {}", v.heading);
+        // Past the turn: on Quiet Street, heading west, the end next.
+        let p = point_at(&nav.guide.points, &nav.guide.cum, 400.0);
+        nav.update(&Fix { at: p, accuracy_m: 5.0, speed_m_s: Some(5.0) });
+        let v = nav.view();
+        assert_eq!(v.street, "Quiet Street");
+        assert_eq!(v.turn, None);
+        assert!((v.left_m - (total - 400.0)).abs() < 10.0, "{}", v.left_m);
+        assert!((v.heading - 270.0).abs() < 5.0, "west: {}", v.heading);
     }
 
     #[test]

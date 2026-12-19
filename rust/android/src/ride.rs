@@ -12,11 +12,12 @@
 //! When you leave the route, it plans again from where you are, with the same kind of
 //! route, at most every 15 seconds.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use trainplanner_core::bikes::{BikeMap, BikeRoute};
 use trainplanner_core::geo;
-use trainplanner_core::guidance::{Fix, Guide, Navigator};
+use trainplanner_core::guidance::{Fix, Guide, NavView, Navigator};
 use trainplanner_core::map::LatLon;
 use trainplanner_core::streets::Streets;
 
@@ -37,6 +38,59 @@ struct Ride {
     /// Said but not yet handed to the speech (the start, before the first fix).
     pending: Vec<String>,
     done: bool,
+    /// The train part, for the riding screen: "Train from Clayton at 8:10, platform 2".
+    train: String,
+    /// Off the route and planning a new way, until back on one.
+    rerouting: bool,
+    /// The last position and when it came, and the speed worked out, m/s.
+    last: Option<(LatLon, Instant)>,
+    speed: Option<f64>,
+}
+
+/// What the riding screen shows.
+#[derive(Clone, Debug, Default)]
+pub struct Screen {
+    pub view: Option<NavView>,
+    /// Speed now, m/s, once known.
+    pub speed: Option<f64>,
+    /// Seconds of riding left, at the speed you're going (or the route's).
+    pub seconds_left: Option<f64>,
+    pub rerouting: bool,
+    /// On the train, between the two parts of a ride.
+    pub waiting: bool,
+    pub train: String,
+    pub motor: bool,
+}
+
+/// Spoken directions muted from the riding screen (the screen still shows them).
+static MUTED: AtomicBool = AtomicBool::new(false);
+
+pub fn set_muted(on: bool) {
+    MUTED.store(on, Ordering::Relaxed);
+}
+
+pub fn muted() -> bool {
+    MUTED.load(Ordering::Relaxed)
+}
+
+/// The riding screen's state now.
+pub fn screen() -> Screen {
+    let g = lock();
+    let Some(r) = g.as_ref() else { return Screen::default() };
+    let part = &r.parts[r.current.min(r.parts.len() - 1)];
+    let view = r.nav.as_ref().map(|n| n.view());
+    // The route's own speed, or yours once you're moving.
+    let planned = if part.route.seconds > 0.0 { part.route.metres / part.route.seconds } else { 4.0 };
+    let pace = r.speed.filter(|v| *v > 1.5).unwrap_or(planned);
+    Screen {
+        seconds_left: view.as_ref().map(|v| v.left_m / pace),
+        view,
+        speed: r.speed,
+        rerouting: r.rerouting,
+        waiting: r.nav.is_none() && !r.done,
+        train: r.train.clone(),
+        motor: part.route.rider.vehicle.motor(),
+    }
 }
 
 static RIDE: Mutex<Option<Ride>> = Mutex::new(None);
@@ -55,7 +109,7 @@ fn end_of(r: &BikeRoute) -> Option<LatLon> {
 
 /// Starts directions for `parts` (each ride and what's said on arriving), on `streets`, and
 /// asks the phone to follow. Gives the first line to show.
-pub fn start(streets: Arc<Streets>, parts: Vec<(BikeRoute, String)>, max_ride_m: Option<f64>) -> Result<String, String> {
+pub fn start(streets: Arc<Streets>, parts: Vec<(BikeRoute, String)>, max_ride_m: Option<f64>, train: String) -> Result<String, String> {
     let bm = BikeMap::new(&streets).ok_or("This street map has no bike routes.")?;
     let first = parts.first().ok_or("No ride to guide.")?;
     let mut nav = Navigator::new(Guide::new(&bm, &first.0, &first.1));
@@ -74,6 +128,10 @@ pub fn start(streets: Arc<Streets>, parts: Vec<(BikeRoute, String)>, max_ride_m:
         banner: banner.clone(),
         pending,
         done: false,
+        train,
+        rerouting: false,
+        last: None,
+        speed: None,
     });
     #[cfg(not(target_os = "ios"))]
     super::widget::call_static("au.trainplanner.rust.RideGuide", "start", None)?;
@@ -117,6 +175,22 @@ pub fn fix(at: LatLon, accuracy_m: f64, speed_m_s: Option<f64>) -> (Vec<String>,
     if ride.done {
         return (speak, true);
     }
+    // Speed: the phone's, or worked out from the last position, smoothed.
+    let now = Instant::now();
+    let measured = speed_m_s.or_else(|| {
+        let (p, t) = ride.last?;
+        let dt = now.duration_since(t).as_secs_f64();
+        (0.5..10.0).contains(&dt).then(|| geo::metres(p, at) / dt)
+    });
+    if accuracy_m <= 50.0 {
+        ride.last = Some((at, now));
+        if let Some(v) = measured {
+            ride.speed = Some(match ride.speed {
+                Some(old) => old * 0.6 + v * 0.4,
+                None => v,
+            });
+        }
+    }
     let f = Fix { at, accuracy_m, speed_m_s };
     if ride.nav.is_none() {
         // Waiting for the next part: back near where it starts.
@@ -135,10 +209,14 @@ pub fn fix(at: LatLon, accuracy_m: f64, speed_m_s: Option<f64>) -> (Vec<String>,
     }
     let Some(nav) = ride.nav.as_mut() else { return (speak, false) };
     let up = nav.update(&f);
+    if !up.off_route {
+        ride.rerouting = false;
+    }
     speak.extend(up.speak);
     ride.banner = up.banner;
     if up.off_route && ride.planned_again.is_none_or(|t| t.elapsed() > Duration::from_secs(15)) {
         ride.planned_again = Some(Instant::now());
+        ride.rerouting = true;
         let part = &ride.parts[ride.current];
         let rider = part.route.rider;
         let found = BikeMap::new(&ride.streets).and_then(|bm| {
@@ -148,6 +226,7 @@ pub fn fix(at: LatLon, accuracy_m: f64, speed_m_s: Option<f64>) -> (Vec<String>,
         });
         match found {
             Some(mut n) => {
+                ride.rerouting = false;
                 speak.push("Off the route. Here's a new one.".into());
                 // The heading and the first turn, without the ride's length again.
                 speak.extend(n.start(None).into_iter().skip(1));
@@ -176,8 +255,10 @@ pub fn tick() {
     if let super::location::Fix::At(at, acc, age) = super::location::fix() {
         if age <= 5 {
             let (lines, done) = fix(at, acc, None);
-            for line in lines {
-                speak(&line);
+            if !muted() {
+                for line in lines {
+                    speak(&line);
+                }
             }
             if done {
                 *lock() = None;
@@ -206,6 +287,8 @@ pub extern "system" fn Java_au_trainplanner_rust_RideGuide_nativeFix<'l>(
     speed: jni::sys::jfloat,
 ) -> jni::sys::jstring {
     let (lines, done) = fix(LatLon::new(lat, lon), accuracy as f64, (speed >= 0.0).then_some(speed as f64));
+    // Muted on the riding screen: shown, not said.
+    let lines = if muted() { Vec::new() } else { lines };
     answer(env, lines, done)
 }
 

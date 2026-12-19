@@ -709,7 +709,7 @@ pub fn run(base_dir: PathBuf, external_dir: Option<PathBuf>) -> Result<(), slint
         }
         open_pinned_if_asked(ui, app);
         location_tick(ui, app);
-        ride_tick(ui);
+        ride_tick(ui, app);
     });
     let glide_timer = every(&ui, &app, Duration::from_millis(80), glide_tick);
     // TalkBack: whether it's on every few seconds, and while it is, what's on screen.
@@ -3242,48 +3242,141 @@ fn show_selected_map(ui: &AppWindow, app: &Shared) {
     draw_map(ui, app);
 }
 
-/// Voice directions on the map: starting them for the bike or scooter option shown, and
-/// stopping them (ride.rs).
+/// Navigate on the map: the riding screen and spoken directions for the bike or scooter
+/// option shown, and ending them (ride.rs).
 fn wire_ride(ui: &AppWindow, app: &Shared) {
     let weak = ui.as_weak();
     let a = app.clone();
     ui.on_ride_start(move || {
         let ui = weak.unwrap();
-        let (streets, rides, max_ride) = {
+        let (streets, rides, max_ride, train) = {
             let g = a.lock().unwrap();
             let s = g.session.settings();
-            (
-                g.session.streets(),
-                g.views.get(g.selected).map(|v| v.rides.clone()).unwrap_or_default(),
-                (s.max_ride_km > 0).then_some(s.max_ride_km as f64 * 1000.0),
-            )
+            let v = g.views.get(g.selected);
+            // The train part of a ride and train trip, for the riding screen.
+            let train = v
+                .and_then(|v| v.legs.iter().find(|l| l.kind != "bike" && l.kind != "walk"))
+                .map(|l| {
+                    let mut t = format!("{} from {} at {}", l.line, l.from, clock(l.start));
+                    if !l.platform.is_empty() {
+                        t += &format!(", platform {}", l.platform);
+                    }
+                    t
+                })
+                .unwrap_or_default();
+            (g.session.streets(), v.map(|v| v.rides.clone()).unwrap_or_default(), (s.max_ride_km > 0).then_some(s.max_ride_km as f64 * 1000.0), train)
         };
         let Some(streets) = streets else {
-            ui.set_map_note("Voice directions need the street map: Settings > Map, Download walking map.".into());
+            ui.set_map_note("Navigating needs the street map: Settings > Map, Download walking map.".into());
             return;
         };
         if location::permission() != location::Permission::Granted {
             location::start();
-            ui.set_map_note("Allow location, then tap Voice directions again.".into());
+            ui.set_map_note("Allow location, then tap Navigate again.".into());
             return;
         }
-        match ride::start(streets, rides, max_ride) {
+        match ride::start(streets, rides, max_ride, train) {
             Ok(banner) => {
                 ui.set_ride_on(true);
                 ui.set_ride_banner(banner.into());
+                ride::set_muted(ui.get_nav_muted());
+                ui.set_nav_follow(true);
+                ui.set_nav_open(true);
                 location::follow(true);
+                nav_changed(&ui, &a);
             }
             Err(e) => ui.set_map_note(e.into()),
         }
     });
+    let weak = ui.as_weak();
+    let a = app.clone();
     ui.on_ride_stop(move || {
         ride::stop();
+        let ui = weak.unwrap();
+        ui.set_nav_open(false);
+        nav_changed(&ui, &a);
     });
+    let weak = ui.as_weak();
+    let a = app.clone();
+    ui.on_nav_changed(move || nav_changed(&weak.unwrap(), &a));
+}
+
+/// The riding screen opened, closed or a button on it tapped: speech, the screen staying on,
+/// and the map following or showing the whole route.
+fn nav_changed(ui: &AppWindow, app: &Shared) {
+    ride::set_muted(ui.get_nav_muted());
+    let keep_on = ui.get_nav_open() && ui.get_ride_on() && ui.get_nav_screen_on();
+    if let Err(e) = widget::call_static_string_arg("au.trainplanner.rust.SystemBars", "keepOn", if keep_on { "1" } else { "0" }) {
+        log::warn!("keep screen on: {e}");
+    }
+    {
+        let mut g = app.lock().unwrap();
+        if !ui.get_nav_open() || !ui.get_nav_follow() {
+            // The whole route, on the ordinary map or the riding screen's overview.
+            g.fit_pending = true;
+        }
+    }
+    nav_tick(ui, app);
+    draw_map(ui, app);
+}
+
+/// Each second while the riding screen is open: what it shows, and the map kept on you.
+fn nav_tick(ui: &AppWindow, app: &Shared) {
+    if !ui.get_nav_open() || !ui.get_ride_on() {
+        return;
+    }
+    let sc = ride::screen();
+    let (_, now) = local_now();
+    let dist = |m: f64| if m >= 950.0 { format!("{:.1} km", m / 1000.0) } else { format!("{} m", ((m / 10.0).round() * 10.0) as i64) };
+    match &sc.view {
+        Some(v) => {
+            ui.set_nav_turn(if v.walk { 9 } else { v.turn.map_or(8, |t| t.code()) });
+            ui.set_nav_cross(v.cross);
+            ui.set_nav_dist(dist(v.to_next_m).into());
+            ui.set_nav_text(v.text.clone().into());
+            ui.set_nav_street(v.street.clone().into());
+            ui.set_nav_left(dist(v.left_m).into());
+            ui.set_nav_heading(v.heading as f32);
+            let s = app.lock().unwrap().session.settings();
+            ui.set_nav_range(if sc.motor && s.max_ride_km > 0 { dist(v.range_left_m).into() } else { "".into() });
+        }
+        None => {
+            ui.set_nav_turn(0);
+            ui.set_nav_dist("".into());
+            ui.set_nav_text("".into());
+            ui.set_nav_left("".into());
+            ui.set_nav_range("".into());
+        }
+    }
+    ui.set_nav_speed(sc.speed.map(|v| format!("{:.0} km/h", v * 3.6)).unwrap_or_default().into());
+    ui.set_nav_eta(sc.seconds_left.map(|t| clock(now + t.round() as i32)).unwrap_or_default().into());
+    let info = if sc.rerouting {
+        "Off the route: finding a new way…".to_string()
+    } else if sc.waiting {
+        if sc.train.is_empty() { "On the train: directions go on near the station you get off at.".to_string() } else { format!("{}. Directions go on near the station you get off at.", sc.train) }
+    } else if !sc.train.is_empty() {
+        format!("Then: {}", sc.train)
+    } else {
+        String::new()
+    };
+    ui.set_nav_info(info.into());
+    // Darker from evening to early morning.
+    ui.set_nav_night(!(6 * 3600..20 * 3600 + 1800).contains(&(now % 86400)));
+    if ui.get_nav_follow() {
+        if let Some(v) = &sc.view {
+            let mut g = app.lock().unwrap();
+            // About 1.2 m a pixel, closer at walking pace.
+            let mpp = if sc.speed.is_some_and(|v| v < 2.0) { 0.9 } else { 1.3 };
+            g.view.centre_on(v.at, mpp);
+            g.fit_pending = false;
+        }
+        draw_map(ui, app);
+    }
 }
 
 /// Each second: the next thing to do on screen while directions are on (and on iPhone, the
 /// ride followed from the map's location).
-fn ride_tick(ui: &AppWindow) {
+fn ride_tick(ui: &AppWindow, app: &Shared) {
     #[cfg(target_os = "ios")]
     ride::tick();
     let on = ride::on();
@@ -3292,7 +3385,13 @@ fn ride_tick(ui: &AppWindow) {
     }
     if ui.get_ride_on() != on {
         ui.set_ride_on(on);
+        if !on {
+            // Arrived, or stopped from the notification: the riding screen goes too.
+            ui.set_nav_open(false);
+            nav_changed(ui, app);
+        }
     }
+    nav_tick(ui, app);
 }
 
 fn legend_rows(m: &JourneyMap) -> Vec<LegendRow> {

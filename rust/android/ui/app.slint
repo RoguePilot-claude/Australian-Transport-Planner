@@ -386,6 +386,19 @@ component SectionTitle inherits Text {
 global Icons {
     out property <string> plan: "M 7 3 L 17 3 Q 19 3 19 5 L 19 15 Q 19 17 17 17 L 7 17 Q 5 17 5 15 L 5 5 Q 5 3 7 3 Z M 5 10 L 19 10 M 9 21 L 10.5 17 M 15 21 L 13.5 17";
     out property <string> now: "M 12 3 A 9 9 0 1 1 11.99 3 Z M 12 7 L 12 12 L 15.5 14";
+    // The riding screen's arrow, by Turn::code (8 arriving, 9 getting off to walk).
+    public pure function turn(t: int) -> string {
+        if t == 0 { return "M 12 21 L 12 4 M 6 10 L 12 4 L 18 10"; }
+        if t == 1 { return "M 14 21 L 14 13 L 7 6 M 7 12 L 7 6 L 13 6"; }
+        if t == 2 { return "M 16 21 L 16 11 L 5 11 M 10 6 L 5 11 L 10 16"; }
+        if t == 3 { return "M 17 4 L 17 12 L 6 19 M 6 13 L 6 19 L 12 19"; }
+        if t == 4 { return "M 10 21 L 10 13 L 17 6 M 17 12 L 17 6 L 11 6"; }
+        if t == 5 { return "M 8 21 L 8 11 L 19 11 M 14 6 L 19 11 L 14 16"; }
+        if t == 6 { return "M 7 4 L 7 12 L 18 19 M 18 13 L 18 19 L 12 19"; }
+        if t == 7 { return "M 16 21 L 16 9 A 4 4 0 0 0 8 9 L 8 16 M 4 12 L 8 16 L 12 12"; }
+        if t == 9 { return "M 12 3 A 1.6 1.6 0 1 1 11.99 3 Z M 12 7 L 11 13 L 8 20 M 11 13 L 15 20 M 9 9 L 15 10"; }
+        return "M 6 21 L 6 3 L 18 7 L 6 11";
+    }
     out property <string> ride: "M 6 12.5 A 3.5 3.5 0 1 1 5.99 12.5 Z M 18 12.5 A 3.5 3.5 0 1 1 17.99 12.5 Z M 6 16 L 10 9 L 15 9 L 18 16 M 10 9 L 12 16 L 15 9 M 8.5 7 L 11.5 7 M 15 9 L 14 6 L 16.5 6";
     out property <string> map: "M 12 21 C 12 21 5 14.5 5 9.5 A 7 7 0 0 1 19 9.5 C 19 14.5 12 21 12 21 Z M 12 7.5 A 2 2 0 1 1 11.99 7.5 Z";
     out property <string> saved: "M 12 3 L 14.6 8.6 L 20.6 9.2 L 16 13.3 L 17.4 19.2 L 12 16.1 L 6.6 19.2 L 8 13.3 L 3.4 9.2 L 9.4 8.6 Z";
@@ -564,6 +577,32 @@ component NavButton inherits Rectangle {
             font-weight: root.active ? 700 : 500;
             color: root.active ? (Look.block-tab ? Look.nav-active-ink : Look.legacy || Look.system ? Look.accent : Look.nav-active-ink) : Look.nav-ink;
         }
+    }
+    TouchArea { clicked => { root.clicked(); } }
+}
+
+// The riding screen's buttons: big enough to tap with gloves on.
+component BigButton inherits Rectangle {
+    in property <string> text;
+    in property <string> spoken;
+    in property <bool> dark;
+    in property <bool> danger;
+    callback clicked();
+    accessible-role: button;
+    accessible-label: root.spoken != "" ? root.spoken : root.text;
+    accessible-action-default => { root.clicked(); }
+    horizontal-stretch: 1;
+    min-height: 60px;
+    border-radius: 14px;
+    background: root.danger ? #b3261e : root.dark ? #24324a : #e3e9f1;
+    Text {
+        text: root.text;
+        font-size: 15px * Type.scale;
+        font-weight: 700;
+        wrap: word-wrap;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        color: root.danger ? #ffffff : root.dark ? #e8edf5 : #14202e;
     }
     TouchArea { clicked => { root.clicked(); } }
 }
@@ -1171,6 +1210,8 @@ component JourneyMap inherits Rectangle {
     // TalkBack reads the map's buttons but not the map itself (see src/access.rs).
     accessible-role: groupbox;
     accessible-id: "map";
+    // The riding screen's map: no buttons, scale or credit of its own (the screen has them).
+    in property <bool> bare;
     in property <string> network;
     // Bus, tram and train routes' lines in light reds, greens and blues (see routelines.rs).
     in property <[MapLine]> routes;
@@ -1452,7 +1493,7 @@ component JourneyMap inherits Rectangle {
             double-clicked => { root.zoom-at(2.0, self.mouse-x, self.mouse-y); }
         }
     }
-    VerticalLayout {
+    if !root.bare: VerticalLayout {
         x: 8px;
         y: 8px;
         width: 64px * Type.scale;
@@ -1465,7 +1506,7 @@ component JourneyMap inherits Rectangle {
         if root.has-ferries: ModeToggle { text: "Ferries"; tone: #00897b; on: root.show-ferries; clicked => { root.toggle(3); } }
     }
     // As wide as its widest button, so big writing (the phone's font size) still fits.
-    VerticalLayout {
+    if !root.bare: VerticalLayout {
         x: root.width - self.width - 8px;
         y: 8px;
         width: max(52px, self.preferred-width);
@@ -1478,7 +1519,7 @@ component JourneyMap inherits Rectangle {
         if root.has-train: Btn { text: "Train"; clicked => { root.train(); } }
         if root.has-me: Btn { text: "Me"; clicked => { root.me(); } }
     }
-    Rectangle {
+    if !root.bare: Rectangle {
         x: 4px;
         y: root.height - 22px;
         width: scale.preferred-width + 8px;
@@ -1494,7 +1535,7 @@ component JourneyMap inherits Rectangle {
             color: root.credit != "" ? #202124 : Look.ink.with-alpha(0.7);
         }
     }
-    if root.credit != "": Rectangle {
+    if root.credit != "" && !root.bare: Rectangle {
         x: root.width - credit.preferred-width - 12px;
         y: root.height - 22px;
         width: credit.preferred-width + 8px;
@@ -1976,6 +2017,24 @@ export component AppWindow inherits Window {
     // Spoken directions for the bike or scooter route on the map (ride.rs): whether the route
     // shown has rides to guide, whether directions are on, and the next thing to do.
     in property <bool> ride-can-start;
+    // The riding screen (Navigate): full screen over everything while directions are on.
+    in-out property <bool> nav-open;
+    in property <float> nav-heading;
+    in property <int> nav-turn;
+    in property <bool> nav-cross;
+    in property <string> nav-dist;
+    in property <string> nav-text;
+    in property <string> nav-street;
+    in property <string> nav-speed;
+    in property <string> nav-left;
+    in property <string> nav-eta;
+    in property <string> nav-range;
+    in property <string> nav-info;
+    in property <bool> nav-night;
+    in-out property <bool> nav-muted;
+    in-out property <bool> nav-follow: true;
+    in-out property <bool> nav-screen-on: true;
+    callback nav-changed();
     // Which sections show (Settings > Trips, and the first-open question): 0 both Plan and
     // Ride, 1 public transport only, 2 bikes only.
     in property <int> sections;
@@ -2337,6 +2396,12 @@ export component AppWindow inherits Window {
     // The phone's back button: close the date picker or the key box, or go back to the
     // Trip tab, before letting Android close the app.
     public function go-back() -> bool {
+        // The riding screen goes to the map; directions keep going.
+        if root.nav-open {
+            root.nav-open = false;
+            root.nav-changed();
+            return true;
+        }
         if Chooser.open {
             Chooser.open = false;
             return true;
@@ -3039,16 +3104,29 @@ export component AppWindow inherits Window {
                 }
                 if !root.ride-on: Text {
                     horizontal-stretch: 1;
-                    text: "Turn-by-turn, spoken, with the screen off too";
+                    text: "A riding screen with spoken turn-by-turn directions, with the screen off too";
                     wrap: word-wrap;
                     font-size: 12px * Type.scale;
                     color: Look.ink.with-alpha(0.75);
                     vertical-alignment: center;
                 }
+                if root.ride-on: VerticalLayout {
+                    alignment: center;
+                    Btn {
+                        text: "Open";
+                        spoken: "Open the riding screen";
+                        primary: true;
+                        clicked => {
+                            root.nav-open = true;
+                            root.nav-changed();
+                        }
+                    }
+                }
                 VerticalLayout {
                     alignment: center;
                     Btn {
-                        text: root.ride-on ? "Stop directions" : "Voice directions";
+                        text: root.ride-on ? "End" : "Navigate";
+                        spoken: root.ride-on ? "End the directions" : "Navigate: the riding screen with spoken directions";
                         primary: !root.ride-on;
                         clicked => {
                             if root.ride-on {
@@ -3983,6 +4061,138 @@ export component AppWindow inherits Window {
                             }
                         }
                     }
+                }
+            }
+        }
+    }
+
+    // The riding screen: a map that follows you, turned the way you're going, the next thing
+    // to do in big writing, and what's left. Big buttons, for gloves.
+    if root.nav-open && root.ride-on: nav-screen := Rectangle {
+        x: 0; y: 0; width: root.width; height: root.height;
+        background: root.nav-night ? #0b1220 : #eef1f5;
+        accessible-role: groupbox;
+        accessible-id: "modal";
+        property <brush> panel: root.nav-night ? #162033 : #ffffff;
+        property <brush> ink: root.nav-night ? #e8edf5 : #14202e;
+        property <brush> soft: root.nav-night ? #9fb0c8 : #4a5a6e;
+        property <length> diag: sqrt((root.width / 1px) * (root.width / 1px) + (root.height / 1px) * (root.height / 1px)) * 1px;
+        Rectangle {
+            clip: true;
+            JourneyMap {
+                bare: true;
+                width: nav-screen.diag;
+                height: nav-screen.diag;
+                x: (root.width - self.width) / 2;
+                y: root.height * 0.62 - self.height / 2;
+                transform-rotation: root.nav-follow ? -root.nav-heading * 1deg : 0deg;
+                network: root.map-network;
+                lines: root.map-lines;
+                routes: root.map-routes;
+                show-trains: root.map-show-trains;
+                show-trams: root.map-show-trams;
+                show-buses: root.map-show-buses;
+                show-ferries: root.map-show-ferries;
+                markers: root.map-markers;
+                tiles: root.map-tiles;
+                dots: root.map-dots;
+                vehicles: root.map-vehicles;
+                me-x: root.map-me-x;
+                me-y: root.map-me-y;
+                me-r: root.map-me-r;
+                me-shown: root.map-me-shown && !root.nav-follow;
+                vb-x: root.map-vb-x;
+                vb-y: root.map-vb-y;
+                vb-w: root.map-vb-w;
+                vb-h: root.map-vb-h;
+                resized(w, h) => { root.map-resized(w, h); }
+            }
+            // Darker at night.
+            if root.nav-night: Rectangle { background: #00000055; }
+            // The map follows you: it isn't dragged here.
+            TouchArea { }
+            // You, in the middle, going up the screen.
+            if root.nav-follow: Path {
+                x: root.width / 2 - 18px;
+                y: root.height * 0.62 - 18px;
+                width: 36px;
+                height: 36px;
+                viewbox-width: 24;
+                viewbox-height: 24;
+                commands: "M 12 2 L 20 21 L 12 17 L 4 21 Z";
+                fill: #1a73e8;
+                stroke: #ffffff;
+                stroke-width: 2px;
+            }
+            if root.map-credit != "": Rectangle {
+                x: root.width - nav-credit.preferred-width - 12px;
+                y: root.height - bottom.height - 26px;
+                width: nav-credit.preferred-width + 8px;
+                height: 18px;
+                border-radius: 4px;
+                background: #ffffffcc;
+                nav-credit := Text { x: 4px; text: root.map-credit; font-size: 10px * Type.scale; vertical-alignment: center; height: parent.height; color: #202124; }
+            }
+        }
+        // The next thing to do.
+        Rectangle {
+            x: 10px;
+            y: root.top-inset + 10px;
+            width: root.width - 20px;
+            height: next-box.preferred-height;
+            border-radius: 18px;
+            background: #0d5c3a;
+            next-box := HorizontalLayout {
+                padding: 14px;
+                spacing: 14px;
+                Path {
+                    width: 64px;
+                    height: 64px;
+                    viewbox-width: 24;
+                    viewbox-height: 24;
+                    commands: Icons.turn(root.nav-turn);
+                    fill: transparent;
+                    stroke: #ffffff;
+                    stroke-width: 3px;
+                    accessible-role: none;
+                }
+                VerticalLayout {
+                    alignment: center;
+                    spacing: 2px;
+                    Text { text: root.nav-dist; font-size: 34px * Type.scale; font-weight: 800; color: #ffffff; }
+                    Text { text: root.nav-text; font-size: 17px * Type.scale; font-weight: 600; wrap: word-wrap; color: #ffffff; }
+                }
+            }
+        }
+        // What's left, and the buttons.
+        bottom := Rectangle {
+            x: 0;
+            y: root.height - self.height;
+            width: root.width;
+            height: bottom-box.preferred-height;
+            background: nav-screen.panel;
+            border-radius: 18px;
+            bottom-box := VerticalLayout {
+                padding: 14px;
+                padding-bottom: 14px + root.bottom-inset;
+                spacing: 10px;
+                if root.nav-info != "": Text { text: root.nav-info; font-size: 15px * Type.scale; font-weight: 600; wrap: word-wrap; color: Tone.warn; }
+                Text { text: root.nav-street; font-size: 16px * Type.scale; font-weight: 700; wrap: word-wrap; color: nav-screen.ink; }
+                HorizontalLayout {
+                    spacing: 8px;
+                    for f in [[root.nav-eta, "arrive"], [root.nav-left, "left"], [root.nav-speed, "speed"], [root.nav-range, "range"]]: VerticalLayout {
+                        horizontal-stretch: 1;
+                        visible: f[0] != "";
+                        Text { text: f[0]; font-size: 20px * Type.scale; font-weight: 800; horizontal-alignment: center; color: root.nav-night ? #e8edf5 : #14202e; }
+                        Text { text: f[1]; font-size: 12px * Type.scale; horizontal-alignment: center; color: root.nav-night ? #9fb0c8 : #4a5a6e; }
+                    }
+                }
+                HorizontalLayout {
+                    spacing: 8px;
+                    BigButton { text: root.nav-muted ? "Sound on" : "Mute"; dark: root.nav-night; clicked => { root.nav-muted = !root.nav-muted; root.nav-changed(); } }
+                    BigButton { text: root.nav-follow ? "Overview" : "Follow"; dark: root.nav-night; clicked => { root.nav-follow = !root.nav-follow; root.nav-changed(); } }
+                    BigButton { text: root.nav-screen-on ? "Screen on" : "Screen off"; spoken: root.nav-screen-on ? "Keep the screen on: on" : "Keep the screen on: off"; dark: root.nav-night; clicked => { root.nav-screen-on = !root.nav-screen-on; root.nav-changed(); } }
+                    BigButton { text: "End"; spoken: "End the directions"; danger: true; dark: root.nav-night; clicked => { root.ride-stop(); root.nav-open = false; root.nav-changed(); } }
                 }
             }
         }

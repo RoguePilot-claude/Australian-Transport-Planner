@@ -417,7 +417,14 @@ and new planning ones under Trips. Each setting is described below.
   bus, ferry) from it is listed too. No option rides away from the start to catch a train
   back past it. A ride and train trip pins its train part; a ride on its own is followed
   with voice directions. A ride over the longest ride setting isn't listed.
-- **Voice directions** (on the Map tab, under a bike or scooter option): spoken turn by
+- **Navigate** (on the Map tab, under a bike or scooter option, and Navigate here on a map
+  spot) opens the **riding screen**: the map follows you, turned the way you're going
+  (Overview shows the whole route), the next thing to do in big writing with its arrow and
+  distance, the street you're on, arrival time, distance left, speed, range left with a
+  motor and a longest-ride setting, the train part of a ride and train trip, and "Off the
+  route" while it finds a new way. It darkens in the evening. Big buttons, for gloves:
+  Mute, Overview, Screen on (keeps the screen from going dark) and End; Back goes to the
+  map and Open brings it back, with directions going on. Directions are spoken turn by
   turn as you ride, with the screen off or the phone in a pocket on Android (a location
   service with its own notification and Stop button; music turns down while it speaks), and
   while ATP is open on iPhone. A crossing comes before the turn it leads to: "In 200 metres,

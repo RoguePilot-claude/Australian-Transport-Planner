@@ -5,6 +5,7 @@ import android.content.Context;
 import android.os.Build;
 import android.view.View;
 import android.view.Window;
+import android.view.WindowManager;
 import android.view.WindowInsetsController;
 
 /** The phone's status bar and buttons at the bottom: light icons over the app's dark colours,
@@ -41,6 +42,28 @@ public final class SystemBars {
                 flags = lightTop ? flags & ~View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR : flags | View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
                 flags = lightBottom ? flags & ~View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR : flags | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
                 decor.setSystemUiVisibility(flags);
+            }
+        });
+        return "";
+    }
+
+    /** Keeps the screen on while the riding screen is open ({@code on} "1"), or lets it go
+     *  dark as usual ("0"). */
+    public static String keepOn(Context context, String on) {
+        if (!(context instanceof Activity)) {
+            return "";
+        }
+        final Activity activity = (Activity) context;
+        final boolean keep = "1".equals(on);
+        activity.runOnUiThread(() -> {
+            Window window = activity.getWindow();
+            if (window == null) {
+                return;
+            }
+            if (keep) {
+                window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+            } else {
+                window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
             }
         });
         return "";
