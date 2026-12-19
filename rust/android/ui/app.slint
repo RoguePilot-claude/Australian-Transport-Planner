@@ -558,6 +558,8 @@ component NavButton inherits Rectangle {
         Text {
             text: Look.caps ? root.text.to-uppercase() : root.text;
             horizontal-alignment: center;
+            // Six tabs with big writing: a two-word name goes onto two lines.
+            wrap: word-wrap;
             font-size: 11px * Type.scale;
             font-weight: root.active ? 700 : 500;
             color: root.active ? (Look.block-tab ? Look.nav-active-ink : Look.legacy || Look.system ? Look.accent : Look.nav-active-ink) : Look.nav-ink;
