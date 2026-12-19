@@ -104,10 +104,67 @@ fn android_main(app: slint::android::AndroidApp) {
     let data = app.internal_data_path().unwrap_or_else(|| PathBuf::from("/data/local/tmp"));
     let external = app.external_data_path();
     widget::set_java(app.vm_as_ptr(), app.activity_as_ptr());
-    slint::android::init(app).expect("Slint Android init failed");
+    // Android may start the activity again in the same process (most changes it can't take
+    // in place are listed in the manifest's configChanges, but not every one): Slint's
+    // platform is set once per process, so a second start can't draw. Say so in the log
+    // rather than crash.
+    if let Err(e) = slint::android::init_with_event_listener(app, on_android_event) {
+        log::error!("Slint Android init failed: {e}");
+        return;
+    }
     if let Err(e) = run(data, external) {
         log::error!("app stopped: {e}");
     }
+    // The activity is gone: background threads must not reach Java through it any more.
+    widget::set_java(std::ptr::null_mut(), std::ptr::null_mut());
+}
+
+thread_local! {
+    /// The app's repeating timers (see [every]), stopped while the app is in the background.
+    static TIMERS: std::cell::RefCell<Vec<std::rc::Weak<slint::Timer>>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Set while the app is out of sight, from Android's pause until its resume.
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+static PAUSED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// Set when following the phone's location was stopped for the pause, so it's started again.
+static LOCATION_DROPPED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Android's own events, on the UI thread: out of sight, the timers stop (no live info, no
+/// train positions, no location, no redraws), and start again when the app comes back.
+#[cfg(target_os = "android")]
+fn on_android_event(e: &slint::android::android_activity::PollEvent<'_>) {
+    use slint::android::android_activity::{MainEvent, PollEvent};
+    use std::sync::atomic::Ordering;
+    let PollEvent::Main(m) = e else { return };
+    match m {
+        MainEvent::Pause => {
+            if !PAUSED.swap(true, Ordering::Relaxed) {
+                for_each_timer(|t| t.stop());
+                location::follow(false);
+                LOCATION_DROPPED.store(true, Ordering::Relaxed);
+            }
+        }
+        MainEvent::Resume { .. } => {
+            if PAUSED.swap(false, Ordering::Relaxed) {
+                for_each_timer(|t| t.restart());
+            }
+        }
+        _ => {}
+    }
+}
+
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+fn for_each_timer(f: impl Fn(&slint::Timer)) {
+    TIMERS.with(|ts| {
+        ts.borrow_mut().retain(|t| match t.upgrade() {
+            Some(t) => {
+                f(&t);
+                true
+            }
+            None => false,
+        })
+    });
 }
 
 /// The city in use, as its place in [City::ALL]. Set from city.txt as the app, a widget,
@@ -129,23 +186,23 @@ fn live_on(_key: &str) -> bool {
     city().has_live()
 }
 
-/// What Settings says about live info when it isn't on.
+/// What Settings says about live info when it isn't on (a city with no live feeds; every
+/// other city gets it through the ATP server, key or no key).
 fn live_off_text(c: City) -> String {
-    if !c.has_live() {
-        format!("Timetable only, not live: {} publishes no open live data, so times are as timetabled.", c.name())
-    } else {
-        format!("Off. Add a free {} API key to see delays, cancellations and disruptions on today's trips.", c.agency())
-    }
+    format!("Timetable only, not live: {} publishes no open live data, so times are as timetabled.", c.name())
 }
 
 /// Asks for one of the city's timetable or live addresses. With an API key of the person's
 /// own: from the agency with that key, then the ATP server if the agency doesn't answer.
 /// Without one: from the ATP server, then the agency itself if the request needs no key.
 /// `keyed` is whether the agency wants the key on this request.
+#[allow(clippy::result_large_err)] // ureq's own error, matched on by every caller
 fn fetch(url: &str, key: &str, keyed: bool, timeout: Option<Duration>) -> Result<ureq::Response, ureq::Error> {
     use trainplanner_core::city::Access;
     let c = city();
-    let mut b = ureq::AgentBuilder::new().timeout_connect(Duration::from_secs(20));
+    // A big download has no overall limit, but a connection that stops sending for a minute
+    // is given up on, so it can't hold the timetable lock for good.
+    let mut b = ureq::AgentBuilder::new().timeout_connect(Duration::from_secs(20)).timeout_read(Duration::from_secs(60));
     if let Some(t) = timeout {
         b = b.timeout(t);
     }
@@ -194,7 +251,7 @@ fn local_now() -> (Day, i32) {
 
 /// The city's day and seconds after midnight (to the minute) at unix time `t`.
 fn local_at(t: libc::time_t) -> (Day, i32) {
-    let (date, secs) = city().zone().local(t as i64);
+    let (date, secs) = city().zone().local(t);
     (date, secs - secs % 60)
 }
 
@@ -552,6 +609,7 @@ pub fn run(base_dir: PathBuf, external_dir: Option<PathBuf>) -> Result<(), slint
     // Every 30 s: keep "leaves in" current and live info fresh. Every second: open the
     // pinned trip when asked and follow the phone on the map. Many times a second while the
     // Map tab shows: live trains glide to their new positions.
+    // All three stop while the app is out of sight (see on_android_event).
     let ticker = every(&ui, &app, Duration::from_secs(30), half_minute_tick);
     let loc_timer = every(&ui, &app, Duration::from_secs(1), |ui, app| {
         open_pinned_if_asked(ui, app);
@@ -1110,7 +1168,8 @@ fn show_server(ui: &AppWindow, key: &str) {
     let c = city();
     ui.set_live_ready(live_on(key));
     ui.set_server_note(
-        if !c.has_live() {
+        if !c.has_live() || !c.live_needs_key() {
+            // No live feeds, or open ones that take no key: nothing to choose.
             String::new()
         } else if key.trim().is_empty() {
             format!("Live info comes from the ATP server. Add your own API key to ask {} directly.", c.agency())
@@ -1786,6 +1845,7 @@ fn wire_map_picks(ui: &AppWindow, app: &Shared) {
 /// Every 30 s: keep "leaves in" current, and every LIVE_EVERY refresh live info for today's
 /// options and a pinned trip under way.
 fn half_minute_tick(ui: &AppWindow, a: &Shared) {
+    keep_day_after_midnight(ui);
     refresh_rows(ui, a);
     reload_if_saved(ui, a);
     show_timetable(ui, a);
@@ -1796,7 +1856,8 @@ fn half_minute_tick(ui: &AppWindow, a: &Shared) {
         let (today, now) = local_now();
         // Today's options planned in the last hour, or a pinned trip under way today.
         let planned = g.plan_date == Some(today) && g.planned_at.is_some_and(|t| t.elapsed() < LIVE_FOR);
-        let riding = g.current.as_ref().is_some_and(|c| c.date == today && c.is_current(today, now));
+        // A trip that runs past midnight is still under way the next day.
+        let riding = g.current.as_ref().is_some_and(|c| c.is_current(today, now));
         live_on(&g.live_key)
             && g.session.settings().live_auto
             && !g.live_busy
@@ -1810,8 +1871,8 @@ fn half_minute_tick(ui: &AppWindow, a: &Shared) {
 
 /// Starts a timer that calls `tick` every `period` while the window is open. Keep it alive
 /// for as long as it should run.
-fn every(ui: &AppWindow, app: &Shared, period: Duration, tick: impl Fn(&AppWindow, &Shared) + 'static) -> slint::Timer {
-    let timer = slint::Timer::default();
+fn every(ui: &AppWindow, app: &Shared, period: Duration, tick: impl Fn(&AppWindow, &Shared) + 'static) -> std::rc::Rc<slint::Timer> {
+    let timer = std::rc::Rc::new(slint::Timer::default());
     let weak = ui.as_weak();
     let app = app.clone();
     timer.start(slint::TimerMode::Repeated, period, move || {
@@ -1819,6 +1880,7 @@ fn every(ui: &AppWindow, app: &Shared, period: Duration, tick: impl Fn(&AppWindo
             tick(&ui, &app);
         }
     });
+    TIMERS.with(|ts| ts.borrow_mut().push(std::rc::Rc::downgrade(&timer)));
     timer
 }
 
@@ -1844,10 +1906,10 @@ fn show_city(ui: &AppWindow, c: City) {
     );
     ui.set_key_agency(c.agency().into());
     ui.set_key_steps(c.key_steps().into());
-    let key_note = if c.timetable_needs_key() { format!(" {} needs your API key (under Live delays) for this download too.", c.agency()) } else { String::new() };
+    // A key of your own only helps where the city's live feeds take one.
+    ui.set_key_useful(c.has_live() && c.live_needs_key());
     ui.set_download_note(
-        format!("The download is {}, so use Wi-Fi. Updating by itself waits for Wi-Fi and a charged battery.{key_note}", c.download_size())
-            .into(),
+        format!("The download is {}, so use Wi-Fi. Updating by itself waits for Wi-Fi and a charged battery.", c.download_size()).into(),
     );
 }
 
@@ -1917,6 +1979,23 @@ fn strings(v: Vec<String>) -> ModelRc<SharedString> {
 
 fn selected_date(ui: &AppWindow) -> Day {
     local_now().0.add_days(ui.get_day_offset())
+}
+
+/// At midnight the day chosen on the Trip tab stays the same date: "tomorrow" becomes
+/// "today", and "today" moves on to the new day.
+fn keep_day_after_midnight(ui: &AppWindow) {
+    use std::sync::atomic::{AtomicI32, Ordering};
+    static SEEN: AtomicI32 = AtomicI32::new(i32::MIN);
+    let today = local_now().0 .0;
+    let seen = SEEN.swap(today, Ordering::Relaxed);
+    if seen == i32::MIN || seen == today {
+        return;
+    }
+    let offset = ui.get_day_offset();
+    if offset > 0 {
+        ui.set_day_offset((offset - (today - seen)).max(0));
+    }
+    refresh_date_label(ui);
 }
 
 fn refresh_date_label(ui: &AppWindow) {
@@ -2032,7 +2111,8 @@ fn pin(ui: &AppWindow, app: &Shared, i: i32) {
         if g.current.as_ref() != Some(&trip) {
             let _ = std::fs::write(g.data_dir.join(CURRENT_FILE), trip.encode());
             widget::refresh();
-            widget::pin_alerts(true, live_on(&g.live_key));
+            // Ask for notifications when there's live news to give, or a get-off alert.
+            widget::pin_alerts(true, live_on(&g.live_key) || g.session.settings().get_off_minutes > 0);
             g.current = Some(trip);
             g.open_legs.retain(|(k, _)| k != PIN);
             g.pinned = Some(v);
@@ -2059,7 +2139,8 @@ fn rebuild_pin(ui: &AppWindow, app: &Shared) {
         if !g.session.has_feed() {
             return;
         }
-        let today = c.date == local_now().0;
+        // Today's trip, or last night's still under way after midnight.
+        let today = (0..=1).contains(&(local_now().0 .0 - c.date.0));
         g.pin_generation += 1;
         (c, g.session.clone(), if today { g.live.clone() } else { None }, g.pin_generation)
     };
@@ -3586,6 +3667,10 @@ fn open_pinned_if_asked(ui: &AppWindow, app: &Shared) {
 fn location_tick(ui: &AppWindow, app: &Shared) {
     let on_map = ui.get_tab() == 1 || ui.get_layout() == 2;
     let mut g = app.lock().unwrap();
+    // Following was stopped while the app was out of sight: start it again below.
+    if LOCATION_DROPPED.swap(false, std::sync::atomic::Ordering::Relaxed) {
+        g.following = false;
+    }
     if !on_map {
         if g.following {
             g.following = false;
@@ -3923,7 +4008,7 @@ fn show_lines(ui: &AppWindow, app: &Shared) {
     let (rows, note) = {
         let mut g = app.lock().unwrap();
         if !live_on(&g.live_key) {
-            (Vec::new(), "Live info is off: add your API key at the top of Settings to see how each line is running.".to_string())
+            (Vec::new(), format!("{} publishes no open live data, so there's no word on how each line is running.", city().name()))
         } else if let Some(feed) = g.live.clone() {
             let today = local_now().0;
             let lines = g.session.line_status(today, &feed);
@@ -3986,6 +4071,7 @@ fn fetch_live(ui: &AppWindow, app: &Shared) {
                 Ok(feed) => {
                     let car_parks = app.lock().unwrap().session.settings().car_park_alerts;
                     let alerts = feed.alerts.iter().filter(|a| a.active_at(feed.fetched_at) && (car_parks || !a.about_car_parks())).count();
+                    let stale = feed.stale_parts > 0;
                     {
                         let mut g = app.lock().unwrap();
                         g.live = Some(feed);
@@ -3998,6 +4084,9 @@ fn fetch_live(ui: &AppWindow, app: &Shared) {
                         1 => ", 1 service alert on the network.".to_string(),
                         n => format!(", {n} service alerts on the network."),
                     };
+                    if stale {
+                        status += &format!(" {}'s delays haven't been updated for a while, so they're left out.", city().agency());
+                    }
                     if !today {
                         status += " Live info only shows on today's trips.";
                     }
@@ -4044,9 +4133,11 @@ fn download_positions(key: &str) -> Result<Vec<trainplanner_core::live::Vehicle>
 
 fn live_get(key: &str, url: &str) -> Result<Vec<u8>, String> {
     let resp = fetch(url, key, true, Some(Duration::from_secs(15))).map_err(|e| match e {
-        ureq::Error::Status(c @ (401 | 403), _) => {
+        ureq::Error::Status(c @ (401 | 403), _) if !key.trim().is_empty() => {
             format!("The live feed turned the API key down (HTTP {c}). Check it with Change API key.")
         }
+        // No key of your own: the ATP server or the agency turned the request down.
+        ureq::Error::Status(c @ (401 | 403), _) => format!("The live feed isn't answering just now (HTTP {c}). Try Refresh later."),
         ureq::Error::Status(429, _) => "Too many live requests just now. Try Refresh in a minute.".to_string(),
         ureq::Error::Status(c, _) => format!("The live feed had a problem (HTTP {c}). Try Refresh later."),
         ureq::Error::Transport(t) => format!("Couldn't reach the live feed: {t}"),
@@ -4063,12 +4154,10 @@ fn download_live(key: &str) -> Result<LiveFeed, String> {
     let c = city();
     let mut feed = LiveFeed { fetched_at: update::now_unix(), ..Default::default() };
     let needed = c.trip_updates().first().map(|f| f.url);
-    let mut asked = 0;
-    for f in c.trip_updates().iter().chain(c.alerts()) {
+    for (asked, f) in c.trip_updates().iter().chain(c.alerts()).enumerate() {
         if asked > 0 {
             std::thread::sleep(Duration::from_millis(c.live_gap_ms()));
         }
-        asked += 1;
         let got = live_get(key, f.url)
             .and_then(|b| read_feed_prefixed(&b, &mut feed, f.prefixes).map_err(|e| format!("Couldn't read the live feed: {e}")));
         match got {
@@ -4259,7 +4348,12 @@ fn spawn_load(
                     let due = g.session.settings().auto_update && freshness::needs_update(g.timetable.as_ref(), update::now_unix());
                     (warnings, due)
                 }
-                None => (Vec::new(), false),
+                None => {
+                    // Not loaded: don't try the same file again every 30 s, only once a new
+                    // one is saved.
+                    g.cache_stamp = cache_stamp(&g.data_dir);
+                    (Vec::new(), false)
+                }
             }
         };
         if due {

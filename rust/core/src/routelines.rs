@@ -97,7 +97,7 @@ impl std::hash::Hasher for Quick {
         self.write_u64(n as u32 as u64);
     }
     fn write_u64(&mut self, n: u64) {
-        self.0 = (self.0.rotate_left(5) ^ n).wrapping_mul(0x51_7cc1_b727_220a_95);
+        self.0 = (self.0.rotate_left(5) ^ n).wrapping_mul(0x517c_c1b7_2722_0a95);
     }
 }
 
@@ -242,7 +242,7 @@ impl Builder {
                 (k, v)
             })
             .collect();
-        edges.sort_by(|a, b| a.0.cmp(&b.0));
+        edges.sort_by_key(|e| e.0);
         let mut at: Vec<Vec<u32>> = vec![Vec::new(); self.nodes.len()];
         for (i, ((a, b), _)) in edges.iter().enumerate() {
             at[*a as usize].push(i as u32);

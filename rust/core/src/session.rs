@@ -34,6 +34,9 @@ pub struct LegView {
     /// The live feed's word on the departure against the timetable, as some apps print it
     /// beside the time: "+3" (late), "-1" (early), "+0" (on time); empty when not known.
     pub live_offset: String,
+    /// When the live feed says the leg now reaches the stop you get off at (seconds after
+    /// midnight); None when it says nothing.
+    pub live_due: Option<Seconds>,
     /// How full each carriage is as it leaves (OccupancyStatus numbers, front first), when
     /// the live feed says per carriage (Sydney Trains); and the whole train otherwise.
     pub cars: Vec<u8>,
@@ -134,7 +137,7 @@ pub struct Session {
     /// feed (`live_id`): it's a copy of the whole day's timetable, slow to make.
     live_tt: Option<(Date, Arc<Timetable>)>,
     live_on: bool,
-    live_id: Option<(Date, i64, usize, usize, usize)>,
+    live_id: Option<(Date, i64, u64, usize, usize)>,
     /// The journeys behind the last plan, so live news can be laid over them later, and
     /// whether they were planned on live times.
     last_plan: Option<(Date, Vec<Option<Journey>>, bool)>,
@@ -258,7 +261,7 @@ impl Session {
             self.live_on = false;
             return;
         };
-        let id = (date, feed.fetched_at, feed.delays.len(), feed.cancelled.len(), feed.alerts.len());
+        let id = (date, feed.fetched_at, feed.serial, feed.delays.len(), feed.cancelled.len());
         if self.live_id == Some(id) && self.built.as_ref().is_some_and(|b| b.0 == date) {
             self.live_on = self.live_tt.is_some();
             return;
@@ -922,6 +925,7 @@ impl Session {
                 l.live.clear();
                 l.live_level = LiveLevel::None;
                 l.live_offset.clear();
+                l.live_due = None;
                 l.cars.clear();
                 l.full = None;
             }
@@ -943,6 +947,7 @@ fn lay_live(v: &mut OptionView, j: &Journey, tt: &Timetable, feed: &LiveFeed, ti
         l.cars = ll.cars;
         l.full = ll.full;
         l.live_offset = ll.offset.map(|m| if m < 0 { format!("{m}") } else { format!("+{m}") }).unwrap_or_default();
+        l.live_due = ll.due;
     }
 }
 

@@ -40,6 +40,13 @@ rm -rf "$W" && mkdir -p "$W/gen" "$W/classes" "$W/dex" "$W/native"
 BADGING=$("$BT/aapt2" dump badging "$APK")
 VERSION_CODE=$(printf '%s\n' "$BADGING" | sed -n "s/.*versionCode='\([0-9]*\)'.*/\1/p" | head -1)
 VERSION_NAME=$(printf '%s\n' "$BADGING" | sed -n "s/.*versionName='\([^']*\)'.*/\1/p" | head -1)
+# Every build a higher version code, so it installs over the one before (and app stores
+# take it): cargo-apk's code for the workspace version, plus the release workflow's build
+# number. Bumping the workspace version later only raises it further.
+if [ -n "${TRAINPLANNER_BUILD:-}" ]; then
+  VERSION_CODE=$(( ${VERSION_CODE:-1} + TRAINPLANNER_BUILD ))
+  VERSION_NAME="${VERSION_NAME:-0.1.0} build $TRAINPLANNER_BUILD"
+fi
 # One launcher alias for each app icon in icons/icons.txt (id | name); the first is on.
 ALIASES="$W/icon-aliases.xml"
 : > "$ALIASES"

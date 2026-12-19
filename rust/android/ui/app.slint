@@ -1837,6 +1837,8 @@ export component AppWindow inherits Window {
     in property <bool> live-key-set;
     // Live info can be fetched: through the ATP server, or with a key of your own.
     in property <bool> live-ready;
+    // Whether a key of your own does anything in this city (its live feeds take one).
+    in property <bool> key-useful: true;
     // Where timetables and live info come from now: the ATP server, or your own API key.
     in property <string> server-note;
     in property <bool> live-busy;
@@ -2865,7 +2867,7 @@ export component AppWindow inherits Window {
                             }
                         }
                         if root.server-note != "": Text { text: root.server-note; font-size: 12px; wrap: word-wrap; color: Look.ink.with-alpha(0.75); }
-                        if !root.key-editing: HorizontalLayout {
+                        if !root.key-editing && root.key-useful: HorizontalLayout {
                             alignment: start;
                             spacing: 8px;
                             Btn {

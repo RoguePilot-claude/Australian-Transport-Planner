@@ -91,7 +91,9 @@ public class PinAlerts extends BroadcastReceiver {
         } catch (NumberFormatException ignored) {
         }
         String key = f.length > 1 ? f[1] : "";
-        schedule(context, next);
+        // Exact only when the next look is for a get-off alert; the two-minute looks for
+        // delays can wait a little, which saves battery.
+        schedule(context, next, f.length > 7 && f[7].equals("1"));
         getOff(context, f.length > 4 ? f[4] : "", f.length > 5 ? f[5] : "", f.length > 6 ? f[6] : "");
         if (next == 0) {
             // Nothing more to watch: the trip is over (and its pin may just have come off), so
@@ -186,6 +188,11 @@ public class PinAlerts extends BroadcastReceiver {
 
     /** Looks again in about `seconds` (never when 0), replacing any earlier alarm. */
     private static void schedule(Context context, long seconds) {
+        schedule(context, seconds, false);
+    }
+
+    /** As above; `onTime` asks for an exact alarm where the phone allows one. */
+    private static void schedule(Context context, long seconds, boolean onTime) {
         AlarmManager alarms = (AlarmManager) context.getSystemService(Context.ALARM_SERVICE);
         if (alarms == null) return;
         PendingIntent pi = PendingIntent.getBroadcast(context, 0, new Intent(context, PinAlerts.class).setAction(ACTION),
@@ -194,7 +201,7 @@ public class PinAlerts extends BroadcastReceiver {
         if (seconds > 0) {
             long at = SystemClock.elapsedRealtime() + seconds * 1000L;
             // On time for the get-off alert where the phone allows exact alarms.
-            boolean exact = Build.VERSION.SDK_INT < 31 || alarms.canScheduleExactAlarms();
+            boolean exact = onTime && (Build.VERSION.SDK_INT < 31 || alarms.canScheduleExactAlarms());
             try {
                 if (exact) {
                     alarms.setExactAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, at, pi);

@@ -3,7 +3,7 @@
 
 use crate::current::{CurrentTrip, KEEP_AFTER_ARRIVAL};
 use crate::favourites::Favourite;
-use crate::live::{LiveFeed, LiveLevel};
+use crate::live::{self, LiveFeed, LiveLevel};
 use crate::session::{OptionView, Session};
 use crate::{clock, Date, Seconds};
 
@@ -477,6 +477,7 @@ pub fn pinned_news(session: &mut Session, trip: &CurrentTrip, today: Date, now: 
             continue;
         }
         let late_min: i32 = l.live.split_whitespace().find_map(|w| w.parse().ok()).unwrap_or(0);
+        let early = l.live.contains("early");
         let tell = match l.live_level {
             LiveLevel::Problem => {
                 worst = if l.live == "Cancelled" { "train cancelled" } else { "you may miss a change" };
@@ -484,9 +485,9 @@ pub fn pinned_news(session: &mut Session, trip: &CurrentTrip, today: Date, now: 
             }
             LiveLevel::Late if late_min >= NOTIFY_LATE_MIN => {
                 if worst.is_empty() {
-                    worst = "running late";
+                    worst = if early { "leaving early" } else { "running late" };
                 }
-                key.push(format!("{i}:late{}", late_min / 5));
+                key.push(format!("{i}:{}{}", if early { "early" } else { "late" }, late_min / 5));
                 true
             }
             _ => false,
@@ -546,7 +547,9 @@ pub fn get_off(session: &mut Session, trip: &CurrentTrip, today: Date, now: Seco
     const DAY: Seconds = 24 * 3600;
     let now_on = now + (today.0 - trip.date.0) * DAY;
     let out = GetOff::default();
-    if before <= 0 || now_on >= trip.arrive_at + GET_OFF_AFTER || !session.has_feed() {
+    // The last train may run late, so look on past the timetabled arrival; [get_off_in]
+    // goes by when each train is now due.
+    if before <= 0 || now_on >= trip.arrive_at + GET_OFF_AFTER + live::MAX_DELAY || !session.has_feed() {
         return out;
     }
     let Some(v) = session.find_pinned(trip.date, &trip.from, &trip.to, trip.depart_at, &trip.label, &trip.trips, feed) else {
@@ -561,8 +564,9 @@ pub fn get_off_in(v: &OptionView, now_on: Seconds, before: Seconds) -> GetOff {
     let rides: Vec<usize> = (0..v.legs.len()).filter(|&i| v.legs[i].kind != "walk").collect();
     for (n, &i) in rides.iter().enumerate() {
         let l = &v.legs[i];
-        let late: Seconds = l.live_offset.parse::<i32>().unwrap_or(0) * 60;
-        let due = l.end + late;
+        // The live feed's word on when it reaches the stop (already the leg's own time when
+        // the trip was planned on live times), else the timetable.
+        let due = l.live_due.unwrap_or(l.end);
         let from = due - before;
         if now_on >= due + GET_OFF_AFTER {
             continue;
@@ -605,15 +609,18 @@ impl PinNews {
     }
 
     /// [PinNews::encode] with the get-off alert after it: its key, title and text, and the
-    /// next look brought forward to when the next one is due.
+    /// next look brought forward to when the next one is due; last, "1" when that next look
+    /// is for a get-off alert (worth an exact alarm, where the phone allows one) and "0" when
+    /// it's an ordinary look, which can wait a little to save battery.
     pub fn encode_with(&self, g: &GetOff) -> String {
         let mut n = self.clone();
-        if g.next_in > 0 && (n.refresh_in <= 0 || g.next_in < n.refresh_in) {
+        let exact = g.next_in > 0 && (n.refresh_in <= 0 || g.next_in < n.refresh_in);
+        if exact {
             n.refresh_in = g.next_in;
         }
         let head = n.encode();
         let tail = [g.key.clone(), g.title.clone(), g.text.clone()].map(|s| s.replace('\u{1e}', " ")).join("\u{1e}");
-        format!("{head}\u{1e}{tail}")
+        format!("{head}\u{1e}{tail}\u{1e}{}", if exact { "1" } else { "0" })
     }
 }
 
@@ -860,12 +867,22 @@ mod tests {
         // Running 3 min late: the alert waits for the train.
         let mut late = v.clone();
         late.legs[2].live_offset = "+3".into();
+        late.legs[2].live_due = Some(late.legs[2].end + 3 * 60);
         assert_eq!(get_off_in(&late, 8 * 3600 + 58 * 60, 120).next_in, 3 * 60);
+        // The offset alone (how late it left) doesn't move it: the due time does, so a
+        // trip planned on live times, whose end is already late, isn't counted twice.
+        let mut live_planned = v.clone();
+        live_planned.legs[2].live_offset = "+3".into();
+        live_planned.legs[2].live_due = Some(live_planned.legs[2].end);
+        assert_eq!(get_off_in(&live_planned, 8 * 3600 + 58 * 60, 120).key, "getoff:2");
         // Over.
         assert_eq!(get_off_in(&v, 9 * 3600 + 2 * 60, 120), GetOff::default());
         // The next look comes when the alert is due, sooner than the pin's own.
         let news = PinNews { refresh_in: 3600, ..Default::default() };
         let text = news.encode_with(&get_off_in(&v, 8 * 3600, 120));
-        assert!(text.starts_with(&format!("{}\u{1e}", 18 * 60)) && text.split('\u{1e}').count() == 7, "{text:?}");
+        assert!(text.starts_with(&format!("{}\u{1e}", 18 * 60)) && text.split('\u{1e}').count() == 8, "{text:?}");
+        // The get-off alert brought the look forward, so it wants an exact alarm.
+        assert!(text.ends_with("\u{1e}1"), "{text:?}");
+        assert!(PinNews { refresh_in: 120, ..Default::default() }.encode_with(&GetOff::default()).ends_with("\u{1e}0"));
     }
 }

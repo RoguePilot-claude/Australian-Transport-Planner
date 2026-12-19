@@ -16,7 +16,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Download the timetable
         run: curl -sSfL --retry 3 -o "$RUNNER_TEMP/gtfs.zip" "$GTFS_URL" &
       - uses: dtolnay/rust-toolchain@stable
@@ -28,8 +28,15 @@ jobs:
       - name: Bench
         run: |
           for i in $(seq 1 60); do [ -s "$RUNNER_TEMP/gtfs.zip" ] && ! pgrep -x curl > /dev/null && break; sleep 5; done
-          ./rust/target/release/trainplanner "$RUNNER_TEMP/gtfs.zip" Westall Upfield 17:50 "$(TZ=Australia/Melbourne date +%F)" --bench 2>&1 | tee bench.txt
+          ./rust/target/release/trainplanner "$RUNNER_TEMP/gtfs.zip" Westall Upfield 17:50 "$(TZ=Australia/Melbourne date +%F)" --bench --save-cache "$RUNNER_TEMP/feed.cache" 2>&1 | tee bench.txt
           grep bench: bench.txt >> "$GITHUB_STEP_SUMMARY"
+      # The phone reads its saved timetable (feed.cache) at every start, not the zip: time
+      # that, and the memory it takes, in a fresh process.
+      - name: Start from the saved timetable
+        run: |
+          ls -l "$RUNNER_TEMP/feed.cache" | awk '{ printf "bench: feed.cache %d MB\n", $5 / 1048576 }' | tee start.txt
+          ./rust/target/release/trainplanner "$RUNNER_TEMP/feed.cache" Westall Upfield 17:50 "$(TZ=Australia/Melbourne date +%F)" --bench 2>&1 | tee -a start.txt
+          grep -E "^Read|bench: (feed|day|station|stop|route|ready|memory)" start.txt | sed 's/^Read/bench: read/' >> "$GITHUB_STEP_SUMMARY"
       - name: Route lines
         run: |
           cd rust && cargo build -q --release -p trainplanner-core --example routelines

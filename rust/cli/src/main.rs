@@ -181,11 +181,28 @@ fn run_bench(feed: Feed, date: Date, time: i32) {
     use std::sync::atomic::Ordering;
     use trainplanner_core::router::SEARCHES;
     use trainplanner_core::session::Session;
+    use trainplanner_core::routelines::LineMap;
+    use trainplanner_core::stops::StopIndex;
+    use trainplanner_core::gtfs::Mode;
+    // What the app does once the saved timetable is read, before the first screen is ready.
+    let feed = std::sync::Arc::new(feed);
+    let started = Instant::now();
     let mut session = Session::default();
-    session.set_feed(std::sync::Arc::new(feed));
+    session.set_feed(feed.clone());
     let t = Instant::now();
     session.ensure(date);
     println!("bench: day's timetable built in {} ms", t.elapsed().as_millis());
+    let t = Instant::now();
+    session.prepare_search();
+    println!("bench: station search ready in {} ms", t.elapsed().as_millis());
+    let t = Instant::now();
+    let stops = StopIndex::from_feed(&feed);
+    println!("bench: stop index in {} ms", t.elapsed().as_millis());
+    let t = Instant::now();
+    let maps: Vec<LineMap> = [Mode::Bus, Mode::Ferry, Mode::Tram, Mode::Train].into_iter().map(|m| LineMap::from_feed(&feed, m)).collect();
+    println!("bench: route maps in {} ms", t.elapsed().as_millis());
+    println!("bench: ready after reading, in {} ms", started.elapsed().as_millis());
+    memory("after start");
     let trips = [("Westall", "Upfield"), ("Upfield", "Westall"), ("Southern Cross", "Westall"), ("Flinders Street", "Frankston")];
     for (from, to) in trips {
         for arrive_by in [false, true] {
@@ -220,6 +237,18 @@ fn run_bench(feed: Feed, date: Date, time: i32) {
         let t = Instant::now();
         let found = session.search(date, q, 6);
         println!("bench: search \"{q}\": {} us, {:?}", t.elapsed().as_micros(), found);
+    }
+    memory("at the end");
+    drop((stops, maps));
+}
+
+/// The process's memory now and at its peak, from Linux's /proc (as the phone's own kernel
+/// counts it); nothing elsewhere.
+fn memory(when: &str) {
+    let Ok(status) = std::fs::read_to_string("/proc/self/status") else { return };
+    let kb = |name: &str| status.lines().find(|l| l.starts_with(name)).and_then(|l| l.split_whitespace().nth(1)).and_then(|v| v.parse::<u64>().ok());
+    if let (Some(rss), Some(peak)) = (kb("VmRSS:"), kb("VmHWM:")) {
+        println!("bench: memory {when}: {} MB now, {} MB at most", rss / 1024, peak / 1024);
     }
 }
 

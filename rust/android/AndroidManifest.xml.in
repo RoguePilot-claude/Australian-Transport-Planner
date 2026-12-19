@@ -1,6 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- The Rust app's manifest. build-apk.sh fills in the version from the APK cargo-apk built,
-     so the app still updates in place. The activity matches what cargo-apk writes; the
+<!-- The Rust app's manifest. build-apk.sh fills in the version: cargo-apk's code for the
+     workspace version, plus the build number, so every build installs over the one before.
+     Backups are off: the timetable cache is too big for Android's, and API keys stay on the
+     phone. The activity matches what cargo-apk writes; the
      receivers NextTrainWidget, TripWidget and BoardWidget are the home-screen widgets, small,
      medium and large (java/au/trainplanner/rust/, drawn by TripWidgetBase.java), PinAlerts
      sends notifications about the pinned trip, OpenPinned opens the app on it, and the
@@ -12,7 +14,8 @@
 
     <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="35" />
     <uses-permission android:name="android.permission.INTERNET" />
-    <!-- The timetable job waits for Wi-Fi, and stays scheduled after a restart. -->
+    <!-- The timetable job waits for Wi-Fi, and stays scheduled after a restart; the trip
+         alerts are set going again after one (BootAlerts.java). -->
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <!-- "Near me" and "Pick on map": asked for the first time either is used, never in the background. -->
@@ -30,12 +33,13 @@
 
     <application
         android:hasCode="true"
+        android:allowBackup="false"
         android:icon="@mipmap/ic_mtp_@DEFAULT_ICON@"
         android:roundIcon="@mipmap/ic_mtp_@DEFAULT_ICON@"
         android:label="ATP">
         <activity
             android:name="android.app.NativeActivity"
-            android:configChanges="orientation|keyboardHidden|screenSize"
+            android:configChanges="orientation|keyboardHidden|keyboard|navigation|screenSize|smallestScreenSize|screenLayout|density|fontScale|uiMode|locale|layoutDirection"
             android:exported="true">
             <meta-data android:name="android.app.lib_name" android:value="trainplanner_android" />
         </activity>
@@ -96,6 +100,16 @@
         <receiver
             android:name=".SavedAlerts"
             android:exported="false" />
+        <!-- Sets both alerts going again after a restart, an update or a change to exact alarms. -->
+        <receiver
+            android:name=".BootAlerts"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+                <action android:name="android.app.action.SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED" />
+            </intent-filter>
+        </receiver>
 
         <service
             android:name=".TimetableJob"

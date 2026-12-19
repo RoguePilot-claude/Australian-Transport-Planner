@@ -62,6 +62,12 @@ impl LiveAlert {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct LiveFeed {
     pub fetched_at: i64,
+    /// Set anew each time a feed is read into it, so two downloads never look the same.
+    pub serial: u64,
+    /// Trip-update feeds left out because the agency's own time on them (the feed header)
+    /// was more than [STALE_AFTER] before `fetched_at`: a frozen feed's old delays are worse
+    /// than none.
+    pub stale_parts: u32,
     pub delays: HashMap<String, TripDelay>,
     pub cancelled: HashSet<String>,
     pub alerts: Vec<LiveAlert>,
@@ -135,6 +141,10 @@ pub struct LegLive {
     /// How far the leg's departure is from the timetable, in whole minutes (+3 late, -1
     /// early, 0 on time); None when the feed says nothing about it or it's cancelled.
     pub offset: Option<i32>,
+    /// When the leg is now due at the stop you get off at (seconds after midnight, the
+    /// leg's own arrival when the journey was planned on live times); None when the feed
+    /// says nothing about it or it's cancelled.
+    pub due: Option<Seconds>,
 }
 
 /// Live news for one option: a note for each leg, a one-line summary and any alerts.
@@ -159,7 +169,7 @@ fn minutes(seconds: i32) -> i32 {
 }
 
 fn leg(note: &str, level: LiveLevel) -> LegLive {
-    LegLive { note: note.to_string(), level, offset: None, cars: Vec::new(), full: None }
+    LegLive { note: note.to_string(), level, offset: None, due: None, cars: Vec::new(), full: None }
 }
 
 /// A delay in seconds as whole minutes against the timetable, keeping its sign.
@@ -251,9 +261,38 @@ pub fn journey_live(j: &Journey, tt: &Timetable, feed: &LiveFeed, times_are_live
     let mut lines: HashSet<u16> = HashSet::new();
     let mut stations: HashSet<u32> = HashSet::new();
 
-    let delay_at = |ids: &[&str], part: usize, station: u32| -> Option<i32> {
+    // The delay leaving (or, `arriving`, reaching) `station` at `at` on router trip `t`: the
+    // feed's own for that stop, else the last one given before it on the trip, as
+    // [with_live] carries them along.
+    let delay_at = |t: usize, ids: &[&str], part: usize, station: u32, at: Seconds, arriving: bool| -> Option<i32> {
         let d = ids.get(part).and_then(|id| feed.delays.get(*id)).or_else(|| ids.iter().find_map(|id| feed.delays.get(*id)))?;
-        d.by_stop.iter().find(|(stop, _)| tt.stop_station.get(*stop) == Some(&station)).map(|(_, &v)| v).or(d.next)
+        let given = |st: u32| d.by_stop.iter().find(|(stop, _)| tt.stop_station.get(*stop) == Some(&st)).map(|(_, &v)| v);
+        if let Some(v) = given(station) {
+            return Some(v);
+        }
+        let parts = &tt.trips[t].parts;
+        let mut current = None;
+        let mut part_seen = usize::MAX;
+        for &ci in tt.trip_connections.get(t).map(Vec::as_slice).unwrap_or(&[]) {
+            let c = tt.connections[ci as usize];
+            let p = parts.iter().rposition(|p| p.0 <= c.departure).unwrap_or(0).min(ids.len().saturating_sub(1));
+            if p != part_seen {
+                part_seen = p;
+                current = if p == part { d.next } else { None };
+            }
+            if p != part {
+                continue;
+            }
+            current = given(c.from).or(current);
+            if !arriving && c.from == station && c.departure == at {
+                return current;
+            }
+            current = given(c.to).or(current);
+            if arriving && c.to == station && c.arrival == at {
+                return current;
+            }
+        }
+        d.next
     };
 
     for (i, l) in j.legs.iter().enumerate() {
@@ -270,9 +309,12 @@ pub fn journey_live(j: &Journey, tt: &Timetable, feed: &LiveFeed, times_are_live
                 let ids: Vec<&str> = realtime_trip_ids(&t.gtfs_id).collect();
                 let part = t.parts.iter().rposition(|p| p.0 <= start).unwrap_or(0);
                 let arr_part = t.parts.iter().rposition(|p| p.0 < end).unwrap_or(0).max(part);
-                let is_cancelled = ids.iter().any(|id| feed.cancelled.contains(*id));
-                let dep = delay_at(&ids, part, from);
-                let arr = delay_at(&ids, arr_part, to).or(dep);
+                // Only the parts of a through train you ride: a later part being cancelled
+                // doesn't stop yours.
+                let last = ids.len().saturating_sub(1);
+                let is_cancelled = ids[part.min(last)..=arr_part.min(last)].iter().any(|id| feed.cancelled.contains(*id));
+                let dep = delay_at(trip as usize, &ids, part, from, start, false);
+                let arr = delay_at(trip as usize, &ids, arr_part, to, end, true).or(dep);
                 let departs = start + if times_are_live { 0 } else { dep.unwrap_or(0).max(0) };
                 let change = if i > 0 && j.legs[i - 1].is_ride() { tt.min_change[from as usize] } else { 0 };
                 let miss = !times_are_live && !is_cancelled && had_ride && ready_at.is_some_and(|r| r + change > departs);
@@ -286,6 +328,7 @@ pub fn journey_live(j: &Journey, tt: &Timetable, feed: &LiveFeed, times_are_live
                 };
                 if !is_cancelled {
                     news.offset = dep.map(|d| if d.abs() < 60 { 0 } else { offset(d) });
+                    news.due = arr.map(|d| end + if times_are_live { 0 } else { d });
                     if let Some(c) = ids.iter().find_map(|id| feed.crowding.get(*id)) {
                         let at = c.by_stop.iter().find(|(stop, _)| tt.stop_station.get(*stop) == Some(&from)).map(|(_, cars)| cars.clone());
                         news.cars = at.unwrap_or_else(|| c.cars.clone());
@@ -528,6 +571,19 @@ fn translated(b: &[u8]) -> Result<String, String> {
     Ok(first.unwrap_or_default())
 }
 
+/// A delay from the feed (an int32 sent as a varint) in seconds, or None when it's more than
+/// [MAX_DELAY] either way: no train runs that late, and adding it to a time could overflow.
+fn sane_delay(x: u64) -> Option<i32> {
+    let d = x as i64;
+    (d.abs() <= MAX_DELAY as i64).then_some(d as i32)
+}
+
+/// The largest delay believed, either way.
+pub const MAX_DELAY: Seconds = 6 * 3600;
+
+/// A trip-update feed whose own time is this much older than when it was fetched is frozen.
+pub const STALE_AFTER: i64 = 15 * 60;
+
 fn trip_update(b: &[u8], feed: &mut LiveFeed) -> Result<(), String> {
     let (mut trip_id, mut cancelled, mut delay) = (String::new(), false, TripDelay::default());
     let mut trip_level: Option<i32> = None;
@@ -555,7 +611,7 @@ fn trip_update(b: &[u8], feed: &mut LiveFeed) -> Result<(), String> {
                             let mut er = Reader::new(ev);
                             while let Some((f, v)) = er.next()? {
                                 if let (1, Field::Varint(x)) = (f, v) {
-                                    d = Some(x as i64 as i32);
+                                    d = sane_delay(x);
                                 }
                             }
                         }
@@ -577,7 +633,7 @@ fn trip_update(b: &[u8], feed: &mut LiveFeed) -> Result<(), String> {
                     }
                 }
             }
-            (5, Field::Varint(x)) => trip_level = Some(x as i64 as i32),
+            (5, Field::Varint(x)) => trip_level = sane_delay(x),
             _ => {}
         }
     }
@@ -715,12 +771,32 @@ fn vehicle(b: &[u8]) -> Result<Option<Vehicle>, String> {
 
 /// Reads one GTFS Realtime feed (trip updates, alerts, vehicle positions or all) into `feed`.
 pub fn read_feed(bytes: &[u8], feed: &mut LiveFeed) -> Result<(), String> {
+    static SERIAL: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    feed.serial = SERIAL.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let mut r = Reader::new(bytes);
+    let mut stale = false;
+    let mut counted = false;
     while let Some((f, v)) = r.next()? {
+        // The header (field 1) comes first; its timestamp (field 3) is the agency's own time.
+        if let (1, Field::Bytes(h)) = (f, &v) {
+            let mut hr = Reader::new(h);
+            while let Some((f, v)) = hr.next()? {
+                if let (3, Field::Varint(t)) = (f, v) {
+                    stale = feed.fetched_at > 0 && t > 0 && feed.fetched_at - (t.min(i64::MAX as u64) as i64) > STALE_AFTER;
+                }
+            }
+            continue;
+        }
         let (2, Field::Bytes(entity)) = (f, v) else { continue };
         let mut er = Reader::new(entity);
         while let Some((f, v)) = er.next()? {
             match (f, v) {
+                (3, Field::Bytes(_)) if stale => {
+                    if !counted {
+                        feed.stale_parts += 1;
+                        counted = true;
+                    }
+                }
                 (3, Field::Bytes(tu)) => trip_update(tu, feed)?,
                 (4, Field::Bytes(vp)) => {
                     if let Some(v) = vehicle(vp)? {
@@ -752,8 +828,10 @@ pub fn read_feed_prefixed(bytes: &[u8], feed: &mut LiveFeed, prefixes: &[&str]) 
     if prefixes.iter().all(|p| p.is_empty()) {
         return read_feed(bytes, feed);
     }
-    let mut part = LiveFeed::default();
+    let mut part = LiveFeed { fetched_at: feed.fetched_at, ..Default::default() };
     read_feed(bytes, &mut part)?;
+    feed.serial = part.serial;
+    feed.stale_parts += part.stale_parts;
     let all = |id: &str| prefixes.iter().map(|p| format!("{p}{id}")).collect::<Vec<_>>();
     for (trip, d) in part.delays {
         let by_stop: HashMap<String, i32> = d.by_stop.iter().flat_map(|(s, &v)| all(s).into_iter().map(move |s| (s, v))).collect();
@@ -766,8 +844,17 @@ pub fn read_feed_prefixed(bytes: &[u8], feed: &mut LiveFeed, prefixes: &[&str]) 
     }
     for (trip, c) in part.crowding {
         let by_stop: HashMap<String, Vec<u8>> = c.by_stop.iter().flat_map(|(s, v)| all(s).into_iter().map(move |s| (s, v.clone()))).collect();
+        // Merged, as the unprefixed reader does: trip updates give each carriage at each
+        // stop, positions the train now, and neither should wipe out the other.
         for t in all(&trip) {
-            feed.crowding.insert(t, Crowding { by_stop: by_stop.clone(), ..c.clone() });
+            let e = feed.crowding.entry(t).or_default();
+            e.by_stop.extend(by_stop.iter().map(|(k, v)| (k.clone(), v.clone())));
+            if !c.cars.is_empty() {
+                e.cars = c.cars.clone();
+            }
+            if c.train.is_some() {
+                e.train = c.train;
+            }
         }
     }
     for a in part.alerts {
@@ -1150,5 +1237,107 @@ pub(crate) mod tests {
         let live = TrainPick::new(&j, &tt).live(&feed);
         let shown: Vec<(&str, bool)> = live.iter().map(|t| (t.trip_id.as_str(), t.own)).collect();
         assert_eq!(shown, vec![("ufd1", true), ("ufd7", false), ("cbe1", true)]);
+    }
+    fn header(ts: i64) -> Vec<u8> {
+        msg(1, &cat(&[s(1, "2.0"), int(3, ts)]))
+    }
+    fn delayed_trip(id: &str, delay: i64) -> Vec<u8> {
+        // entity { trip_update { trip { trip_id } stop_time_update { departure { delay } stop_id } } }
+        let stu = cat(&[msg(3, &int(1, delay)), s(4, "WTL")]);
+        msg(2, &msg(3, &cat(&[msg(1, &s(1, id)), msg(2, &stu)])))
+    }
+
+    #[test]
+    fn a_frozen_feed_says_nothing_about_delays() {
+        let body = cat(&[header(10_000), delayed_trip("cbe1", 300)]);
+        // Fresh: read.
+        let mut f = LiveFeed { fetched_at: 10_000 + 60, ..Default::default() };
+        read_feed(&body, &mut f).unwrap();
+        assert_eq!(f.delays.get("cbe1").and_then(|d| d.next), Some(300));
+        assert_eq!(f.stale_parts, 0);
+        // The agency's own time an hour behind when it came: its delays are left out.
+        let mut f = LiveFeed { fetched_at: 10_000 + 3600, ..Default::default() };
+        read_feed(&body, &mut f).unwrap();
+        assert!(f.delays.is_empty());
+        assert_eq!(f.stale_parts, 1);
+        // Same through a prefixed read, which counts it on the whole feed.
+        let mut f = LiveFeed { fetched_at: 10_000 + 3600, ..Default::default() };
+        read_feed_prefixed(&body, &mut f, &["tram:"]).unwrap();
+        assert!(f.delays.is_empty());
+        assert_eq!(f.stale_parts, 1);
+        // Each read is told apart, so a session never mistakes one download for another.
+        let (mut a, mut b) = (LiveFeed::default(), LiveFeed::default());
+        read_feed(&body, &mut a).unwrap();
+        read_feed(&body, &mut b).unwrap();
+        assert_ne!(a.serial, b.serial);
+    }
+
+    #[test]
+    fn silly_delays_are_left_out() {
+        for d in [i64::from(i32::MAX), i64::from(i32::MIN), 7 * 3600, -7 * 3600] {
+            let mut f = LiveFeed::default();
+            read_feed(&delayed_trip("cbe1", d), &mut f).unwrap();
+            assert!(f.delays.is_empty(), "{d}");
+        }
+        let mut f = LiveFeed::default();
+        read_feed(&delayed_trip("cbe1", -120), &mut f).unwrap();
+        assert_eq!(f.delays.get("cbe1").and_then(|d| d.next), Some(-120));
+    }
+
+    #[test]
+    fn a_later_part_of_a_through_train_being_cancelled_leaves_yours_alone() {
+        // One train, Westall to Town Hall as "a", then on to Upfield as "b".
+        let stations = vec![Station::new("WTL", "Westall"), Station::new("THL", "Town Hall"), Station::new("UFD", "Upfield")];
+        let trips = vec![TripInfo { gtfs_id: "a+b".into(), line: 0, headsign: "Upfield".into(), parts: vec![(hm(8, 0), "Town Hall".into()), (hm(8, 30), "Upfield".into())] }];
+        let conns = vec![
+            Connection { from: 0, to: 1, departure: hm(8, 0), arrival: hm(8, 30), trip: 0, line: 0, platforms: [0, 0] },
+            Connection { from: 1, to: 2, departure: hm(8, 30), arrival: hm(9, 0), trip: 0, line: 0, platforms: [0, 0] },
+        ];
+        let tt = Timetable::new(stations, trips, vec!["Cranbourne".into()], conns, &[], None);
+        let j = Journey { legs: vec![Leg::Ride { from: 0, to: 1, start: hm(8, 0), end: hm(8, 30), trip: 0, stops: 1 }] };
+        let mut f = LiveFeed::default();
+        f.cancelled.insert("b".into());
+        let l = journey_live(&j, &tt, &f, false, true);
+        assert!(!l.cancelled, "{l:?}");
+        f.cancelled.insert("a".into());
+        assert!(journey_live(&j, &tt, &f, false, true).cancelled);
+    }
+
+    #[test]
+    fn a_delay_holds_from_the_last_stop_given_before_yours() {
+        let (tt, j) = network(false);
+        // The feed gives the Upfield train +2 to start with and +5 at Upfield. You board at
+        // Flinders Street, which it doesn't name: the +2 holds there.
+        let mut f = LiveFeed::default();
+        f.delays.insert("ufd1".into(), TripDelay { by_stop: [("UFD".to_string(), 300)].into_iter().collect(), next: Some(120) });
+        let l = journey_live(&j, &tt, &f, false, true);
+        assert_eq!(l.legs[2].offset, Some(2));
+        // And the get-off time follows the delay given at your stop.
+        assert_eq!(l.legs[2].due, Some(hm(9, 15)));
+        // Planned on live times, the leg's own end is already the live one.
+        assert_eq!(journey_live(&j, &tt, &f, true, true).legs[2].due, Some(hm(9, 10)));
+    }
+
+    #[test]
+    fn crowding_from_two_prefixed_feeds_is_merged() {
+        // Sydney's trip updates (each carriage at each stop), then its positions (the train
+        // now): the second mustn't wipe out the first.
+        let mut f = LiveFeed::default();
+        let car = |pos: i64, occ: i64| msg(1007, &cat(&[int(2, pos), int(3, occ)]));
+        let stu = cat(&[s(4, "S1"), car(1, 1), car(2, 3)]);
+        let trip_updates = msg(2, &msg(3, &cat(&[msg(1, &s(1, "t1")), msg(2, &stu)])));
+        let f32_field = |field: u64, x: f32| {
+            let mut o = Vec::new();
+            varint((field << 3) | 5, &mut o);
+            o.extend_from_slice(&x.to_le_bytes());
+            o
+        };
+        let position = msg(2, &cat(&[f32_field(1, -33.87), f32_field(2, 151.2)]));
+        let vehicle = msg(2, &msg(4, &cat(&[msg(1, &s(1, "t1")), position, int(9, 2)])));
+        read_feed_prefixed(&trip_updates, &mut f, &["syd:"]).unwrap();
+        read_feed_prefixed(&vehicle, &mut f, &["syd:"]).unwrap();
+        let c = f.crowding.get("syd:t1").expect("crowding kept");
+        assert_eq!(c.by_stop.get("syd:S1"), Some(&vec![1, 3]), "{c:?}");
+        assert_eq!(c.train, Some(2));
     }
 }

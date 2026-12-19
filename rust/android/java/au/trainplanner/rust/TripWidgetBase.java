@@ -120,6 +120,10 @@ abstract class TripWidgetBase extends AppWidgetProvider {
                     if (mine != draws.get()) return;
                     for (int id : ids) manager.updateAppWidget(id, views);
                 }
+            } catch (Throwable t) {
+                // Anything thrown on this thread would end the whole app; the widget keeps
+                // what it showed and tries again at its next refresh.
+                android.util.Log.w("trainplanner", "widget: " + t);
             } finally {
                 pending.finish();
             }

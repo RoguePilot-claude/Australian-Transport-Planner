@@ -109,7 +109,10 @@ pub fn saved_news(session: &mut Session, trips: &[Favourite], back: bool, today:
         let late = v.legs.iter().filter_map(|l| l.live_offset.parse::<i32>().ok()).max().unwrap_or(0);
         let what = match v.live_level {
             LiveLevel::Problem => {
-                worst = "train cancelled";
+                let cancelled = v.live_summary.starts_with("A train on this trip is cancelled");
+                if cancelled || worst.is_empty() || worst == "running late" || worst == "service alert" {
+                    worst = if cancelled { "train cancelled" } else { "you may miss a change" };
+                }
                 v.live_summary.split(". ").next().unwrap_or("Disruption").to_string()
             }
             _ if late >= NOTIFY_LATE_MIN => {

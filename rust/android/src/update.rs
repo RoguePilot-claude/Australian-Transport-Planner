@@ -24,6 +24,16 @@ const JOB_CLASS: &str = "au.trainplanner.rust.TimetableJob";
 /// saved timetable at the same time.
 static WRITING: Mutex<()> = Mutex::new(());
 
+/// Holds [WRITING] while the timetable is written. A download that panicked leaves the lock
+/// poisoned but free, so it's taken anyway rather than blocking every update until restart.
+fn writing() -> Result<std::sync::MutexGuard<'static, ()>, String> {
+    match WRITING.try_lock() {
+        Ok(g) => Ok(g),
+        Err(std::sync::TryLockError::Poisoned(p)) => Ok(p.into_inner()),
+        Err(std::sync::TryLockError::WouldBlock) => Err("The timetable is already being updated. Try again in a few minutes.".to_string()),
+    }
+}
+
 /// Seconds since 1970, as the live feed and the timetable note count time.
 pub fn now_unix() -> i64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0)
@@ -107,7 +117,7 @@ fn remove_parts(parts: &[(Mode, PathBuf)]) {
 /// Downloads the city's timetable into its folder `dir` and saves it. `key` is the city's
 /// API key, which Sydney's download needs.
 pub fn download_and_save(dir: &Path, key: &str, progress: &Progress) -> Result<Feed, String> {
-    let _writing = WRITING.try_lock().map_err(|_| "The timetable is already being updated. Try again in a few minutes.".to_string())?;
+    let _writing = writing()?;
     let c = city();
     match c.source() {
         Source::Victorian(url) => download_victorian(dir, url, progress),
@@ -207,7 +217,7 @@ fn reading_part(mode: Option<Mode>) -> String {
 
 /// Reads a full Victorian zip, or a plain GTFS zip, and saves it as the timetable.
 pub fn import_and_save(zip: &Path, dir: &Path, progress: &Progress) -> Result<Feed, String> {
-    let _writing = WRITING.try_lock().map_err(|_| "The timetable is already being updated. Try again in a few minutes.".to_string())?;
+    let _writing = writing()?;
     let parts_dir = dir.join("parts");
     std::fs::create_dir_all(&parts_dir).map_err(|e| e.to_string())?;
     let parts = Feed::extract_parts(zip, &parts_dir).map_err(|e| e.to_string())?;
