@@ -59,7 +59,7 @@ start
 wait 10
 tapabs 370 862
 wait 3
-find Rusty robot
+tapabs 155 329
 wait 8
 shot settings-rusty-icon-chosen
 key HOME
