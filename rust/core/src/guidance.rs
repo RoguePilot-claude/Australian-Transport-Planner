@@ -342,10 +342,10 @@ impl Guide {
             // another, or the name changes.
             let turns = g.choice && (angle.abs() >= 45.0 || (angle.abs() >= 15.0 && (renamed || g.straighter)));
             let joins = g.choice && renamed;
-            // A crossing on its own is said for a road with some traffic: a named one, or a
-            // busy one, or at lights. Quiet side streets along a path go unsaid.
+            // A crossing on its own is said for a busy road, or at lights. Side streets along
+            // a path go unsaid.
             if !(turns || joins || walk_start || walk_end) {
-                g.cross = g.cross.filter(|c| c.lights || c.stress >= 3 || (c.stress >= 2 && c.name.is_some()));
+                g.cross = g.cross.filter(|c| c.lights || c.stress >= 3);
             }
             if !(g.cross.is_some() || turns || joins || walk_start || walk_end) {
                 continue;
