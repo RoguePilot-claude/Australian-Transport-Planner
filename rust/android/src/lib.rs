@@ -679,6 +679,8 @@ pub fn run(base_dir: PathBuf, external_dir: Option<PathBuf>) -> Result<(), slint
     let ticker = every(&ui, &app, Duration::from_secs(30), half_minute_tick);
     let loc_timer = every(&ui, &app, Duration::from_secs(1), |ui, app| {
         if RESUMED.swap(false, std::sync::atomic::Ordering::Relaxed) {
+            // TalkBack may have been turned on or off meanwhile: ask again at the next tick.
+            TALKBACK.with(|t| t.borrow_mut().ticks = 0);
             // Back from Android's settings, perhaps having allowed exact alarms or turned the
             // phone's dark mode on or off.
             let s = app.lock().unwrap().session.settings();
@@ -770,7 +772,9 @@ fn talkback_send_scrolled(ui: &AppWindow, scrolled: Option<[f32; 4]>) {
     let scrolled = scrolled.and_then(|r| nodes.iter().position(|n| n.kind == "scroll" && n.rect == r));
     let text = TALKBACK.with(|t| {
         let mut t = t.borrow_mut();
-        if t.sent == body {
+        // After TalkBack's scroll the list goes again even if a tick sent it already, so the
+        // scroll is told.
+        if t.sent == body && scrolled.is_none() {
             return None;
         }
         t.generation += 1;
@@ -951,6 +955,7 @@ fn box_picked(ui: &AppWindow, app: &Shared, which: i32, name: SharedString) {
         search_address(ui, app, which, q.to_string());
         return;
     }
+    talkback_say(&format!("{} is {name}", if which == 2 { "To" } else { "From" }));
     set_box_text(ui, which, name);
     set_box_matches(ui, which, Vec::new());
     show_favourites(ui, app);

@@ -200,6 +200,11 @@ fn tidy(found: &mut Vec<(Node, Option<ElementHandle>)>) {
         if found.iter().any(|(a, _)| a.acts() && !a.label.is_empty() && (in_it(a) || (over_it(a) && said(a)))) {
             gone[i] = true;
         }
+        // A row read as one ("Frankston, 4 min, 08:12, platform 2") has its parts read in it.
+        let bigger = |a: &Node| a.rect[2] * a.rect[3] > n.rect[2] * n.rect[3] + 1.0;
+        if found.iter().any(|(a, _)| a.kind == "text" && !a.label.is_empty() && bigger(a) && in_it(a)) {
+            gone[i] = true;
+        }
     }
     for i in 0..found.len() {
         if found[i].0.kind != "edit" || !found[i].0.label.is_empty() {
@@ -242,12 +247,10 @@ fn tidy(found: &mut Vec<(Node, Option<ElementHandle>)>) {
 /// scrolling parts, and numbers the parents again.
 fn order(found: Vec<(Node, Option<ElementHandle>)>) -> (Vec<Node>, Vec<ElementHandle>) {
     let kids = |p: Option<usize>| {
+        // The order app.slint has them in (which reads as a page does, column by column on the
+        // map), with the tabs along the bottom last though they're written before the page.
         let mut k: Vec<usize> = (0..found.len()).filter(|&i| found[i].0.parent == p).collect();
-        k.sort_by(|&a, &b| {
-            let (ra, rb) = (found[a].0.rect, found[b].0.rect);
-            // Rows a few pixels apart read as one line, left to right.
-            if (ra[1] - rb[1]).abs() < 4.0 { ra[0].total_cmp(&rb[0]) } else { ra[1].total_cmp(&rb[1]) }
-        });
+        k.sort_by_key(|&i| found[i].0.kind == "tab");
         k
     };
     fn has_any(found: &[(Node, Option<ElementHandle>)], i: usize) -> bool {
@@ -322,6 +325,10 @@ pub enum Action {
     /// Scroll a scrolling part on by most of its height, or back.
     Forward,
     Backward,
+    /// Scroll a scrolling part to its top or its end: TalkBack has come into it from above
+    /// or below.
+    Top,
+    End,
 }
 
 impl Action {
@@ -331,6 +338,8 @@ impl Action {
             0 => Some(Action::Click),
             1 => Some(Action::Forward),
             2 => Some(Action::Backward),
+            3 => Some(Action::Top),
+            4 => Some(Action::End),
             _ => None,
         }
     }
@@ -351,6 +360,8 @@ pub fn act(window: &slint::Window, e: &ElementHandle, action: Action) {
         }
         Action::Forward => e.scroll(0.0, -r[3] * 0.8),
         Action::Backward => e.scroll(0.0, r[3] * 0.8),
+        Action::Top => e.scroll(0.0, 1.0e6),
+        Action::End => e.scroll(0.0, -1.0e6),
     }
 }
 

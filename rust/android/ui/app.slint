@@ -727,7 +727,8 @@ component Nearby inherits Card {
             for d in st.deps: HorizontalLayout {
                 spacing: 8px;
                 accessible-role: text;
-                accessible-label: d.line + " to " + d.headsign + ", " + d.mins + (d.live != "" ? ", " + d.live : "");
+                // "Frankston" for a line that runs to where it's named for, not "Frankston to Frankston".
+                accessible-label: (d.line == d.headsign ? d.line : d.line + " to " + d.headsign) + ", " + d.mins + (d.time != "" ? ", " + d.time : "") + (d.platform != "" ? ", platform " + d.platform : "") + (d.live != "" ? ", " + d.live : "");
                 Text { text: d.mins; min-width: 52px; font-size: 15px * Type.scale; font-weight: 800; vertical-alignment: center; color: d.level == 3 ? Tone.bad : Look.ink; }
                 VerticalLayout {
                     alignment: center;
@@ -2578,6 +2579,7 @@ export component AppWindow inherits Window {
                             time-field := LineEdit {
                                 width: 100%;
                                 text <=> root.time-text;
+                                accessible-label: root.arrive-by ? "Arrive by time" : "Leave after time";
                                 placeholder-text: "HH:MM";
                                 input-type: InputType.number;
                                 read-only: true;
@@ -3716,6 +3718,7 @@ export component AppWindow inherits Window {
                             fav-time := LineEdit {
                                 width: 100%;
                                 text <=> root.time-text;
+                                accessible-label: root.arrive-by ? "Arrive by time" : "Leave after time";
                                 placeholder-text: "HH:MM";
                                 input-type: InputType.number;
                                 read-only: true;

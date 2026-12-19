@@ -806,6 +806,14 @@ mod talkback {
         assert!(moved.is_none_or(|y| y < before), "scrolled forward: {before} -> {moved:?}");
         access::act(app.window(), &access::walk(&app, W, H).1[scroll], Action::Backward);
         tick();
+        // To the end and back to the top, as TalkBack coming in from below or above.
+        access::act(app.window(), &access::walk(&app, W, H).1[scroll], Action::End);
+        tick();
+        let (end, _) = access::walk(&app, W, H);
+        assert_eq!(end[scroll].value, "b", "at the end it only scrolls back");
+        access::act(app.window(), &access::walk(&app, W, H).1[scroll], Action::Top);
+        tick();
+        assert_eq!(access::walk(&app, W, H).0[scroll].value, "f", "back at the top");
 
         // A double tap on the Saved tab opens it.
         let (nodes, elements) = access::walk(&app, W, H);
@@ -842,6 +850,24 @@ mod talkback {
         assert!(access::find(&nodes, "button", "Zoom in").is_some() && access::find(&nodes, "button", "Zoom out").is_some(), "{nodes:#?}");
         assert!(access::find(&nodes, "edit", "Search stops or places").is_some(), "{nodes:#?}");
         assert!(!nodes.iter().any(|n| n.label.contains("80 px")), "the map's scale isn't read: {nodes:#?}");
+        // The kinds of transport on the left, then the zoom buttons on the right, not by turns.
+        let at = |l: &str| nodes.iter().position(|n| n.label.starts_with(l)).unwrap_or_else(|| panic!("{l}: {nodes:#?}"));
+        assert!(at("Trains") < at("Buses") && at("Buses") < at("Zoom in"), "{nodes:#?}");
+
+        // A departure near you is one item, and a line named for where it goes says it once.
+        app.set_tab(0);
+        let dep = |line: &str, to: &str| NearbyDep { line: line.into(), headsign: to.into(), mins: "4 min".into(), time: "08:12".into(), platform: "2".into(), ..Default::default() };
+        let stop = NearbyStop {
+            name: "Richmond".into(),
+            away: "300 m".into(),
+            deps: std::rc::Rc::new(slint::VecModel::from(vec![dep("Frankston", "Frankston"), dep("Sandringham", "Flinders Street")])).into(),
+        };
+        app.set_nearby(std::rc::Rc::new(slint::VecModel::from(vec![stop])).into());
+        tick();
+        let (nodes, _) = access::walk(&app, W, H);
+        let rows: Vec<&str> = nodes.iter().map(|n| n.label.as_str()).filter(|l| l.contains("Frankston") || l.contains("Sandringham")).collect();
+        assert_eq!(rows, ["Frankston, 4 min, 08:12, platform 2", "Sandringham to Flinders Street, 4 min, 08:12, platform 2"], "{nodes:#?}");
+        assert!(!nodes.iter().any(|n| n.label == "4 min"), "the row's parts aren't read again");
     }
 
     #[test]
