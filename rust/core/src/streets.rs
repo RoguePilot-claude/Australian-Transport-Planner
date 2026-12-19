@@ -39,6 +39,22 @@ pub const REFRESH_DAYS: i64 = 35;
 pub const WALK_RADIUS_M: f64 = 400.0;
 pub const WALK_LIMIT_M: f64 = 1000.0;
 
+/// Two points this close are taken to be across a road from each other (two stops either side,
+/// a stop and a place opposite): you can cross straight over, though the map, drawing the
+/// footpaths either side, only joins them at a corner far off. Their walk is never longer than
+/// the straight-line guess (1.3 times the straight line).
+pub const CROSS_M: f64 = 60.0;
+
+/// The walk between two points `straight` metres apart that the street map makes `street`
+/// metres: no longer than crossing straight over when they're across a road (see [CROSS_M]).
+pub fn with_crossing(street: f64, straight: f64) -> f64 {
+    if straight <= CROSS_M {
+        street.min(straight * 1.3)
+    } else {
+        street
+    }
+}
+
 /// Edge flags.
 /// Steps (highway=steps).
 pub const STEPS: u8 = 1;
@@ -677,9 +693,17 @@ enum End {
 pub fn walk_between(s: &Streets, a: LatLon, b: LatLon, limit_m: f64, step_free: bool) -> Option<Walk> {
     const SNAP_M: f64 = 250.0;
     let (sa, sb) = (s.snap(a, SNAP_M, step_free)?, s.snap(b, SNAP_M, step_free)?);
+    let straight = geo::metres(a, b);
     let mut w = Walker::new(s);
     w.search_for(sa, limit_m, step_free, &[sb]);
-    w.walk_to(a, &sb, b)
+    match w.walk_to(a, &sb, b) {
+        // Across the road: straight over (see [CROSS_M]).
+        Some(walk) if straight <= CROSS_M && walk.metres > straight * 1.3 => {
+            Some(Walk { metres: straight * 1.3, points: vec![a, b], has_steps: false })
+        }
+        None if straight <= CROSS_M => Some(Walk { metres: straight * 1.3, points: vec![a, b], has_steps: false }),
+        other => other,
+    }
 }
 
 /// Metres along the streets from `from` to each of `to`, by one search out to `limit_m`; None
@@ -691,7 +715,19 @@ pub fn walk_metres_to_many(s: &Streets, from: LatLon, to: &[LatLon], limit_m: f6
     let targets: Vec<Snap> = snaps.iter().flatten().copied().collect();
     let mut w = Walker::new(s);
     w.search_for(start, limit_m, step_free, &targets);
-    snaps.iter().map(|t| t.and_then(|t| w.metres_to(&t))).collect()
+    snaps
+        .iter()
+        .zip(to)
+        .map(|(t, &p)| {
+            let street = t.and_then(|t| w.metres_to(&t));
+            let straight = geo::metres(from, p);
+            match street {
+                Some(m) => Some(with_crossing(m, straight)),
+                None if straight <= CROSS_M => Some(straight * 1.3),
+                None => None,
+            }
+        })
+        .collect()
 }
 
 /// Street walks between stops close together, worked out once for a timetable and a street
@@ -815,6 +851,14 @@ impl StreetWalks {
             }
             for (j, m) in found {
                 let f = if need_free { free.get(&j).copied().flatten() } else { m };
+                // Two stops across the road from each other: straight over.
+                let straight = geo::metres(s.1, stops[j].1);
+                let cross = |m: Option<f64>| match m {
+                    Some(m) => Some(with_crossing(m, straight)),
+                    None if straight <= CROSS_M => Some(straight * 1.3),
+                    None => None,
+                };
+                let (m, f) = (cross(m), cross(f));
                 let (a, b) = (s.0.min(stops[j].0), s.0.max(stops[j].0));
                 pairs.insert((a, b), (to_u16(m), to_u16(f)));
             }
@@ -909,6 +953,19 @@ pub(crate) mod tests {
         let w = walk_between(&s, east(20.0), east(70.0), 1000.0, false).unwrap();
         assert!((w.metres - 50.0).abs() < 1.0, "{w:?}");
         assert_eq!(w.minutes(), 1);
+    }
+
+    #[test]
+    fn two_points_across_the_road_cross_straight_over() {
+        assert_eq!(with_crossing(900.0, 20.0), 26.0);
+        assert_eq!(with_crossing(900.0, 200.0), 900.0);
+        assert_eq!(with_crossing(10.0, 20.0), 10.0);
+        // Two stops 30 m apart either side of the block's north street, only joined by it at
+        // the corners when you can't cross: straight over.
+        let s = block();
+        let north = |m: f64| LatLon::new(-37.8 + m / geo::M_PER_DEG_LAT, 144.96 + 50.0 / geo::m_per_deg_lon(-37.8));
+        let w = walk_between(&s, north(15.0), north(-15.0), 1000.0, false).unwrap();
+        assert!(w.metres <= 39.1, "{w:?}");
     }
 
     #[test]
