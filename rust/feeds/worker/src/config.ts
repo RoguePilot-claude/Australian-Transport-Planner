@@ -18,6 +18,9 @@ export const CITIES: Record<string, CityConfig> = {
   sydney: { trips: 30, positions: 20, alerts: 120, perMinute: 240, perDay: 55000, gapMs: 250 },
   // Auckland Transport: 600 a minute, 35,000 a week. Paced to 32,000 a week.
   auckland: { trips: 40, positions: 30, alerts: 300, perMinute: 500, perDay: Math.floor(32000 / 7), gapMs: 0 },
+  // Translink (Brisbane, SEQ) and Adelaide Metro: open feeds, no key, no published limit.
+  brisbane: { trips: 30, positions: 15, alerts: 120, perMinute: 60, gapMs: 0 },
+  adelaide: { trips: 60, positions: 15, alerts: 120, perMinute: 30, gapMs: 0 },
 };
 
 export const MAX_STALE_S = 300; // older than this: 503, not shown as live
@@ -32,6 +35,9 @@ export function agencyHeaders(city: string, key: string): Record<string, string>
       return { Authorization: `apikey ${key}` };
     case "auckland":
       return { "Ocp-Apim-Subscription-Key": key, Accept: "application/x-protobuf" };
+    case "canberra":
+      // HTTP Basic: CANBERRA_KEY is "client id:client secret".
+      return { Authorization: `Basic ${btoa(key)}` };
     default:
       return {};
   }

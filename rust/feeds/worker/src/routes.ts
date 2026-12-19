@@ -8,6 +8,7 @@ export interface Env {
   MELBOURNE_KEY?: string;
   SYDNEY_KEY?: string;
   AUCKLAND_KEY?: string;
+  CANBERRA_KEY?: string;
   STATUS_TOKEN?: string;
   REQUIRE_CLIENT?: string;
   PER_IP_PER_MINUTE?: string;

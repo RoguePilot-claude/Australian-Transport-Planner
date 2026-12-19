@@ -47,6 +47,19 @@ pub const NEW_ZEALAND: Zone = Zone {
     summer: Some((Change { month: 9, sunday: Sunday::Last }, Change { month: 4, sunday: Sunday::First })),
 };
 
+/// Queensland: UTC+10 all year.
+pub const QUEENSLAND: Zone = Zone { name: "Australia/Brisbane", standard_minutes: 600, summer: None };
+
+/// South Australia: UTC+9:30, summer time on the same days as Victoria and New South Wales.
+pub const SOUTH_AUSTRALIA: Zone = Zone {
+    name: "Australia/Adelaide",
+    standard_minutes: 570,
+    summer: Some((Change { month: 10, sunday: Sunday::First }, Change { month: 4, sunday: Sunday::First })),
+};
+
+/// Western Australia: UTC+8 all year.
+pub const WESTERN_AUSTRALIA: Zone = Zone { name: "Australia/Perth", standard_minutes: 480, summer: None };
+
 const DAY: i64 = 86_400;
 
 /// Days since 1970-01-01 of a calendar date.
@@ -140,6 +153,15 @@ mod tests {
         assert_eq!(z.offset_minutes(utc(2026, 10, 3, 15, 59)), 600);
         assert_eq!(z.offset_minutes(utc(2026, 10, 3, 16, 0)), 660);
         assert_eq!(hm(&z, utc(2026, 10, 3, 16, 0)), ("2026-10-04".into(), 3 * 60));
+    }
+
+    #[test]
+    fn brisbane_adelaide_and_perth() {
+        let t = utc(2026, 12, 19, 0, 42);
+        assert_eq!(hm(&QUEENSLAND, t).1, 10 * 60 + 42);
+        assert_eq!(hm(&SOUTH_AUSTRALIA, t).1, 11 * 60 + 12);
+        assert_eq!(hm(&WESTERN_AUSTRALIA, t).1, 8 * 60 + 42);
+        assert_eq!(SOUTH_AUSTRALIA.offset_minutes(utc(2026, 7, 1, 0, 0)), 570);
     }
 
     #[test]

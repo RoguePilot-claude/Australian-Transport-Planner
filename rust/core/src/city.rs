@@ -46,6 +46,13 @@ pub enum City {
     #[default]
     Melbourne,
     Sydney,
+    /// Brisbane and South East Queensland (Translink), the Gold Coast included.
+    Brisbane,
+    Adelaide,
+    Perth,
+    Canberra,
+    /// Hobart, with the rest of Tasmania in the same timetable.
+    Hobart,
     Auckland,
 }
 
@@ -164,15 +171,60 @@ const AKL_TRIPS: [LiveUrl; 1] = [live("https://api.at.govt.nz/realtime/legacy/tr
 const AKL_ALERTS: [LiveUrl; 1] = [live("https://api.at.govt.nz/realtime/legacy/servicealerts", &[""])];
 const AKL_POSITIONS: [LiveUrl; 1] = [live("https://api.at.govt.nz/realtime/legacy/vehiclelocations", &[""])];
 
+/// Translink (South East Queensland): one open zip for trains, the Gold Coast light rail,
+/// buses and ferries; open live feeds per mode, buses left out as in Sydney.
+const SEQ_PARTS: [Part; 1] = [Part { mode: None, prefix: "", file: "seq", url: "https://gtfsrt.api.translink.com.au/GTFS/SEQ_GTFS.zip" }];
+const SEQ_TRIPS: [LiveUrl; 3] = [
+    live("https://gtfsrt.api.translink.com.au/api/realtime/SEQ/TripUpdates/Rail", &[""]),
+    live("https://gtfsrt.api.translink.com.au/api/realtime/SEQ/TripUpdates/Tram", &[""]),
+    live("https://gtfsrt.api.translink.com.au/api/realtime/SEQ/TripUpdates/Ferry", &[""]),
+];
+const SEQ_ALERTS: [LiveUrl; 1] = [live("https://gtfsrt.api.translink.com.au/api/realtime/SEQ/alerts", &[""])];
+const SEQ_POSITIONS: [LiveUrl; 3] = [
+    live("https://gtfsrt.api.translink.com.au/api/realtime/SEQ/VehiclePositions/Rail", &[""]),
+    live("https://gtfsrt.api.translink.com.au/api/realtime/SEQ/VehiclePositions/Tram", &[""]),
+    live("https://gtfsrt.api.translink.com.au/api/realtime/SEQ/VehiclePositions/Ferry", &[""]),
+];
+
+/// Adelaide Metro: one open zip (trains, trams, buses) and open live feeds for everything.
+const ADL_PARTS: [Part; 1] =
+    [Part { mode: None, prefix: "", file: "adelaide", url: "https://gtfs.adelaidemetro.com.au/v1/static/latest/google_transit.zip" }];
+const ADL_TRIPS: [LiveUrl; 1] = [live("https://gtfs.adelaidemetro.com.au/v1/realtime/trip_updates", &[""])];
+const ADL_ALERTS: [LiveUrl; 1] = [live("https://gtfs.adelaidemetro.com.au/v1/realtime/service_alerts", &[""])];
+const ADL_POSITIONS: [LiveUrl; 1] = [live("https://gtfs.adelaidemetro.com.au/v1/realtime/vehicle_positions", &[""])];
+
+/// Perth: the Public Transport Authority's open zip (trains, buses, ferries). No open live data.
+const PER_PARTS: [Part; 1] = [Part {
+    mode: None,
+    prefix: "",
+    file: "perth",
+    url: "https://www.transperth.wa.gov.au/TimetablePDFs/GoogleTransit/Production/google_transit.zip",
+}];
+
+/// Canberra: Transport Canberra's zip (buses, light rail) needs a client id and secret. Its
+/// live feeds' addresses weren't published where we looked, so none yet.
+const CBR_PARTS: [Part; 1] =
+    [Part { mode: None, prefix: "", file: "canberra", url: "https://transport.api.act.gov.au/gtfs/data/gtfs/v2/google_transit.zip" }];
+
+/// Tasmania's one open zip (Metro Tasmania and the other operators). No live data.
+const TAS_PARTS: [Part; 1] =
+    [Part { mode: None, prefix: "", file: "tasmania", url: "https://www.transport.tas.gov.au/__data/assets/file/0011/557615/tas_gtfs.zip" }];
+
 impl City {
     /// In the order Settings lists them.
-    pub const ALL: [City; 3] = [City::Melbourne, City::Sydney, City::Auckland];
+    pub const ALL: [City; 8] =
+        [City::Melbourne, City::Sydney, City::Brisbane, City::Adelaide, City::Perth, City::Canberra, City::Hobart, City::Auckland];
 
     /// The id saved in [CITY_FILE] and used for its folder.
     pub fn id(self) -> &'static str {
         match self {
             City::Melbourne => "melbourne",
             City::Sydney => "sydney",
+            City::Brisbane => "brisbane",
+            City::Adelaide => "adelaide",
+            City::Perth => "perth",
+            City::Canberra => "canberra",
+            City::Hobart => "hobart",
             City::Auckland => "auckland",
         }
     }
@@ -181,6 +233,11 @@ impl City {
         match self {
             City::Melbourne => "Melbourne",
             City::Sydney => "Sydney",
+            City::Brisbane => "Brisbane and South East Queensland",
+            City::Adelaide => "Adelaide",
+            City::Perth => "Perth",
+            City::Canberra => "Canberra",
+            City::Hobart => "Hobart and Tasmania",
             City::Auckland => "Auckland",
         }
     }
@@ -214,6 +271,13 @@ impl City {
         match self {
             City::Melbourne => "Transport Victoria",
             City::Sydney => "Transport for NSW",
+            City::Brisbane => "Translink",
+            City::Adelaide => "Adelaide Metro",
+            // The licence asks to say the data is free from www.transperth.wa.gov.au, and not
+            // to use the Transperth name or marks with it.
+            City::Perth => "the Public Transport Authority of WA (free from www.transperth.wa.gov.au)",
+            City::Canberra => "Transport Canberra",
+            City::Hobart => "the Tasmanian Government (Transport Tasmania)",
             City::Auckland => "Auckland Transport",
         }
     }
@@ -223,6 +287,11 @@ impl City {
         match self {
             City::Melbourne => "https://opendata.transport.vic.gov.au",
             City::Sydney => "https://opendata.transport.nsw.gov.au",
+            City::Brisbane => "https://translink.com.au/about-translink/open-data",
+            City::Adelaide => "https://www.adelaidemetro.com.au/developer-info",
+            City::Perth => "https://www.transperth.wa.gov.au/About/Spatial-Data-Access",
+            City::Canberra => "https://www.transport.act.gov.au/contact-us/information-for-developers",
+            City::Hobart => "https://www.transport.tas.gov.au/public_transport/gtfs-data",
             City::Auckland => "https://dev-portal.at.govt.nz",
         }
     }
@@ -233,6 +302,9 @@ impl City {
             City::Melbourne => "Make a free account on Transport Victoria's open data portal, then My Account, Profile, API tokens.",
             City::Sydney => "Make a free account on Transport for NSW's Open Data Hub, add an application and copy its API key.",
             City::Auckland => "Make a free account on Auckland Transport's developer portal, subscribe to the Realtime API and copy your subscription key.",
+            City::Brisbane | City::Adelaide => "No key needed: these live feeds are open to everyone.",
+            City::Perth | City::Hobart => "No key needed, and there's no open live data for this city yet, so plans use the timetable.",
+            City::Canberra => "Ask for access to the GTFS API on Transport Canberra's developer portal (approval takes a business day or two), then paste your client ID and client secret as id:secret. The timetable download needs it too.",
         }
     }
 
@@ -241,21 +313,36 @@ impl City {
             City::Melbourne => Source::Victorian(VIC_GTFS_URL),
             City::Sydney => Source::Parts(&SYD_PARTS),
             City::Auckland => Source::Parts(&AKL_PARTS),
+            City::Brisbane => Source::Parts(&SEQ_PARTS),
+            City::Adelaide => Source::Parts(&ADL_PARTS),
+            City::Perth => Source::Parts(&PER_PARTS),
+            City::Canberra => Source::Parts(&CBR_PARTS),
+            City::Hobart => Source::Parts(&TAS_PARTS),
         }
     }
 
     /// Whether downloading the timetable needs the API key too (Transport for NSW asks for
     /// it on every download; Transport Victoria's and Auckland Transport's are open).
     pub fn timetable_needs_key(self) -> bool {
-        self == City::Sydney
+        matches!(self, City::Sydney | City::Canberra)
+    }
+
+    /// Whether the city has live feeds at all.
+    pub fn has_live(self) -> bool {
+        !self.trip_updates().is_empty()
+    }
+
+    /// Whether its live feeds need an API key (Translink's and Adelaide Metro's are open).
+    pub fn live_needs_key(self) -> bool {
+        !matches!(self, City::Brisbane | City::Adelaide)
     }
 
     /// About how big the download is, for the button that starts it.
     pub fn download_size(self) -> &'static str {
         match self {
             City::Melbourne => "about 300 MB",
-            City::Sydney => "a large download",
-            City::Auckland => "a large download",
+            City::Brisbane => "about 40 MB",
+            _ => "a large download",
         }
     }
 
@@ -263,7 +350,7 @@ impl City {
     pub fn modes(self) -> &'static [Mode] {
         match self {
             City::Melbourne => &Mode::VICTORIAN,
-            City::Sydney | City::Auckland => &Mode::ALL,
+            _ => &Mode::ALL,
         }
     }
 
@@ -273,6 +360,9 @@ impl City {
             City::Melbourne => &VIC_TRIPS,
             City::Sydney => &SYD_TRIPS,
             City::Auckland => &AKL_TRIPS,
+            City::Brisbane => &SEQ_TRIPS,
+            City::Adelaide => &ADL_TRIPS,
+            City::Perth | City::Canberra | City::Hobart => &[],
         }
     }
 
@@ -281,6 +371,9 @@ impl City {
             City::Melbourne => &VIC_ALERTS,
             City::Sydney => &SYD_ALERTS,
             City::Auckland => &AKL_ALERTS,
+            City::Brisbane => &SEQ_ALERTS,
+            City::Adelaide => &ADL_ALERTS,
+            City::Perth | City::Canberra | City::Hobart => &[],
         }
     }
 
@@ -289,6 +382,9 @@ impl City {
             City::Melbourne => &VIC_POSITIONS,
             City::Sydney => &SYD_POSITIONS,
             City::Auckland => &AKL_POSITIONS,
+            City::Brisbane => &SEQ_POSITIONS,
+            City::Adelaide => &ADL_POSITIONS,
+            City::Perth | City::Canberra | City::Hobart => &[],
         }
     }
 
@@ -327,6 +423,9 @@ impl City {
             City::Melbourne => vec![("KeyID", key.clone()), ("Ocp-Apim-Subscription-Key", key)],
             City::Sydney => vec![("Authorization", format!("apikey {key}"))],
             City::Auckland => vec![("Ocp-Apim-Subscription-Key", key), ("Accept", "application/x-protobuf".to_string())],
+            // HTTP Basic: the client id and secret, typed as "id:secret".
+            City::Canberra => vec![("Authorization", format!("Basic {}", base64(key.as_bytes())))],
+            City::Brisbane | City::Adelaide | City::Perth | City::Hobart => Vec::new(),
         }
     }
 
@@ -350,6 +449,10 @@ impl City {
             (City::Sydney, false) => 30,
             (City::Auckland, true) => 30,
             (City::Auckland, false) => 60,
+            (City::Brisbane, true) => 10,
+            (City::Adelaide, true) => 15,
+            (_, true) => 15,
+            (_, false) => 30,
         }
     }
 
@@ -359,6 +462,11 @@ impl City {
             City::Melbourne => LatLon::new(-37.81, 144.96),
             City::Sydney => LatLon::new(-33.8688, 151.2093),
             City::Auckland => LatLon::new(-36.8485, 174.7633),
+            City::Brisbane => LatLon::new(-27.4698, 153.0251),
+            City::Adelaide => LatLon::new(-34.9285, 138.6007),
+            City::Perth => LatLon::new(-31.9523, 115.8613),
+            City::Canberra => LatLon::new(-35.2809, 149.1300),
+            City::Hobart => LatLon::new(-42.8821, 147.3272),
         }
     }
 
@@ -368,13 +476,21 @@ impl City {
             City::Melbourne => "144.3,-37.3,145.7,-38.6",
             City::Sydney => "150.5,-33.4,151.4,-34.2",
             City::Auckland => "174.4,-36.4,175.3,-37.3",
+            City::Brisbane => "152.6,-26.3,153.6,-28.2",
+            City::Adelaide => "138.3,-34.5,139.0,-35.4",
+            City::Perth => "115.5,-31.4,116.3,-32.6",
+            City::Canberra => "148.9,-35.1,149.3,-35.6",
+            City::Hobart => "146.9,-42.6,147.7,-43.2",
         }
     }
 
     /// The city's clock: the timetable's times are in it, whatever zone the phone is in.
     pub fn zone(self) -> Zone {
         match self {
-            City::Melbourne | City::Sydney => tz::AUSTRALIA_EAST,
+            City::Melbourne | City::Sydney | City::Canberra | City::Hobart => tz::AUSTRALIA_EAST,
+            City::Brisbane => tz::QUEENSLAND,
+            City::Adelaide => tz::SOUTH_AUSTRALIA,
+            City::Perth => tz::WESTERN_AUSTRALIA,
             City::Auckland => tz::NEW_ZEALAND,
         }
     }
@@ -384,7 +500,7 @@ impl City {
     pub fn links(self) -> Vec<WalkingLink> {
         match self {
             City::Melbourne => links::defaults(),
-            City::Sydney | City::Auckland => Vec::new(),
+            _ => Vec::new(),
         }
     }
 
@@ -407,8 +523,26 @@ impl City {
             City::Melbourne => ("Westall", "Upfield"),
             City::Sydney => ("Parramatta", "Manly Wharf"),
             City::Auckland => ("Britomart", "Devonport"),
+            City::Brisbane => ("Central", "Fortitude Valley"),
+            City::Adelaide => ("Adelaide", "Glenelg"),
+            City::Perth => ("Perth", "Fremantle"),
+            City::Canberra => ("Gungahlin Place", "Alinga Street"),
+            City::Hobart => ("Hobart", "Glenorchy"),
         }
     }
+}
+
+/// Standard base64, for HTTP Basic sign-ins.
+pub fn base64(bytes: &[u8]) -> String {
+    const A: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::new();
+    for c in bytes.chunks(3) {
+        let n = (c[0] as u32) << 16 | (*c.get(1).unwrap_or(&0) as u32) << 8 | *c.get(2).unwrap_or(&0) as u32;
+        for i in 0..4 {
+            out.push(if i <= c.len() { A[(n >> (18 - 6 * i) & 63) as usize] as char } else { '=' });
+        }
+    }
+    out
 }
 
 #[cfg(test)]
@@ -450,7 +584,16 @@ mod tests {
         assert!(City::Auckland.live_headers("k").contains(&("Accept", "application/x-protobuf".to_string())));
         for c in City::ALL {
             assert_eq!(City::from_id(c.id()), Some(c));
+            // A city with live feeds has all three kinds; one without has none.
+            assert_eq!(c.trip_updates().is_empty(), c.positions().is_empty(), "{}", c.id());
+            if !c.live_needs_key() {
+                assert!(c.live_headers("anything").is_empty(), "{}", c.id());
+            }
         }
+        assert_eq!(base64(b"id:secret"), "aWQ6c2VjcmV0");
+        assert_eq!(base64(b"ab"), "YWI=");
+        assert_eq!(City::Canberra.live_headers("id:secret"), vec![("Authorization", "Basic aWQ6c2VjcmV0".to_string())]);
+        assert!(City::Brisbane.has_live() && !City::Perth.has_live() && !City::Brisbane.live_needs_key());
         assert!(City::Sydney.links().is_empty() && !City::Melbourne.links().is_empty());
         // Through a server of our own: same paths, no key.
         let via = Access::Proxy("https://feeds.example.com/");

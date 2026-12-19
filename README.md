@@ -80,16 +80,22 @@ installing the next build.
 
 ## Cities
 
-Settings > **City** picks Melbourne (the default), Sydney or Auckland. Each city keeps its
+Settings > **City** picks Melbourne (the default), Sydney, Brisbane and South East
+Queensland, Adelaide, Perth, Canberra, Hobart and Tasmania, or Auckland. Each city keeps its
 own timetable, saved trips, home and work, pinned trip and API key, so switching back finds
 everything as it was; the look, the other settings and the street map are shared. Switching
-starts the app again. Times are always the city's own (Auckland is two hours ahead of
-Melbourne and Sydney in summer), whatever zone the phone is in.
+starts the app again. Times are always the city's own (Perth, Adelaide, Brisbane and
+Auckland keep their own clocks), whatever zone the phone is in.
 
 | City | Timetable | Live delays | API key |
 |---|---|---|---|
 | Melbourne | Transport Victoria, one zip, no key | metro trains | Transport Victoria open data portal, for live info only |
 | Sydney | Transport for NSW, a download per part (trains, metro, three light rail lines, ferries, buses) | trains, metro, light rail, ferries (not buses: that feed is too big to fetch every two minutes) | Transport for NSW Open Data Hub, **needed for the timetable too** |
+| Brisbane and SEQ | Translink, one zip (trains, Gold Coast light rail, buses, ferries), no key | trains, light rail, ferries (not buses) | none: open feeds |
+| Adelaide | Adelaide Metro, one zip, no key | everything | none: open feeds |
+| Perth | the Public Transport Authority of WA (free from www.transperth.wa.gov.au), one zip, no key | none published | none |
+| Canberra | Transport Canberra, one zip (buses, light rail) | none yet (the feed addresses weren't published) | Transport Canberra developer portal client id and secret, typed as id:secret, **needed for the timetable** |
+| Hobart and Tasmania | Tasmanian Government, one zip for all of Tasmania, no key | none published | none |
 | Auckland | Auckland Transport, one zip (trains, buses, ferries), no key | trains, buses, ferries | Auckland Transport developer portal, for live info only |
 
 For Sydney, add the key under **Live delays** in Settings first, then tap **Update now**.
@@ -102,8 +108,8 @@ button and teal lines, which show only when the city has ferries) and as boats f
 positions. Melbourne's Queenscliff to Sorrento ferry is **not** in Transport Victoria's
 timetable, so it can't be planned yet; see `docs/DATA_SOURCES.md` for how it could be added.
 
-Not yet tried on real feeds: Sydney (this build machine can't reach Transport for NSW, and
-the timetable needs a key) and Auckland. The code is tested on small made-up timetables in
+Not yet tried on real feeds: every city but Melbourne (this build machine can't reach the
+agencies). The code is tested on small made-up timetables in
 both layouts.
 
 ## 2. The timetable

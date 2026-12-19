@@ -38,3 +38,44 @@ alerts_secs = 300
 per_minute = 500
 per_week = 32000
 timetable = "redirect"
+
+# Translink (Brisbane and South East Queensland): open feeds, no key, no published limit.
+# 7 feeds (rail, tram, ferry trip updates and positions, and alerts); buses left out.
+[city.brisbane]
+trips_secs = 30
+positions_secs = 15
+alerts_secs = 120
+per_minute = 60
+timetable = "redirect"
+
+# Adelaide Metro: open feeds, no key, no published limit. Positions update every 15 s and
+# trip updates every 60 s.
+[city.adelaide]
+trips_secs = 60
+positions_secs = 15
+alerts_secs = 120
+per_minute = 30
+timetable = "redirect"
+
+# Perth and Hobart: timetables only (open). Canberra: the timetable needs our client id and
+# secret (CANBERRA_KEY = "id:secret"), so it's mirrored; no live feeds yet.
+[city.perth]
+trips_secs = 60
+positions_secs = 60
+alerts_secs = 300
+per_minute = 10
+timetable = "redirect"
+
+[city.hobart]
+trips_secs = 60
+positions_secs = 60
+alerts_secs = 300
+per_minute = 10
+timetable = "redirect"
+
+[city.canberra]
+trips_secs = 60
+positions_secs = 60
+alerts_secs = 300
+per_minute = 10
+timetable = "mirror"

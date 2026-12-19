@@ -100,9 +100,14 @@ pub async fn refresh(feed: &Feed, fresh_for: Duration, budget: &Budget, client: 
     if feed.state.lock().unwrap().retry_at.is_some_and(|t| Instant::now() < t) {
         return;
     }
-    let Some(key) = key else {
-        feed.failed("no key configured".into(), Duration::from_secs(600));
-        return;
+    // Open feeds (Translink, Adelaide Metro) need no key.
+    let key = match key {
+        Some(k) => k,
+        None if !feed.city.live_needs_key() => "",
+        None => {
+            feed.failed("no key configured".into(), Duration::from_secs(600));
+            return;
+        }
     };
     if !budget.take().await {
         feed.failed("skipped: our call budget is used up for now".into(), Duration::from_secs(5));

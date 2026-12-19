@@ -360,7 +360,9 @@ fn routes_json() -> serde_json::Value {
     for city in City::ALL {
         for (kind, urls) in [("trips", city.trip_updates()), ("alerts", city.alerts()), ("positions", city.positions())] {
             for u in urls {
-                out.push(serde_json::json!({ "city": city.id(), "kind": kind, "route": route_of(city, u.url), "url": u.url, "key": true }));
+                out.push(serde_json::json!({
+                    "city": city.id(), "kind": kind, "route": route_of(city, u.url), "url": u.url, "key": city.live_needs_key()
+                }));
             }
         }
         let zips: Vec<&str> = match city.source() {

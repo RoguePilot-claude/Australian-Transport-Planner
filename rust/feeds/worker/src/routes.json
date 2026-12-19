@@ -189,6 +189,111 @@
     "url": "https://api.transport.nsw.gov.au/v1/gtfs/schedule/buses"
   },
   {
+    "city": "brisbane",
+    "key": false,
+    "kind": "trips",
+    "route": "/brisbane/gtfsrt.api.translink.com.au/api/realtime/SEQ/TripUpdates/Rail",
+    "url": "https://gtfsrt.api.translink.com.au/api/realtime/SEQ/TripUpdates/Rail"
+  },
+  {
+    "city": "brisbane",
+    "key": false,
+    "kind": "trips",
+    "route": "/brisbane/gtfsrt.api.translink.com.au/api/realtime/SEQ/TripUpdates/Tram",
+    "url": "https://gtfsrt.api.translink.com.au/api/realtime/SEQ/TripUpdates/Tram"
+  },
+  {
+    "city": "brisbane",
+    "key": false,
+    "kind": "trips",
+    "route": "/brisbane/gtfsrt.api.translink.com.au/api/realtime/SEQ/TripUpdates/Ferry",
+    "url": "https://gtfsrt.api.translink.com.au/api/realtime/SEQ/TripUpdates/Ferry"
+  },
+  {
+    "city": "brisbane",
+    "key": false,
+    "kind": "alerts",
+    "route": "/brisbane/gtfsrt.api.translink.com.au/api/realtime/SEQ/alerts",
+    "url": "https://gtfsrt.api.translink.com.au/api/realtime/SEQ/alerts"
+  },
+  {
+    "city": "brisbane",
+    "key": false,
+    "kind": "positions",
+    "route": "/brisbane/gtfsrt.api.translink.com.au/api/realtime/SEQ/VehiclePositions/Rail",
+    "url": "https://gtfsrt.api.translink.com.au/api/realtime/SEQ/VehiclePositions/Rail"
+  },
+  {
+    "city": "brisbane",
+    "key": false,
+    "kind": "positions",
+    "route": "/brisbane/gtfsrt.api.translink.com.au/api/realtime/SEQ/VehiclePositions/Tram",
+    "url": "https://gtfsrt.api.translink.com.au/api/realtime/SEQ/VehiclePositions/Tram"
+  },
+  {
+    "city": "brisbane",
+    "key": false,
+    "kind": "positions",
+    "route": "/brisbane/gtfsrt.api.translink.com.au/api/realtime/SEQ/VehiclePositions/Ferry",
+    "url": "https://gtfsrt.api.translink.com.au/api/realtime/SEQ/VehiclePositions/Ferry"
+  },
+  {
+    "city": "brisbane",
+    "key": false,
+    "kind": "timetable",
+    "route": "/brisbane/gtfsrt.api.translink.com.au/GTFS/SEQ_GTFS.zip",
+    "url": "https://gtfsrt.api.translink.com.au/GTFS/SEQ_GTFS.zip"
+  },
+  {
+    "city": "adelaide",
+    "key": false,
+    "kind": "trips",
+    "route": "/adelaide/gtfs.adelaidemetro.com.au/v1/realtime/trip_updates",
+    "url": "https://gtfs.adelaidemetro.com.au/v1/realtime/trip_updates"
+  },
+  {
+    "city": "adelaide",
+    "key": false,
+    "kind": "alerts",
+    "route": "/adelaide/gtfs.adelaidemetro.com.au/v1/realtime/service_alerts",
+    "url": "https://gtfs.adelaidemetro.com.au/v1/realtime/service_alerts"
+  },
+  {
+    "city": "adelaide",
+    "key": false,
+    "kind": "positions",
+    "route": "/adelaide/gtfs.adelaidemetro.com.au/v1/realtime/vehicle_positions",
+    "url": "https://gtfs.adelaidemetro.com.au/v1/realtime/vehicle_positions"
+  },
+  {
+    "city": "adelaide",
+    "key": false,
+    "kind": "timetable",
+    "route": "/adelaide/gtfs.adelaidemetro.com.au/v1/static/latest/google_transit.zip",
+    "url": "https://gtfs.adelaidemetro.com.au/v1/static/latest/google_transit.zip"
+  },
+  {
+    "city": "perth",
+    "key": false,
+    "kind": "timetable",
+    "route": "/perth/www.transperth.wa.gov.au/TimetablePDFs/GoogleTransit/Production/google_transit.zip",
+    "url": "https://www.transperth.wa.gov.au/TimetablePDFs/GoogleTransit/Production/google_transit.zip"
+  },
+  {
+    "city": "canberra",
+    "key": true,
+    "kind": "timetable",
+    "route": "/canberra/transport.api.act.gov.au/gtfs/data/gtfs/v2/google_transit.zip",
+    "url": "https://transport.api.act.gov.au/gtfs/data/gtfs/v2/google_transit.zip"
+  },
+  {
+    "city": "hobart",
+    "key": false,
+    "kind": "timetable",
+    "route": "/hobart/www.transport.tas.gov.au/__data/assets/file/0011/557615/tas_gtfs.zip",
+    "url": "https://www.transport.tas.gov.au/__data/assets/file/0011/557615/tas_gtfs.zip"
+  },
+  {
     "city": "auckland",
     "key": true,
     "kind": "trips",

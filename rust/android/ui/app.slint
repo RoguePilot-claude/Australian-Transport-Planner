@@ -2075,7 +2075,7 @@ export component AppWindow inherits Window {
                     Btn { text: "Refresh"; enabled: !root.live-busy; clicked => { root.refresh-live(); } }
                 }
                 if !root.live-ready: Text {
-                    text: "Live delays are off. Add your API key on the Settings tab.";
+                    text: root.live-status;
                     font-size: 12px;
                     wrap: word-wrap;
                     color: Look.ink.with-alpha(0.75);

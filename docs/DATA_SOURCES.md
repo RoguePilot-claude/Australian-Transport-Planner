@@ -150,12 +150,61 @@ wins changes through the day with the loop direction and how the trains line up.
   positions at most every 30 s (every 60 s while you ride).
 - Not checked yet on the real feeds.
 
+## Brisbane and South East Queensland: Translink
+
+- Timetable: `https://gtfsrt.api.translink.com.au/GTFS/SEQ_GTFS.zip` (data.qld.gov.au's
+  resource page; cached copy about 37 MB), one zip for trains, the Gold Coast light rail,
+  buses and ferries. Licence CC BY 4.0.
+- Live: no key ("Authentication is not required", translink.com.au GTFS-RT page). The app
+  reads `.../api/realtime/SEQ/TripUpdates/{Rail,Tram,Ferry}`,
+  `.../SEQ/VehiclePositions/{Rail,Tram,Ferry}` and `.../SEQ/alerts` under
+  `https://gtfsrt.api.translink.com.au`; buses are left out like Sydney's. Cairns has its
+  own feeds (`.../realtime/CNS/...`) and timetable, not added yet; other Queensland towns
+  have timetables only.
+
+## Adelaide: Adelaide Metro
+
+- Timetable: `https://gtfs.adelaidemetro.com.au/v1/static/latest/google_transit.zip`
+  (Data SA says it updates daily). Licence CC BY 4.0; credit "Adelaide Metro, Department for
+  Infrastructure and Transport, South Australia".
+- Live: `https://gtfs.adelaidemetro.com.au/v1/realtime/{trip_updates,service_alerts,vehicle_positions}`,
+  no key listed. Trip updates refresh every 60 s, positions every 15 s (adelaidemetro.com.au
+  developer page). Addresses from an open-source client (ha-adelaide-metro), not yet seen
+  on the agency's own page.
+
+## Perth: Public Transport Authority of WA
+
+- Timetable: `https://www.transperth.wa.gov.au/TimetablePDFs/GoogleTransit/Production/google_transit.zip`
+  (the Spatial Data Access page's link, which agrees to the PTA's licence). The licence
+  allows using and passing on the data if we say it is free of charge from
+  www.transperth.wa.gov.au, and bars using PTA marks (such as the Transperth name) with it.
+- Live: none published.
+
+## Canberra: Transport Canberra
+
+- Timetable: `https://transport.api.act.gov.au/gtfs/data/gtfs/v2/google_transit.zip`, which
+  needs HTTP Basic sign-in with a client id and secret (MyWay+ GTFS developer access guide
+  v1.2). Get them by asking for access to the API on Transport Canberra's Anypoint portal;
+  approval is by hand, in one or two business days. The app takes them as `id:secret` in
+  the key box. Licence CC BY 4.0.
+- Live: the guide names only the host, not the GTFS-R paths, so Canberra has no live info
+  in the app yet.
+
+## Hobart and Tasmania
+
+- Timetable: `https://www.transport.tas.gov.au/__data/assets/file/0011/557615/tas_gtfs.zip`,
+  one zip for the whole state (Metro Tasmania and the others), "refreshed periodically".
+  Licence CC BY 4.0.
+- Live: none published.
+
 ## Cities' clocks
 
 Timetables are in each city's local time. Melbourne and Sydney: UTC+10, summer time (+11)
 from 2:00 on the first Sunday in October to 3:00 on the first Sunday in April. Auckland:
 UTC+12, summer time (+13) from 2:00 on the last Sunday in September to 3:00 on the first
-Sunday in April. Written out in `rust/core/src/tz.rs`, so the app plans by the city's clock
+Sunday in April. Canberra and Hobart keep Sydney's time. Brisbane UTC+10 and Perth UTC+8,
+all year. Adelaide UTC+9:30, summer time (+10:30) on Melbourne's dates. Written out in
+`rust/core/src/tz.rs`, so the app plans by the city's clock
 whatever zone the phone is in.
 
 ## New app builds

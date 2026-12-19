@@ -131,9 +131,20 @@ fn load_server(base: &Path) {
     *SERVER.lock().unwrap_or_else(|e| e.into_inner()) = trainplanner_core::city::server_address(&address).filter(|_| s.use_server);
 }
 
-/// Whether live info can be fetched: with the person's own key, or through a server.
+/// Whether live info can be fetched: the city has live feeds, and they're open, or there's
+/// the person's own key, or a server.
 fn live_on(key: &str) -> bool {
-    !key.trim().is_empty() || server().is_some()
+    let c = city();
+    c.has_live() && (!c.live_needs_key() || !key.trim().is_empty() || server().is_some())
+}
+
+/// What Settings says about live info when it isn't on.
+fn live_off_text(c: City) -> String {
+    if !c.has_live() {
+        format!("{} has no open live data yet, so plans use the timetable.", c.name())
+    } else {
+        format!("Off. Add a free {} API key to see delays, cancellations and disruptions on today's trips.", c.agency())
+    }
 }
 
 /// Asks for one of the city's timetable or live addresses: through the ATP server when one
@@ -385,7 +396,7 @@ pub fn run(base_dir: PathBuf, external_dir: Option<PathBuf>) -> Result<(), slint
     ui.set_live_ready(live_on(&live_key));
     ui.set_live_status(
         if !live_on(&live_key) {
-            format!("Off. Add a free {} API key to see delays, cancellations and disruptions on today's trips.", city().agency())
+            live_off_text(city())
         } else {
             "On. Live info shows on today's trips.".into()
         }
@@ -1078,7 +1089,7 @@ fn wire_settings(ui: &AppWindow, app: &Shared) {
         ui.set_live_key_set(false);
         ui.set_live_ready(server().is_some());
         ui.set_live_status(
-            if server().is_some() { "The key was removed from this phone. Live info comes from the ATP server." } else { "Off. The key was removed from this phone." }.into(),
+            if live_on("") { "The key was removed from this phone. Live info still comes in.".to_string() } else { format!("The key was removed. {}", live_off_text(city())) }.into(),
         );
         apply_live(&ui, &a);
     });

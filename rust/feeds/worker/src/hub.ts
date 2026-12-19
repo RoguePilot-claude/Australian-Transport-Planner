@@ -133,8 +133,9 @@ export class FeedHub extends DurableObject<Env> {
     const now = Date.now();
     if (f.fetchedAt !== undefined && now - f.fetchedAt < freshFor) return;
     if (f.retryAt !== undefined && now < f.retryAt) return;
-    const key = keyFor(this.env, r.city);
-    if (!key) return this.failed(f, "no key configured", 600_000);
+    const key = keyFor(this.env, r.city) ?? "";
+    // Open feeds (Translink, Adelaide Metro) have key: false and need none.
+    if (!key && r.key) return this.failed(f, "no key configured", 600_000);
     if (!(await this.take(r.city))) return this.failed(f, "skipped: our call budget is used up for now", 5_000);
     f.polls++;
     let bytes: ArrayBuffer;
