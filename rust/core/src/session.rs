@@ -861,7 +861,22 @@ impl Session {
     pub fn train_info(&mut self, date: Date, trip_id: &str, now: Seconds, feed: Option<&LiveFeed>) -> Option<TrainInfo> {
         self.ensure(date)?;
         let (tt, _) = self.plan_tt(date)?;
-        let t = tt.trips.iter().position(|t| realtime_trip_ids(&t.gtfs_id).any(|id| id == trip_id))?;
+        // A trip id can be on two runs: last night's train still running after midnight and
+        // tonight's. The one the feed means started on the day it says; else the one running
+        // nearest to now.
+        let span = |t: usize| {
+            let cs = &tt.trip_connections[t];
+            let (a, b) = (cs.first().map(|&c| tt.connections[c as usize].departure), cs.last().map(|&c| tt.connections[c as usize].arrival));
+            match (a, b) {
+                (Some(a), Some(_)) if now < a => a - now,
+                (Some(_), Some(b)) if now > b => now - b,
+                (Some(_), Some(_)) => 0,
+                _ => Seconds::MAX,
+            }
+        };
+        let t = (0..tt.trips.len())
+            .filter(|&t| realtime_trip_ids(&tt.trips[t].gtfs_id).any(|id| id == trip_id))
+            .min_by_key(|&t| (feed.is_some_and(|f| !f.about_run(tt, t, trip_id) && f.start_dates.contains_key(trip_id)), span(t)))?;
         let trip = &tt.trips[t];
         let rides: Vec<_> = tt.trip_connections[t].iter().map(|&i| tt.connections[i as usize]).collect();
         let last = *rides.last()?;
@@ -885,7 +900,7 @@ impl Session {
         let title = if to.is_empty() { kind } else { format!("{kind} {to}") };
         let name = |s: u32| timetable::display_name(&tt.stations[s as usize].name);
         let mut detail = Vec::new();
-        let (status, level) = match feed.and_then(|f| f.delays.get(trip_id)).and_then(|d| d.next) {
+        let (status, level) = match feed.and_then(|f| f.delays_for(tt, t, trip_id)).and_then(|d| d.next) {
             Some(d) if d >= 60 => (format!("{} min late", (d + 30) / 60), 2),
             Some(d) if d <= -60 => (format!("{} min early", (30 - d) / 60), 2),
             Some(_) => ("On time".to_string(), 1),

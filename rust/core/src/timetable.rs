@@ -246,6 +246,9 @@ pub struct Timetable {
     pub platform_names: Vec<String>,
     /// What runs on each line, same index as [Timetable::lines].
     pub line_modes: Vec<Mode>,
+    /// The day it's for, when made by [build]: its own trips are that day's, and those
+    /// marked "@prev" are the day before's, still running after midnight.
+    pub date: Option<Date>,
     by_name: HashMap<String, u32>,
     /// Trips that stop at each station, sorted.
     station_trips: Vec<Vec<u32>>,
@@ -336,6 +339,7 @@ impl Timetable {
             route_line: HashMap::new(),
             platform_names: vec![String::new()],
             line_modes,
+            date: None,
             by_name,
             station_trips,
             station_lines,
@@ -407,6 +411,14 @@ impl Timetable {
         self.stop_station = tt.stop_station.clone();
         self.route_line = tt.route_line.clone();
         self.platform_names = tt.platform_names.clone();
+        self.date = tt.date;
+    }
+
+    /// The day trip `t` runs on, as the timetable counts it: yesterday's for a trip still
+    /// running after midnight ("@prev"). None when the timetable's day isn't known.
+    pub fn service_date(&self, t: usize) -> Option<Date> {
+        let day = self.date?;
+        Some(if self.trips.get(t)?.gtfs_id.ends_with("@prev") { day.add_days(-1) } else { day })
     }
 
     /// What runs on a line.
@@ -1056,6 +1068,7 @@ pub fn build_with(feed: &Feed, date: Date, links: &[WalkingLink], modes: &[Mode]
     timetable.line_colors = line_colors;
     timetable.line_modes = line_modes;
     timetable.platform_names = platform_names;
+    timetable.date = Some(date);
     timetable.stop_station = (0..feed.stops.len() as u32)
         .filter_map(|i| station_index.get(&feed.station_of(i)).map(|&s| (feed.stops[i as usize].id.clone(), s)))
         .collect();

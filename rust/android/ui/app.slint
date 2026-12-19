@@ -1959,6 +1959,10 @@ export component AppWindow inherits Window {
     in-out property <int> get-off-index;
     // Settings > Alerts for saved trips: when the saved trips' next trains are watched.
     in-out property <int> saved-watch-index;
+    // Settings > Alerts: the phone doesn't let the app set exact alarms (Android 14 and
+    // later, by default), so get-off alerts may come late; a button asks for them.
+    in property <bool> exact-alarms-missing;
+    callback allow-exact-alarms();
     // The order the trains are listed in: 0 soonest (as planned), 1 fastest, 2 fewer
     // changes, 3 less walking (as AT Mobile and the Translink app sort them).
     in-out property <int> sort-index;
@@ -3115,6 +3119,19 @@ export component AppWindow inherits Window {
                     choices: ["2 min before each stop you get off at", "3 min before", "5 min before", "Off"];
                     index <=> root.get-off-index;
                     chosen(i) => { root.setting-choose(13, i); }
+                }
+                if root.exact-alarms-missing: VerticalLayout {
+                    spacing: 6px;
+                    Text {
+                        text: "This phone may send get-off alerts a few minutes late while the screen is off. Allow alarms and reminders for ATP to get them on time.";
+                        wrap: word-wrap;
+                        font-size: 12px;
+                        color: Look.ink.with-alpha(0.75);
+                    }
+                    HorizontalLayout {
+                        alignment: start;
+                        Btn { text: "Allow exact alarms"; clicked => { root.allow-exact-alarms(); } }
+                    }
                 }
                 SettingChoice {
                     title: "Alerts for saved trips";

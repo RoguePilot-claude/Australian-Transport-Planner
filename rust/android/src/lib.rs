@@ -129,6 +129,9 @@ thread_local! {
 /// Set while the app is out of sight, from Android's pause until its resume.
 #[cfg_attr(not(target_os = "android"), allow(dead_code))]
 static PAUSED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// Set when the app comes back into sight, so what may have changed meanwhile in Android's
+/// settings (exact alarms) is looked at again.
+static RESUMED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 /// Set when following the phone's location was stopped for the pause, so it's started again.
 static LOCATION_DROPPED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
@@ -151,6 +154,7 @@ fn on_android_event(e: &slint::android::android_activity::PollEvent<'_>) {
             if PAUSED.swap(false, Ordering::Relaxed) {
                 for_each_timer(|t| t.restart());
             }
+            RESUMED.store(true, Ordering::Relaxed);
         }
         _ => {}
     }
@@ -620,6 +624,10 @@ pub fn run(base_dir: PathBuf, external_dir: Option<PathBuf>) -> Result<(), slint
     // All three stop while the app is out of sight (see on_android_event).
     let ticker = every(&ui, &app, Duration::from_secs(30), half_minute_tick);
     let loc_timer = every(&ui, &app, Duration::from_secs(1), |ui, app| {
+        if RESUMED.swap(false, std::sync::atomic::Ordering::Relaxed) {
+            // Back from Android's settings, perhaps having allowed exact alarms.
+            show_exact_alarms(ui, app.lock().unwrap().session.settings().get_off_minutes);
+        }
         open_pinned_if_asked(ui, app);
         location_tick(ui, app);
     });
@@ -1193,6 +1201,13 @@ fn show_server(ui: &AppWindow, key: &str) {
 
 fn wire_settings_choices(ui: &AppWindow, app: &Shared) {
 
+    // Settings > Alerts: Android's page for letting the app set exact alarms. The button
+    // goes once the app is back in sight with them allowed (see on_android_event).
+    ui.on_allow_exact_alarms(|| {
+        if let Err(e) = widget::call_static("au.trainplanner.rust.PinAlerts", "askExact", None) {
+            log::warn!("exact alarms: {e}");
+        }
+    });
     let weak = ui.as_weak();
     let a = app.clone();
     ui.on_setting_choose(move |which, index| {
@@ -1969,7 +1984,15 @@ fn switch_city(ui: &AppWindow, app: &Shared, c: City) {
     }
 }
 
+/// Whether Settings > Alerts offers the button for exact alarms: only while get-off alerts
+/// are on and the phone doesn't allow them.
+fn show_exact_alarms(ui: &AppWindow, get_off_minutes: i32) {
+    let allowed = widget::call_static_string("au.trainplanner.rust.PinAlerts", "exactAllowed").map_or(true, |s| s != "0");
+    ui.set_exact_alarms_missing(get_off_minutes > 0 && !allowed);
+}
+
 fn show_settings(ui: &AppWindow, s: &Settings) {
+    show_exact_alarms(ui, s.get_off_minutes);
     ui.set_cutoff_choices(strings(CUTOFF_CHOICES.iter().map(|m| format!("{m} minutes slower than the fastest")).collect()));
     ui.set_change_choices(strings(EXTRA_CHANGE_CHOICES.iter().map(|&m| match m {
         0 => "Timetable minimum".to_string(),
@@ -4295,7 +4318,11 @@ fn live_get(key: &str, url: &str) -> Result<Vec<u8>, String> {
 pub(crate) fn download_live(key: &str, buses: bool, background: bool) -> Result<LiveFeed, String> {
     let started = Instant::now();
     let c = city();
-    let mut feed = LiveFeed { fetched_at: update::now_unix(), ..Default::default() };
+    let now = update::now_unix();
+    // The city's offset from UTC now, so feeds that give clock times can be read.
+    let local = i64::from(city().zone().local(now).1);
+    let utc_offset = ((local - now.rem_euclid(86_400) + 43_200).rem_euclid(86_400) - 43_200) as i32;
+    let mut feed = LiveFeed { fetched_at: now, utc_offset: Some(utc_offset), ..Default::default() };
     let needed = c.trip_updates().first().map(|f| f.url);
     let none: &[trainplanner_core::city::LiveUrl] = &[];
     let (bus_trips, bus_alerts, bus_positions) = if buses { (c.bus_trip_updates(), c.bus_alerts(), c.bus_positions()) } else { (none, none, none) };

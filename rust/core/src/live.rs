@@ -5,7 +5,8 @@
 
 use crate::gtfs::Mode;
 use crate::timetable::{Connection, Journey, Leg, Timetable};
-use crate::{clock, Seconds};
+use crate::{clock, Date, Seconds};
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 
 /// The Metro Train feeds. The API key goes in a request header (see [KEY_HEADERS]).
@@ -25,6 +26,12 @@ pub struct TripDelay {
     pub by_stop: HashMap<String, i32>,
     /// The first delay the feed gave (the next stop, as passed stops drop off).
     pub next: Option<i32>,
+    /// Stops the feed gave a clock time for and no delay (some agencies send only times),
+    /// as seconds after the city's midnight; turned into delays against the timetable by
+    /// [LiveFeed::delays_for].
+    pub clock: HashMap<String, i32>,
+    /// Stops the trip now runs through without stopping (SKIPPED), by GTFS stop id.
+    pub skipped: HashSet<String>,
 }
 
 /// A disruption notice. Active periods are (start, end) in epoch seconds; 0 means open-ended,
@@ -74,6 +81,13 @@ pub struct LiveFeed {
     /// was more than [STALE_AFTER] before `fetched_at`: a frozen feed's old delays are worse
     /// than none.
     pub stale_parts: u32,
+    /// The city's offset from UTC when it was fetched, in seconds, so clock times in the feed
+    /// can be read as the city's own; None leaves clock-only stops out.
+    pub utc_offset: Option<i32>,
+    /// The day each trip's run started on, where the feed says (TripDescriptor start_date):
+    /// last night's train still running after midnight and tonight's run of the same trip
+    /// share an id.
+    pub start_dates: HashMap<String, Date>,
     pub delays: HashMap<String, TripDelay>,
     pub cancelled: HashSet<String>,
     pub alerts: Vec<LiveAlert>,
@@ -81,6 +95,62 @@ pub struct LiveFeed {
     /// How full each trip is, where the feed says: Sydney Trains predicts it for each
     /// carriage at each stop (trip updates), others give the whole train (vehicle positions).
     pub crowding: HashMap<String, Crowding>,
+}
+
+impl LiveFeed {
+    /// Whether the feed's word on GTFS trip `id` is about router trip `t` of `tt`: the same
+    /// run, by the day it started, where both the feed and the timetable say.
+    pub fn about_run(&self, tt: &Timetable, t: usize, id: &str) -> bool {
+        match (self.start_dates.get(id), tt.service_date(t)) {
+            (Some(d), Some(s)) => *d == s,
+            _ => true,
+        }
+    }
+
+    /// Whether this run of GTFS trip `id` (router trip `t`) is cancelled.
+    pub fn cancelled_run(&self, tt: &Timetable, t: usize, id: &str) -> bool {
+        self.cancelled.contains(id) && self.about_run(tt, t, id)
+    }
+
+    /// The delays for this run of GTFS trip `id` (router trip `t`), with clock times turned
+    /// into delays against the timetable and the first delay along the trip filled in.
+    pub fn delays_for(&self, tt: &Timetable, t: usize, id: &str) -> Option<Cow<'_, TripDelay>> {
+        let d = self.delays.get(id).filter(|_| self.about_run(tt, t, id))?;
+        if d.clock.is_empty() {
+            return Some(Cow::Borrowed(d));
+        }
+        let rides: Vec<Connection> = tt.trip_connections.get(t).map(|cs| cs.iter().map(|&ci| tt.connections[ci as usize]).collect()).unwrap_or_default();
+        let mut out = d.clone();
+        for (stop, &local) in &d.clock {
+            if out.by_stop.contains_key(stop) {
+                continue;
+            }
+            let Some(&st) = tt.stop_station.get(stop) else { continue };
+            let due = rides.iter().find_map(|c| if c.from == st { Some(c.departure) } else if c.to == st { Some(c.arrival) } else { None });
+            // Times of day wrap at midnight; a delay is never more than [MAX_DELAY].
+            if let Some(due) = due {
+                let late = (local - due + 43_200).rem_euclid(86_400) - 43_200;
+                if late.abs() <= MAX_DELAY {
+                    out.by_stop.insert(stop.clone(), late);
+                }
+            }
+        }
+        if out.next.is_none() {
+            let at = |st: u32| out.by_stop.iter().find(|(s, _)| tt.stop_station.get(*s) == Some(&st)).map(|(_, &v)| v);
+            out.next = rides.iter().find_map(|c| at(c.from).or_else(|| at(c.to)));
+        }
+        Some(Cow::Owned(out))
+    }
+
+    /// The stations this run of GTFS trip `id` (router trip `t`) now goes through without
+    /// stopping.
+    pub fn skipped_for(&self, tt: &Timetable, t: usize, id: &str) -> HashSet<u32> {
+        self.delays
+            .get(id)
+            .filter(|_| self.about_run(tt, t, id))
+            .map(|d| d.skipped.iter().filter_map(|s| tt.stop_station.get(s).copied()).collect())
+            .unwrap_or_default()
+    }
 }
 
 /// How full a trip is, as GTFS Realtime's OccupancyStatus numbers (0 empty, 1 many seats,
@@ -202,19 +272,23 @@ pub fn with_live(tt: &Timetable, feed: &LiveFeed) -> Option<Timetable> {
         let at_station: Vec<Option<StationDelays>> = ids
             .iter()
             .map(|id| {
-                feed.delays.get(*id).map(|d| {
+                feed.delays_for(tt, t, id).map(|d| {
                     let m = d.by_stop.iter().filter_map(|(s, &v)| tt.stop_station.get(s).map(|&st| (st, v))).collect();
                     (m, d.next)
                 })
             })
             .collect();
+        let skipped: Vec<HashSet<u32>> = ids.iter().map(|id| feed.skipped_for(tt, t, id)).collect();
         let mut current: Option<i32> = None;
         let mut last_arrival = Seconds::MIN;
         let mut part_seen = usize::MAX;
+        // A hop into a stop the train now runs through, waiting to be joined to the next.
+        let mut through: Option<Connection> = None;
         for &ci in &tt.trip_connections[t] {
             let c = tt.connections[ci as usize];
             let part = trip.parts.iter().rposition(|p| p.0 <= c.departure).unwrap_or(0).min(ids.len() - 1);
-            if feed.cancelled.contains(ids[part]) {
+            if feed.cancelled_run(tt, t, ids[part]) {
+                through = None;
                 continue;
             }
             let info = at_station[part].as_ref();
@@ -232,7 +306,18 @@ pub fn with_live(tt: &Timetable, feed: &LiveFeed) -> Option<Timetable> {
                 current = at_to;
             }
             last_arrival = arr;
-            out.push(Connection { departure: dep, arrival: arr, ..c });
+            let hop = Connection { departure: dep, arrival: arr, ..c };
+            // Skipped stops: nobody gets on or off there, so the hops either side become one.
+            let hop = match through.take() {
+                Some(p) => Connection { from: p.from, departure: p.departure, platforms: [p.platforms[0], hop.platforms[1]], ..hop },
+                None if skipped[part].contains(&c.from) => continue,
+                None => hop,
+            };
+            if skipped[part].contains(&hop.to) {
+                through = Some(hop);
+            } else {
+                out.push(hop);
+            }
         }
     }
     let footpaths: Vec<(u32, u32, Seconds)> = tt
@@ -282,7 +367,7 @@ pub fn journey_live_on(j: &Journey, tt: &Timetable, feed: &LiveFeed, times_are_l
     // feed's own for that stop, else the last one given before it on the trip, as
     // [with_live] carries them along.
     let delay_at = |t: usize, ids: &[&str], part: usize, station: u32, at: Seconds, arriving: bool| -> Option<i32> {
-        let d = ids.get(part).and_then(|id| feed.delays.get(*id)).or_else(|| ids.iter().find_map(|id| feed.delays.get(*id)))?;
+        let d = ids.get(part).and_then(|id| feed.delays_for(tt, t, id)).or_else(|| ids.iter().find_map(|id| feed.delays_for(tt, t, id)))?;
         let given = |st: u32| d.by_stop.iter().find(|(stop, _)| tt.stop_station.get(*stop) == Some(&st)).map(|(_, &v)| v);
         if let Some(v) = given(station) {
             return Some(v);
@@ -329,7 +414,10 @@ pub fn journey_live_on(j: &Journey, tt: &Timetable, feed: &LiveFeed, times_are_l
                 // Only the parts of a through train you ride: a later part being cancelled
                 // doesn't stop yours.
                 let last = ids.len().saturating_sub(1);
-                let is_cancelled = ids[part.min(last)..=arr_part.min(last)].iter().any(|id| feed.cancelled.contains(*id));
+                let is_cancelled = ids[part.min(last)..=arr_part.min(last)].iter().any(|id| feed.cancelled_run(tt, trip as usize, id));
+                // Planned on the timetable, a stop it now runs through can't be got on or off at.
+                let passes = |part: usize, station: u32| ids.get(part.min(last)).is_some_and(|id| feed.skipped_for(tt, trip as usize, id).contains(&station));
+                let skips = !times_are_live && !is_cancelled && (passes(part, from) || passes(arr_part, to));
                 let dep = delay_at(trip as usize, &ids, part, from, start, false);
                 let arr = delay_at(trip as usize, &ids, arr_part, to, end, true).or(dep);
                 let departs = start + if times_are_live { 0 } else { dep.unwrap_or(0).max(0) };
@@ -337,6 +425,10 @@ pub fn journey_live_on(j: &Journey, tt: &Timetable, feed: &LiveFeed, times_are_l
                 let miss = !times_are_live && !is_cancelled && had_ride && ready_at.is_some_and(|r| r + change > departs);
                 let mut news = match dep {
                     _ if is_cancelled => leg("Cancelled", LiveLevel::Problem),
+                    _ if skips => {
+                        let at = if passes(part, from) { from } else { to };
+                        leg(&format!("Not stopping at {} now", tt.station(at).name), LiveLevel::Problem)
+                    }
                     _ if miss => leg("You may miss this one: the one before is running late", LiveLevel::Problem),
                     None => LegLive::default(),
                     Some(d) if d >= 60 => leg(&format!("Running about {} min late", minutes(d)), LiveLevel::Late),
@@ -353,8 +445,8 @@ pub fn journey_live_on(j: &Journey, tt: &Timetable, feed: &LiveFeed, times_are_l
                     }
                 }
                 legs.push(news);
-                known |= is_cancelled || dep.is_some();
-                cancelled |= is_cancelled;
+                known |= is_cancelled || skips || dep.is_some();
+                cancelled |= is_cancelled || skips;
                 missed |= miss;
                 ready_at = Some(end + if times_are_live { 0 } else { arr.unwrap_or(0) });
                 last_arr_delay = arr;
@@ -613,6 +705,7 @@ pub const STALE_AFTER: i64 = 15 * 60;
 fn trip_update(b: &[u8], feed: &mut LiveFeed) -> Result<(), String> {
     let (mut trip_id, mut cancelled, mut delay) = (String::new(), false, TripDelay::default());
     let mut trip_level: Option<i32> = None;
+    let mut start_date: Option<Date> = None;
     let mut r = Reader::new(b);
     while let Some((f, v)) = r.next()? {
         match (f, v) {
@@ -621,6 +714,7 @@ fn trip_update(b: &[u8], feed: &mut LiveFeed) -> Result<(), String> {
                 while let Some((f, v)) = tr.next()? {
                     match (f, v) {
                         (1, Field::Bytes(x)) => trip_id = text(x),
+                        (3, Field::Bytes(x)) => start_date = Date::parse_compact(&text(x)),
                         (4, Field::Varint(3)) => cancelled = true, // CANCELED
                         _ => {}
                     }
@@ -628,6 +722,7 @@ fn trip_update(b: &[u8], feed: &mut LiveFeed) -> Result<(), String> {
             }
             (2, Field::Bytes(u)) => {
                 let (mut stop, mut d, mut skipped) = (String::new(), None, false);
+                let mut time: Option<i64> = None;
                 let mut cars: Vec<(u64, u8)> = Vec::new();
                 let mut ur = Reader::new(u);
                 while let Some((f, v)) = ur.next()? {
@@ -636,8 +731,10 @@ fn trip_update(b: &[u8], feed: &mut LiveFeed) -> Result<(), String> {
                         (2 | 3, Field::Bytes(ev)) => {
                             let mut er = Reader::new(ev);
                             while let Some((f, v)) = er.next()? {
-                                if let (1, Field::Varint(x)) = (f, v) {
-                                    d = sane_delay(x);
+                                match (f, v) {
+                                    (1, Field::Varint(x)) => d = sane_delay(x),
+                                    (2, Field::Varint(x)) => time = Some(x as i64),
+                                    _ => {}
                                 }
                             }
                         }
@@ -652,11 +749,19 @@ fn trip_update(b: &[u8], feed: &mut LiveFeed) -> Result<(), String> {
                     cars.sort();
                     feed.crowding.entry(trip_id.clone()).or_default().by_stop.insert(stop.clone(), cars.into_iter().map(|c| c.1).collect());
                 }
-                if let (Some(d), false) = (d, skipped) {
+                if skipped {
+                    if !stop.is_empty() {
+                        delay.skipped.insert(stop);
+                    }
+                } else if let Some(d) = d {
                     delay.next.get_or_insert(d);
                     if !stop.is_empty() {
                         delay.by_stop.insert(stop, d);
                     }
+                } else if let (Some(t), Some(off), false) = (time, feed.utc_offset, stop.is_empty()) {
+                    // Only a clock time: kept as the city's time of day, read against the
+                    // timetable once the trip is known (LiveFeed::delays_for).
+                    delay.clock.insert(stop, (t + i64::from(off)).rem_euclid(86_400) as i32);
                 }
             }
             (5, Field::Varint(x)) => trip_level = sane_delay(x),
@@ -669,10 +774,13 @@ fn trip_update(b: &[u8], feed: &mut LiveFeed) -> Result<(), String> {
     if delay.next.is_none() {
         delay.next = trip_level;
     }
+    if let Some(d) = start_date {
+        feed.start_dates.insert(trip_id.clone(), d);
+    }
     if cancelled {
         feed.cancelled.insert(trip_id.clone());
     }
-    if delay.next.is_some() {
+    if delay.next.is_some() || !delay.clock.is_empty() || !delay.skipped.is_empty() {
         feed.delays.insert(trip_id, delay);
     }
     Ok(())
@@ -854,15 +962,22 @@ pub fn read_feed_prefixed(bytes: &[u8], feed: &mut LiveFeed, prefixes: &[&str]) 
     if prefixes.iter().all(|p| p.is_empty()) {
         return read_feed(bytes, feed);
     }
-    let mut part = LiveFeed { fetched_at: feed.fetched_at, ..Default::default() };
+    let mut part = LiveFeed { fetched_at: feed.fetched_at, utc_offset: feed.utc_offset, ..Default::default() };
     read_feed(bytes, &mut part)?;
     feed.serial = part.serial;
     feed.stale_parts += part.stale_parts;
     let all = |id: &str| prefixes.iter().map(|p| format!("{p}{id}")).collect::<Vec<_>>();
     for (trip, d) in part.delays {
         let by_stop: HashMap<String, i32> = d.by_stop.iter().flat_map(|(s, &v)| all(s).into_iter().map(move |s| (s, v))).collect();
+        let clock: HashMap<String, i32> = d.clock.iter().flat_map(|(s, &v)| all(s).into_iter().map(move |s| (s, v))).collect();
+        let skipped: HashSet<String> = d.skipped.iter().flat_map(|s| all(s)).collect();
         for t in all(&trip) {
-            feed.delays.insert(t, TripDelay { by_stop: by_stop.clone(), next: d.next });
+            feed.delays.insert(t, TripDelay { by_stop: by_stop.clone(), next: d.next, clock: clock.clone(), skipped: skipped.clone() });
+        }
+    }
+    for (trip, d) in part.start_dates {
+        for t in all(&trip) {
+            feed.start_dates.insert(t, d);
         }
     }
     for trip in part.cancelled {
@@ -992,7 +1107,7 @@ pub(crate) mod tests {
 
     fn delays(list: &[(&str, i32)]) -> LiveFeed {
         LiveFeed {
-            delays: list.iter().map(|&(id, d)| (id.to_string(), TripDelay { by_stop: HashMap::new(), next: Some(d) })).collect(),
+            delays: list.iter().map(|&(id, d)| (id.to_string(), TripDelay { by_stop: HashMap::new(), next: Some(d), ..Default::default() })).collect(),
             ..Default::default()
         }
     }
@@ -1019,7 +1134,7 @@ pub(crate) mod tests {
         let mut f = LiveFeed::default();
         f.delays.insert(
             "ufd1".into(),
-            TripDelay { by_stop: [("FSS-P5".to_string(), 420), ("UFD".to_string(), 420)].into_iter().collect(), next: Some(120) },
+            TripDelay { by_stop: [("FSS-P5".to_string(), 420), ("UFD".to_string(), 420)].into_iter().collect(), next: Some(120), ..Default::default() },
         );
         let l = journey_live(&j, &tt, &f, false, true);
         assert_eq!(l.legs[2].note, "Running about 7 min late");
@@ -1204,7 +1319,7 @@ pub(crate) mod tests {
 
         // A delay given at one stop holds from there; a train running early doesn't leave early.
         let mut f = LiveFeed::default();
-        f.delays.insert("ufd1".into(), TripDelay { by_stop: [("UFD".to_string(), 300)].into_iter().collect(), next: Some(-120) });
+        f.delays.insert("ufd1".into(), TripDelay { by_stop: [("UFD".to_string(), 300)].into_iter().collect(), next: Some(-120), ..Default::default() });
         let e = with_live(&tt, &f).unwrap();
         let c = e.connections.iter().find(|c| c.trip == 1).unwrap();
         assert_eq!((c.departure, c.arrival), (hm(8, 40), hm(9, 15)));
@@ -1370,7 +1485,7 @@ pub(crate) mod tests {
         // The feed gives the Upfield train +2 to start with and +5 at Upfield. You board at
         // Flinders Street, which it doesn't name: the +2 holds there.
         let mut f = LiveFeed::default();
-        f.delays.insert("ufd1".into(), TripDelay { by_stop: [("UFD".to_string(), 300)].into_iter().collect(), next: Some(120) });
+        f.delays.insert("ufd1".into(), TripDelay { by_stop: [("UFD".to_string(), 300)].into_iter().collect(), next: Some(120), ..Default::default() });
         let l = journey_live(&j, &tt, &f, false, true);
         assert_eq!(l.legs[2].offset, Some(2));
         // And the get-off time follows the delay given at your stop.
@@ -1400,5 +1515,85 @@ pub(crate) mod tests {
         let c = f.crowding.get("syd:t1").expect("crowding kept");
         assert_eq!(c.by_stop.get("syd:S1"), Some(&vec![1, 3]), "{c:?}");
         assert_eq!(c.train, Some(2));
+    }
+    #[test]
+    fn last_nights_train_and_tonights_run_of_the_same_trip_are_told_apart() {
+        let day = crate::Date::from_ymd(2026, 12, 20);
+        let stations = vec![Station::new("A", "Alpha"), Station::new("B", "Beta")];
+        let trips = vec![
+            TripInfo { gtfs_id: "x".into(), line: 0, headsign: "Beta".into(), parts: vec![] },
+            TripInfo { gtfs_id: "x@prev".into(), line: 0, headsign: "Beta".into(), parts: vec![] },
+        ];
+        let conns = vec![
+            Connection { from: 0, to: 1, departure: hm(23, 50), arrival: hm(24, 20), trip: 0, line: 0, platforms: [0, 0] },
+            Connection { from: 0, to: 1, departure: hm(-1, 50), arrival: hm(0, 20), trip: 1, line: 0, platforms: [0, 0] },
+        ];
+        let mut tt = Timetable::new(stations, trips, vec!["Upfield".into()], conns, &[], None);
+        tt.stop_station = [("A", 0), ("B", 1)].iter().map(|&(k, v)| (k.to_string(), v)).collect();
+        tt.date = Some(day);
+        // The feed: x, which started yesterday, is 5 min late and tonight's isn't running yet.
+        let mut f = delays(&[("x", 300)]);
+        f.start_dates.insert("x".into(), day.add_days(-1));
+        assert!(f.about_run(&tt, 1, "x") && !f.about_run(&tt, 0, "x"));
+        let live = with_live(&tt, &f).unwrap();
+        let dep = |t: u32| live.connections.iter().find(|c| c.trip == t).map(|c| c.departure);
+        assert_eq!((dep(0), dep(1)), (Some(hm(23, 50)), Some(hm(-1, 55))));
+        // Cancelled last night: tonight's still runs.
+        let mut f = LiveFeed::default();
+        f.cancelled.insert("x".into());
+        f.start_dates.insert("x".into(), day.add_days(-1));
+        let live = with_live(&tt, &f).unwrap();
+        assert_eq!(live.connections.iter().map(|c| c.trip).collect::<Vec<_>>(), vec![0]);
+        // A feed that doesn't say which day still counts for both, as before.
+        assert!(LiveFeed::default().about_run(&tt, 0, "x"));
+    }
+
+    #[test]
+    fn a_feed_with_only_clock_times_still_gives_delays() {
+        let (tt, j) = network(false);
+        // The Upfield train is due at Upfield 09:10 and the feed says 09:15, as a clock time
+        // (seconds since 1970) in a city 11 hours ahead of UTC.
+        let off = 11 * 3600;
+        let t = 20_000 * 86_400 + hm(9, 15) as i64 - off as i64;
+        let stu = cat(&[msg(2, &int(2, t)), s(4, "UFD")]);
+        let body = msg(2, &msg(3, &cat(&[msg(1, &s(1, "ufd1")), msg(2, &stu)])));
+        let mut f = LiveFeed { utc_offset: Some(off), ..Default::default() };
+        read_feed(&body, &mut f).unwrap();
+        let l = journey_live(&j, &tt, &f, false, true);
+        assert_eq!(l.legs[2].due, Some(hm(9, 15)), "{l:?}");
+        assert_eq!(l.legs[2].note, "Running about 5 min late");
+        // Without knowing the city's clock, it's left out rather than guessed.
+        let mut f = LiveFeed::default();
+        read_feed(&body, &mut f).unwrap();
+        assert_eq!(journey_live(&j, &tt, &f, false, true).legs[2].due, None);
+    }
+
+    #[test]
+    fn a_stop_the_train_now_runs_through_is_no_place_to_get_on() {
+        let stations = vec![Station::new("WTL", "Westall"), Station::new("THL", "Town Hall"), Station::new("FSS", "Flinders Street")];
+        let trips = vec![TripInfo { gtfs_id: "a".into(), line: 0, headsign: "Flinders Street".into(), parts: vec![] }];
+        let conns = vec![
+            Connection { from: 0, to: 1, departure: hm(8, 0), arrival: hm(8, 10), trip: 0, line: 0, platforms: [1, 2] },
+            Connection { from: 1, to: 2, departure: hm(8, 10), arrival: hm(8, 20), trip: 0, line: 0, platforms: [3, 4] },
+        ];
+        let mut tt = Timetable::new(stations, trips, vec!["Cranbourne".into()], conns, &[], None);
+        tt.stop_station = [("WTL", 0), ("THL", 1), ("FSS", 2)].iter().map(|&(k, v)| (k.to_string(), v)).collect();
+        // The feed: it runs express through Town Hall.
+        let stu = cat(&[s(4, "THL"), int(5, 1)]);
+        let body = msg(2, &msg(3, &cat(&[msg(1, &s(1, "a")), msg(2, &stu)])));
+        let mut f = LiveFeed::default();
+        read_feed(&body, &mut f).unwrap();
+        // Planning on live times: one hop from Westall to Flinders Street, none at Town Hall.
+        let live = with_live(&tt, &f).unwrap();
+        assert_eq!(live.connections.len(), 1);
+        let c = live.connections[0];
+        assert_eq!((c.from, c.to, c.departure, c.arrival, c.platforms), (0, 2, hm(8, 0), hm(8, 20), [1, 4]));
+        // A trip planned on the timetable from Town Hall is told.
+        let j = Journey { legs: vec![Leg::Ride { from: 1, to: 2, start: hm(8, 10), end: hm(8, 20), trip: 0, stops: 1 }] };
+        let l = journey_live(&j, &tt, &f, false, true);
+        assert_eq!((l.legs[0].note.as_str(), l.level), ("Not stopping at Town Hall now", LiveLevel::Problem));
+        // From Westall to Flinders Street it's fine.
+        let j = Journey { legs: vec![Leg::Ride { from: 0, to: 2, start: hm(8, 0), end: hm(8, 20), trip: 0, stops: 2 }] };
+        assert_ne!(journey_live(&j, &tt, &f, false, true).level, LiveLevel::Problem);
     }
 }

@@ -12,8 +12,10 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
+import android.net.Uri;
 import android.os.Build;
 import android.os.SystemClock;
+import android.provider.Settings;
 
 /**
  * Notifications about the pinned trip: delays, cancellations and service alerts on its own
@@ -55,6 +57,28 @@ public class PinAlerts extends BroadcastReceiver {
         schedule(context, 0);
         clear(context);
         getOff(context, "", "", "");
+    }
+
+    /** "1" when get-off alerts can use exact alarms (always before Android 12), else "0". */
+    public static String exactAllowed(Context context) {
+        if (Build.VERSION.SDK_INT < 31) return "1";
+        AlarmManager alarms = (AlarmManager) context.getSystemService(Context.ALARM_SERVICE);
+        return alarms != null && alarms.canScheduleExactAlarms() ? "1" : "0";
+    }
+
+    /** Opens Android's page where the person lets this app set exact alarms. */
+    public static void askExact(Context context) {
+        if (Build.VERSION.SDK_INT < 31) return;
+        try {
+            Intent i = new Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, Uri.parse("package:" + context.getPackageName()));
+            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            context.startActivity(i);
+        } catch (Exception e) {
+            // Some phones have no such page: the app's own settings page instead.
+            Intent i = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + context.getPackageName()));
+            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            context.startActivity(i);
+        }
     }
 
     /** Asks to show notifications, on Android 13 and later, when not allowed yet. */

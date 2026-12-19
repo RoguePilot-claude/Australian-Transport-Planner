@@ -52,9 +52,14 @@ pub fn departures(tt: &Timetable, station: u32, now: Seconds, max: usize, feed: 
             continue;
         };
         let ids: Vec<&str> = realtime_trip_ids(&info.gtfs_id).collect();
-        let cancelled = feed.is_some_and(|f| ids.iter().any(|id| f.cancelled.contains(*id)));
+        // The part of a through train that leaves here, and this run of it (not last
+        // night's, still running after midnight, or tonight's).
+        let part = info.parts.iter().rposition(|p| p.0 <= c.departure).unwrap_or(0).min(ids.len().saturating_sub(1));
+        let id = ids.get(part).copied().unwrap_or_default();
+        let t = t as usize;
+        let cancelled = feed.is_some_and(|f| f.cancelled_run(tt, t, id) || f.skipped_for(tt, t, id).contains(&station));
         let delay = feed.and_then(|f| {
-            let d = ids.iter().find_map(|id| f.delays.get(*id))?;
+            let d = f.delays_for(tt, t, id)?;
             d.by_stop.iter().find(|(stop, _)| tt.stop_station.get(*stop) == Some(&station)).map(|(_, &v)| v).or(d.next)
         });
         let at = c.departure + if cancelled { 0 } else { delay.unwrap_or(0) };
