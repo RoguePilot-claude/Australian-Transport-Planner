@@ -674,7 +674,8 @@ fn wire_timetable(ui: &AppWindow, app: &Shared) {
         };
         ui.set_error("".into());
         ui.set_busy(format!("Downloading {}'s timetable ({}, use Wi-Fi)…", city().name(), city().download_size()).into());
-        ui.set_progress(0.0);
+        // Moving until the first bytes come, then how far it has got.
+        ui.set_progress(-1.0);
         spawn_load(&ui, &a, move |progress| update::download_and_save(&dir, &key, progress).map(|f| widget::share_feed(&dir.join(CACHE_FILE), f)), true);
     });
 

@@ -87,7 +87,8 @@ fn reading_message(mode: Mode) -> String {
     .into()
 }
 
-/// Reports download progress every 2 MB while the zip streams through.
+/// Reports download progress as the zip streams through: once the first bytes come, then
+/// every megabyte.
 struct Counting<'a, R> {
     inner: R,
     done: u64,
@@ -101,19 +102,39 @@ struct Counting<'a, R> {
 impl<R: Read> Read for Counting<'_, R> {
     fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
         let n = self.inner.read(buf)?;
+        let first = self.done == 0 && n > 0;
         self.done += n as u64;
-        if self.done - self.last > 2 << 20 {
+        if first || self.done - self.last >= 1 << 20 {
             self.last = self.done;
-            let mb = self.done as f32 / 1_048_576.0;
-            match self.total {
-                Some(t) => (self.progress)(
-                    format!("Downloading {}… {mb:.0} of {:.0} MB", self.what, t as f32 / 1_048_576.0),
-                    self.done as f32 / t as f32,
-                ),
-                None => (self.progress)(format!("Downloading {}… {mb:.0} MB", self.what), -1.0),
-            }
+            let (text, frac) = download_line(&self.what, self.done, self.total);
+            (self.progress)(text, frac);
         }
         Ok(n)
+    }
+}
+
+/// The progress line and bar for `done` bytes of `total` (when the server says how many):
+/// "Downloading timetable… 12 of 95 MB (13%)" and its fraction, or "… 12 MB so far" and
+/// an unknown fraction (-1).
+fn download_line(what: &str, done: u64, total: Option<u64>) -> (String, f32) {
+    let mb = |b: u64| b as f64 / 1_048_576.0;
+    let places = |b: u64| if mb(b) < 10.0 { 1 } else { 0 };
+    match total.filter(|&t| t > 0) {
+        Some(t) => {
+            let frac = (done as f64 / t as f64).min(1.0);
+            (
+                format!(
+                    "Downloading {what}… {:.*} of {:.*} MB ({:.0}%)",
+                    places(done),
+                    mb(done),
+                    places(t),
+                    mb(t),
+                    (frac * 100.0).floor()
+                ),
+                frac as f32,
+            )
+        }
+        None => (format!("Downloading {what}… {:.*} MB so far", places(done), mb(done)), -1.0),
     }
 }
 
@@ -298,5 +319,25 @@ pub fn schedule(on: bool) {
 pub fn run_soon() {
     if let Err(e) = super::widget::call_static(JOB_CLASS, "runSoon", None) {
         log::warn!("timetable job: {e}");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::download_line;
+
+    #[test]
+    fn the_download_shows_how_far_it_has_got() {
+        let mb = 1_048_576;
+        let (text, frac) = download_line("timetable", 12 * mb, Some(95 * mb));
+        assert_eq!(text, "Downloading timetable… 12 of 95 MB (12%)");
+        assert!((frac - 12.0 / 95.0).abs() < 1e-6);
+        let (text, frac) = download_line("a train timetable", mb / 2, Some(4 * mb));
+        assert_eq!((text.as_str(), frac), ("Downloading a train timetable… 0.5 of 4.0 MB (12%)", 0.125));
+        // The server didn't say how big: megabytes so far, and a bar that just moves.
+        assert_eq!(download_line("timetable", 30 * mb, None), ("Downloading timetable… 30 MB so far".to_string(), -1.0));
+        assert_eq!(download_line("timetable", 3 * mb, Some(0)).1, -1.0);
+        // Never past the end, should the server have said less than it sent.
+        assert_eq!(download_line("timetable", 5 * mb, Some(4 * mb)).1, 1.0);
     }
 }
