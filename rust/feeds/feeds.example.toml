@@ -9,6 +9,7 @@ keys_file = "/home/desktop/.config/atp-feeds/keys.env"
 idle_after_secs = 600
 max_stale_secs = 300
 static_check_hours = 24
+per_ip_per_minute = 300      # one phone address, by CF-Connecting-IP
 
 # Transport Victoria: 24 calls a minute per key. Worst case here 11 a minute.
 [city.melbourne]

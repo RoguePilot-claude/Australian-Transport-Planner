@@ -276,9 +276,9 @@ it doesn't depend on Cloudflare's quotas.
    - The same path allowlist, GET only, and phone headers dropped.
    - Agency calls are set by the budget whatever the traffic, so a flood can't get our
      keys blocked.
-   - Before going public: a per-address limit by `CF-Connecting-IP` (behind the tunnel
-     every request comes from loopback, so the client's address must come from that
-     header) and the same `X-ATP-Client` check as the Worker. Not built yet.
+   - A per-address limit, `per_ip_per_minute` (300), by `CF-Connecting-IP`: behind the
+     tunnel every request comes from loopback, so Cloudflare's header names the phone.
+     The `X-ATP-Client` check is still Worker-only.
 5. **Uptime:** systemd restarts it on a crash and linger starts it at boot. While the PC is
    off or rebooting the app falls back to the person's own key, or, with the shared domain,
    Rogue points the name at the Worker. A home PC isn't something to sell a service on; if
@@ -290,9 +290,8 @@ it doesn't depend on Cloudflare's quotas.
 On the servers:
 
 - gzip: one gzipped copy per poll, sent to phones that ask for it.
-- A per-address limit and an `X-ATP-Client` check in the home server. The Worker has both
-  (`PER_IP_PER_MINUTE`, `REQUIRE_CLIENT`); the client check stays off until the app sends
-  the header.
+- An `X-ATP-Client` check in the home server (the Worker has it as `REQUIRE_CLIENT`, off
+  until the app sends the header). Both servers have a per-address limit.
 - Try every path with real keys: the Sydney v2 light rail, alerts and positions paths, and
   whether Auckland's combined feed exists, are still unconfirmed (see DATA_SOURCES.md).
   Also Sydney's bundle sizes and whether NSW honours `Range`.

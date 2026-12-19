@@ -62,6 +62,8 @@ struct App {
     routes: HashMap<String, (usize, Target)>,
     client: reqwest::Client,
     started: Instant,
+    /// Requests this minute per phone address: (minute started, count).
+    per_ip: std::sync::Mutex<HashMap<String, (Instant, u32)>>,
 }
 
 impl App {
@@ -71,6 +73,19 @@ impl App {
             Some(o) => format!("{}/{}", o.trim_end_matches('/'), url.split_once("://").map_or(url, |(_, r)| r)),
             None => url.to_string(),
         }
+    }
+
+    fn too_many(&self, ip: String) -> bool {
+        let mut m = self.per_ip.lock().unwrap();
+        if m.len() > 10_000 {
+            m.retain(|_, (t, _)| t.elapsed() < Duration::from_secs(60));
+        }
+        let e = m.entry(ip).or_insert((Instant::now(), 0));
+        if e.0.elapsed() >= Duration::from_secs(60) {
+            *e = (Instant::now(), 0);
+        }
+        e.1 += 1;
+        e.1 > self.conf.per_ip_per_minute
     }
 
     fn wanted(&self, f: &Feed, c: &CityRt) -> bool {
@@ -166,7 +181,7 @@ fn build(conf: Config) -> Result<App, String> {
         .connect_timeout(Duration::from_secs(10))
         .build()
         .map_err(|e| e.to_string())?;
-    Ok(App { conf, cities, routes, client, started: Instant::now() })
+    Ok(App { conf, cities, routes, client, started: Instant::now(), per_ip: Default::default() })
 }
 
 /// One loop per city: poll each feed phones have asked for lately, when it's due.
@@ -223,6 +238,13 @@ async fn serve(State(app): State<Arc<App>>, req: Request) -> Response {
     let Some((idx, target)) = app.routes.get(req.uri().path()) else {
         return plain(StatusCode::NOT_FOUND, "not one of the app's feeds");
     };
+    // Behind the tunnel every request comes from loopback; Cloudflare names the phone.
+    let ip = req.headers().get("cf-connecting-ip").and_then(|v| v.to_str().ok()).unwrap_or("local").to_string();
+    if app.too_many(ip) {
+        let mut r = plain(StatusCode::TOO_MANY_REQUESTS, "slow down");
+        r.headers_mut().insert(header::RETRY_AFTER, HeaderValue::from_static("60"));
+        return r;
+    }
     let c = &app.cities[*idx];
     match target {
         Target::Live(f) => {

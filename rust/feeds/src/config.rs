@@ -23,6 +23,9 @@ pub struct Config {
     /// How often mirrored timetable zips are checked for a new version.
     #[serde(default = "d_static_hours")]
     pub static_check_hours: u64,
+    /// Requests a minute from one address (by CF-Connecting-IP behind the tunnel) before 429.
+    #[serde(default = "d_per_ip")]
+    pub per_ip_per_minute: u32,
     /// Testing only: send every upstream request to `<this>/<agency host>/<path>`.
     #[serde(default)]
     pub upstream_override: Option<String>,
@@ -82,6 +85,9 @@ fn d_idle() -> u64 {
     600
 }
 fn d_stale() -> u64 {
+    300
+}
+fn d_per_ip() -> u32 {
     300
 }
 fn d_static_hours() -> u64 {
