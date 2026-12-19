@@ -521,7 +521,8 @@ impl Streets {
     /// The points of edge `e` from `from_dm` to `to_dm` along it (either way round).
     pub(crate) fn edge_part(&self, e: u32, from_dm: u32, to_dm: u32) -> Vec<LatLon> {
         let pts = self.edge_points(e);
-        let len = self.len_dm[e as usize] as f64;
+        // The edge's real length in metres; its drawn points can be a little shorter or longer.
+        let len = self.len_dm[e as usize] as f64 / 10.0;
         let drawn = self.drawn_length(e);
         let scale = if len > 0.0 { drawn / len } else { 0.0 };
         let (lo, hi) = (from_dm.min(to_dm) as f64 * scale / 10.0, from_dm.max(to_dm) as f64 * scale / 10.0);
@@ -1079,6 +1080,22 @@ pub(crate) mod tests {
         assert!((snap.along_dm as i32 - 500).abs() <= 5, "{snap:?}");
         assert!((snap.off_dm as i32 - 100).abs() <= 2, "{snap:?}");
         assert!(s.snap(p, 5.0, false).is_none());
+    }
+
+    #[test]
+    fn part_of_an_edge_reaches_as_far_as_asked() {
+        let s = block();
+        let e = (0..s.len_dm.len() as u32).find(|&e| s.len_dm[e as usize] == 1000).unwrap();
+        let (a, b) = (at(&s, s.ea[e as usize] as usize), at(&s, s.eb[e as usize] as usize));
+        let whole = s.edge_part(e, 0, 1000);
+        assert!(geo::metres(*whole.first().unwrap(), a) < 0.5 && geo::metres(*whole.last().unwrap(), b) < 0.5, "{whole:?}");
+        let half = s.edge_part(e, 1000, 500);
+        assert!(geo::metres(*half.first().unwrap(), b) < 0.5, "{half:?}");
+        assert!((geo::metres(*half.last().unwrap(), a) - 50.0).abs() < 1.0, "{half:?}");
+        // The snapped point sits where the snap says, not part way.
+        let p = LatLon::new(-37.8 + 10.0 / geo::M_PER_DEG_LAT, 144.96 + 70.0 / geo::m_per_deg_lon(-37.8));
+        let snap = s.snap(p, 50.0, false).unwrap();
+        assert!((geo::metres(snap.position(), p) - 10.0).abs() < 1.0, "{snap:?}");
     }
 
     #[test]

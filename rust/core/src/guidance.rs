@@ -55,7 +55,7 @@ impl Turn {
             Turn::SlightRight => "bear right",
             Turn::Right => "turn right",
             Turn::SharpRight => "turn sharp right",
-            Turn::UTurn => "turn right round",
+            Turn::UTurn => "turn back",
         }
     }
 }
@@ -102,6 +102,21 @@ pub struct Maneuver {
     pub ride_on: bool,
     /// At traffic lights (for a turn on the road).
     pub lights: bool,
+}
+
+/// One junction the route turns or crosses at, before junctions close together are joined.
+struct Raw {
+    at: LatLon,
+    along: f64,
+    b_in: f64,
+    b_out: f64,
+    choice: bool,
+    cross: Option<Crossing>,
+    name_in: Option<String>,
+    name_out: Option<String>,
+    part_in: Part,
+    part_out: Part,
+    lights: bool,
 }
 
 /// A route's directions, and its line for following it.
@@ -169,12 +184,43 @@ impl Guide {
         let s = bm.streets();
         let info = bm.info();
         let rider: Rider = route.rider;
-        let points = route.points();
+        let node_at = |v: u32| LatLon::new(s.lat[v as usize] as f64 / 1e6, s.lon[v as usize] as f64 / 1e6);
+        // The line to follow, edge by edge, so each junction's place along it is exact.
+        let mut points: Vec<LatLon> = Vec::new();
+        let mut ends: Vec<usize> = Vec::new(); // index in points where each ridden part ends
+        let one_edge = route.path.len() == 1;
+        if one_edge || route.path.is_empty() {
+            points = route.points();
+        } else {
+            points.extend(route.pieces.first().and_then(|p| p.1.first().copied()));
+            for r in &route.path {
+                let len = s.len_dm[r.edge as usize];
+                let dm = ((r.metres * 10.0).round() as u32).min(len);
+                let (a, b) = match (r.end_node.is_some(), r.forward) {
+                    (true, true) => (len - dm, len),
+                    (true, false) => (dm, 0),
+                    (false, true) => (0, dm),
+                    (false, false) => (len, len - dm),
+                };
+                points.extend(s.edge_part(r.edge, a, b));
+                ends.push(points.len().saturating_sub(1));
+            }
+            points.extend(route.pieces.last().and_then(|p| p.1.last().copied()));
+        }
+        // Points closer than half a metre to the one before go, keeping each end's index.
+        let mut kept: Vec<LatLon> = Vec::new();
+        let mut map_ix: Vec<usize> = Vec::with_capacity(points.len());
+        for &p in &points {
+            if kept.last().is_none_or(|l| geo::metres(*l, p) > 0.5) {
+                kept.push(p);
+            }
+            map_ix.push(kept.len().saturating_sub(1));
+        }
+        let points = kept;
         let mut cum = vec![0.0];
         for w in points.windows(2) {
             cum.push(cum.last().unwrap() + geo::metres(w[0], w[1]));
         }
-        let node_at = |v: u32| LatLon::new(s.lat[v as usize] as f64 / 1e6, s.lon[v as usize] as f64 / 1e6);
         // The heading leaving node v along edge e, over its first 15 m or so.
         let leave = |e: u32, v: u32| -> f64 {
             let len = s.len_dm[e as usize];
@@ -186,86 +232,117 @@ impl Guide {
             }
         };
         let name = |e: u32| info.name(e).map(str::to_string);
-        let mut out: Vec<Maneuver> = Vec::new();
-        let mut walked_from: Option<usize> = None;
-        let mut expect = 0.0;
+        let off_road = |p: Part| matches!(p, Part::Path | Part::Footpath | Part::Walk);
+        let road_stress = |e: u32| {
+            let b = info.edge[e as usize];
+            if kind_of(b) == KIND_ROAD { stress_of(b) } else { 0 }
+        };
+        let mut raw: Vec<Raw> = Vec::new();
         for i in 0..route.path.len() {
-            expect += route.path[i].metres;
             let Some(v) = route.path[i].end_node else { continue };
             let Some(next) = route.path.get(i + 1) else { continue };
             let (e_in, e_out) = (route.path[i].edge, next.edge);
             if e_in == e_out {
                 continue;
             }
+            let along = ends.get(i).and_then(|&k| map_ix.get(k)).and_then(|&k| cum.get(k)).copied().unwrap_or(0.0);
             let b_in = (leave(e_in, v) + 180.0).rem_euclid(360.0);
             let b_out = leave(e_out, v);
-            let mut angle = cw(b_in, b_out);
-            if angle > 180.0 {
-                angle -= 360.0;
-            }
             let from = (b_in + 180.0).rem_euclid(360.0);
             let sweep = cw(from, b_out);
             let others: Vec<u32> =
                 (s.adj_start[v as usize]..s.adj_start[v as usize + 1]).map(|k| s.adj[k as usize]).filter(|&e| e != e_in && e != e_out).collect();
-            // Roads crossed: those between where you came from and where you go, clockwise.
-            let crossed: Vec<u32> = others
-                .iter()
-                .copied()
-                .filter(|&e| {
-                    let c = cw(from, leave(e, v));
-                    c > 5.0 && c < sweep - 5.0 && kind_of(info.edge[e as usize]) == KIND_ROAD
-                })
-                .collect();
+            let (name_in, name_out) = (name(e_in), name(e_out));
             let (part_in, part_out) = (route.path[i].part, next.part);
-            let off_road = |p: Part| matches!(p, Part::Path | Part::Footpath | Part::Walk);
-            let turn = Turn::from_angle(angle);
-            let busiest = crossed.iter().copied().max_by_key(|&e| stress_of(info.edge[e as usize]));
+            // Roads crossed: those between where you came from and where you go, clockwise,
+            // not the one you're on.
+            let crossed = others.iter().copied().filter(|&e| {
+                let c = cw(from, leave(e, v));
+                c > 5.0 && c < sweep - 5.0 && kind_of(info.edge[e as usize]) == KIND_ROAD && {
+                    let n = name(e);
+                    n.is_none() || (n != name_in && n != name_out)
+                }
+            });
+            let busiest = crossed.max_by_key(|&e| road_stress(e));
+            let riding_stress = road_stress(e_in).max(road_stress(e_out));
             let cross = busiest.and_then(|e| {
-                let st = stress_of(info.edge[e as usize]);
-                let wanted = off_road(part_in) || off_road(part_out) || (turn == Turn::Straight && st >= 2);
+                let st = road_stress(e);
+                // Off the road, every road crossed; on it, only one busier than yours.
+                let wanted = off_road(part_in) || off_road(part_out) || st > riding_stress || st >= 3;
                 wanted.then(|| Crossing { name: name(e), lights: bm.has_lights(v), stress: st })
             });
-            let (name_in, name_out) = (name(e_in), name(e_out));
-            let walk_start = part_in != Part::Walk && part_out == Part::Walk;
-            let walk_end = part_in == Part::Walk && part_out != Part::Walk;
-            let renamed = name_out.is_some() && name_out != name_in;
-            let choice = !others.is_empty();
-            let turns = choice && (angle.abs() >= 30.0 || (renamed && angle.abs() >= 15.0));
-            let joins = choice && renamed;
-            if !(cross.is_some() || turns || joins || walk_start || walk_end) {
+            raw.push(Raw {
+                at: node_at(v),
+                along,
+                b_in,
+                b_out,
+                choice: !others.is_empty(),
+                cross,
+                name_in,
+                name_out,
+                part_in,
+                part_out,
+                lights: bm.has_lights(v),
+            });
+        }
+        // Junctions within 20 m of each other (a roundabout, the islands of a big
+        // intersection, a path's dog-leg across a road) are one thing to do.
+        let mut groups: Vec<Raw> = Vec::new();
+        for r in raw {
+            match groups.last_mut() {
+                Some(g) if r.along - g.along < 20.0 => {
+                    g.b_out = r.b_out;
+                    g.choice |= r.choice;
+                    if r.cross.as_ref().map_or(0, |c| c.stress) > g.cross.as_ref().map_or(0, |c| c.stress) {
+                        g.cross = r.cross;
+                    }
+                    g.name_out = r.name_out;
+                    g.part_out = r.part_out;
+                    g.lights |= r.lights;
+                }
+                _ => groups.push(r),
+            }
+        }
+        let mut out: Vec<Maneuver> = Vec::new();
+        let mut walked_from: Option<usize> = None;
+        for g in groups {
+            let mut angle = cw(g.b_in, g.b_out);
+            if angle > 180.0 {
+                angle -= 360.0;
+            }
+            let turn = Turn::from_angle(angle);
+            let walk_start = g.part_in != Part::Walk && g.part_out == Part::Walk;
+            let walk_end = g.part_in == Part::Walk && g.part_out != Part::Walk;
+            let renamed = g.name_out.is_some() && g.name_out != g.name_in;
+            let turns = g.choice && (angle.abs() >= 30.0 || (renamed && angle.abs() >= 15.0));
+            let joins = g.choice && renamed;
+            if !(g.cross.is_some() || turns || joins || walk_start || walk_end) {
                 continue;
             }
             if walk_start {
                 walked_from = Some(out.len());
             }
             out.push(Maneuver {
-                at: node_at(v),
-                along_m: expect,
-                turn,
-                cross,
-                onto: name_out,
-                onto_part: part_out,
+                at: g.at,
+                along_m: g.along,
+                turn: if turns { turn } else { Turn::Straight },
+                cross: g.cross,
+                onto: if renamed { g.name_out } else { None },
+                onto_part: g.part_out,
                 walk_from_here: walk_start.then_some(0.0),
                 ride_on: walk_end,
-                lights: bm.has_lights(v),
+                lights: g.lights,
             });
             if walk_end {
                 if let Some(k) = walked_from.take() {
-                    let m = expect - out[k].along_m;
-                    out[k].walk_from_here = Some(m);
+                    out[k].walk_from_here = Some(g.along - out[k].along_m);
                 }
             }
         }
+        let total = cum.last().copied().unwrap_or(0.0);
         if let Some(k) = walked_from {
             // Walking to the end.
-            out[k].walk_from_here = Some(route.metres - out[k].along_m);
-        }
-        // Along the line: each where the line passes closest, near where the edges put it.
-        let mut from_ix = 0;
-        for m in &mut out {
-            let (along, ix) = project(&points, &cum, m.at, from_ix, m.along_m - 80.0, m.along_m + 80.0);
-            m.along_m = along;
-            from_ix = ix;
+            out[k].walk_from_here = Some(total - out[k].along_m);
         }
         // A crossing just before a turn goes with the turn.
         let mut k = 0;
