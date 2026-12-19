@@ -1227,7 +1227,7 @@ pub(crate) mod tests {
         s.apply_live(&mut rows, Some(&feed));
         assert_eq!(rows[0].legs[0].live, "Running about 2 min late");
         assert_eq!(rows[0].legs.last().unwrap().live, "Cancelled");
-        assert_eq!(rows[0].live_summary, "A train on this trip is cancelled");
+        assert_eq!(rows[0].live_summary, "A service on this trip is cancelled");
         assert_eq!(rows[0].live_level, LiveLevel::Problem);
         s.apply_live(&mut rows, None);
         assert_eq!(rows[0].live_summary, "");

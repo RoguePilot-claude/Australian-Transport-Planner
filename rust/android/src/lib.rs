@@ -3703,10 +3703,11 @@ fn location_tick(ui: &AppWindow, app: &Shared) {
         g.positions_at = Some(Instant::now());
         g.positions_busy = true;
         let key = g.live_key.clone();
+        let buses = uses_bus(&g);
         let weak = ui.as_weak();
         let a = app.clone();
         std::thread::spawn(move || {
-            let got = download_positions(&key);
+            let got = download_positions(&key, buses);
             let _ = weak.upgrade_in_event_loop(move |ui| match got {
                 Ok(vehicles) => {
                     let picked = {
@@ -4054,21 +4055,21 @@ fn show_lines(ui: &AppWindow, app: &Shared) {
 
 /// Gets both live feeds on a thread, then shows them on today's options.
 fn fetch_live(ui: &AppWindow, app: &Shared) {
-    let key = {
+    let (key, buses) = {
         let mut g = app.lock().unwrap();
         if !live_on() || g.live_busy {
             return;
         }
         g.live_busy = true;
         g.live_at = Some(Instant::now());
-        g.live_key.clone()
+        (g.live_key.clone(), uses_bus(&g))
     };
     ui.set_live_busy(true);
     ui.set_live_status("Getting live info…".into());
     let weak = ui.as_weak();
     let app = app.clone();
     std::thread::spawn(move || {
-        let result = download_live(&key);
+        let result = download_live(&key, buses);
         let _ = weak.upgrade_in_event_loop(move |ui| {
             let today = {
                 let mut g = app.lock().unwrap();
@@ -4120,12 +4121,20 @@ fn fetch_live(ui: &AppWindow, app: &Shared) {
     });
 }
 
-/// Only the train positions: for the map while you ride, more often than the rest.
-fn download_positions(key: &str) -> Result<Vec<trainplanner_core::live::Vehicle>, String> {
+/// Whether a trip on screen (an option or the pinned trip) rides a bus, so the city's big
+/// bus feeds are worth asking for.
+fn uses_bus(g: &App) -> bool {
+    g.views.iter().chain(g.pinned.iter()).flat_map(|v| v.legs.iter()).any(|l| matches!(l.kind, "busroute" | "bus"))
+}
+
+/// Only the vehicle positions: for the map while you ride, more often than the rest.
+/// `buses`: the bus positions too (see [uses_bus]).
+fn download_positions(key: &str, buses: bool) -> Result<Vec<trainplanner_core::live::Vehicle>, String> {
     let c = city();
     let mut feed = LiveFeed::default();
     let mut first_error = None;
-    for (k, f) in c.positions().iter().enumerate() {
+    let bus: &[trainplanner_core::city::LiveUrl] = if buses { c.bus_positions() } else { &[] };
+    for (k, f) in c.positions().iter().chain(bus).enumerate() {
         if k > 0 {
             std::thread::sleep(Duration::from_millis(c.live_gap_ms()));
         }
@@ -4156,14 +4165,17 @@ fn live_get(key: &str, url: &str) -> Result<Vec<u8>, String> {
     Ok(bytes)
 }
 
-/// Delays, cancellations and alerts from the city's live feeds, and where its trains are.
-/// The first trip updates feed (the main trains) must load; another part's feed that fails
-/// is left out, unless it turned the key down.
-fn download_live(key: &str) -> Result<LiveFeed, String> {
+/// Delays, cancellations and alerts from the city's live feeds, and where its trains, trams,
+/// buses and ferries are. The first trip updates feed (the main trains) must load; another
+/// part's feed that fails is left out, unless it turned the key down. `buses`: the city's
+/// big bus feeds too, when a trip on screen rides a bus (see [uses_bus]).
+pub(crate) fn download_live(key: &str, buses: bool) -> Result<LiveFeed, String> {
     let c = city();
     let mut feed = LiveFeed { fetched_at: update::now_unix(), ..Default::default() };
     let needed = c.trip_updates().first().map(|f| f.url);
-    for (asked, f) in c.trip_updates().iter().chain(c.alerts()).enumerate() {
+    let none: &[trainplanner_core::city::LiveUrl] = &[];
+    let (bus_trips, bus_alerts, bus_positions) = if buses { (c.bus_trip_updates(), c.bus_alerts(), c.bus_positions()) } else { (none, none, none) };
+    for (asked, f) in c.trip_updates().iter().chain(bus_trips).chain(c.alerts()).chain(bus_alerts).enumerate() {
         if asked > 0 {
             std::thread::sleep(Duration::from_millis(c.live_gap_ms()));
         }
@@ -4175,8 +4187,8 @@ fn download_live(key: &str) -> Result<LiveFeed, String> {
             Err(e) => log::warn!("live {}: {e}", f.url),
         }
     }
-    // Train positions are only for the map, so delays still show if these fail.
-    for f in c.positions() {
+    // Positions are only for the map, so delays still show if these fail.
+    for f in c.positions().iter().chain(bus_positions) {
         std::thread::sleep(Duration::from_millis(c.live_gap_ms()));
         if let Err(e) = live_get(key, f.url).and_then(|b| read_feed_prefixed(&b, &mut feed, f.prefixes)) {
             log::warn!("positions {}: {e}", f.url);

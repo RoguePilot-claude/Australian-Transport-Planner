@@ -125,6 +125,11 @@ fn build(conf: Config) -> Result<App, String> {
             (Kind::Trips, city.trip_updates(), cc.trips_secs),
             (Kind::Alerts, city.alerts(), cc.alerts_secs),
             (Kind::Positions, city.positions(), cc.positions_secs),
+            // Buses: fetched like the rest, but only while phones ask (they ask only for
+            // trips that use a bus).
+            (Kind::Trips, city.bus_trip_updates(), cc.trips_secs),
+            (Kind::Alerts, city.bus_alerts(), cc.alerts_secs),
+            (Kind::Positions, city.bus_positions(), cc.positions_secs),
         ] {
             for u in urls {
                 let f = Arc::new(Feed {
@@ -362,7 +367,14 @@ async fn shutdown(app: Arc<App>) {
 fn routes_json() -> serde_json::Value {
     let mut out = Vec::new();
     for city in City::ALL {
-        for (kind, urls) in [("trips", city.trip_updates()), ("alerts", city.alerts()), ("positions", city.positions())] {
+        for (kind, urls) in [
+            ("trips", city.trip_updates()),
+            ("alerts", city.alerts()),
+            ("positions", city.positions()),
+            ("trips", city.bus_trip_updates()),
+            ("alerts", city.bus_alerts()),
+            ("positions", city.bus_positions()),
+        ] {
             for u in urls {
                 out.push(serde_json::json!({
                     "city": city.id(), "kind": kind, "route": route_of(city, u.url), "url": u.url, "key": city.live_needs_key()

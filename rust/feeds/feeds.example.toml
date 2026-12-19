@@ -11,15 +11,16 @@ max_stale_secs = 300
 static_check_hours = 24
 per_ip_per_minute = 300      # one phone address, by CF-Connecting-IP
 
-# Transport Victoria: 24 calls a minute per key. Worst case here 11 a minute.
+# Transport Victoria: 20 to 27 calls a minute per feed. Trains, trams and buses (8 feeds):
+# all warm = 3 x 3 + 3 x 4 + 2 x 0.5 = 22 a minute, held to 22 overall.
 [city.melbourne]
-trips_secs = 15
-positions_secs = 10
-alerts_secs = 60
-per_minute = 20
+trips_secs = 20
+positions_secs = 15
+alerts_secs = 120
+per_minute = 22
 timetable = "redirect"   # open download: phones fetch the 263 MB zip from Victoria
 
-# Transport for NSW: 5 a second, 60,000 a day. 16 feeds; all warm all day = 46,080 a day.
+# Transport for NSW: 5 a second, 60,000 a day. 19 feeds with buses; all warm all day = 54,000 a day.
 [city.sydney]
 trips_secs = 30
 positions_secs = 20

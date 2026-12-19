@@ -91,9 +91,9 @@ Auckland keep their own clocks), whatever zone the phone is in.
 
 | City | Timetable | Live delays | API key |
 |---|---|---|---|
-| Melbourne | Transport Victoria, one zip, no key | metro trains | Transport Victoria open data portal, for live info only |
-| Sydney | Transport for NSW, a download per part (trains, metro, three light rail lines, ferries, buses) | trains, metro, light rail, ferries (not buses: that feed is too big to fetch every two minutes) | Transport for NSW Open Data Hub, **needed for the timetable too** |
-| Brisbane and SEQ | Translink, one zip (trains, Gold Coast light rail, buses, ferries), no key | trains, light rail, ferries (not buses) | none: open feeds |
+| Melbourne | Transport Victoria, one zip, no key | metro trains, trams, buses (buses only for trips that ride one) | Transport Victoria open data portal, for live info only |
+| Sydney | Transport for NSW, a download per part (trains, metro, three light rail lines, ferries, buses) | trains, metro, light rail, ferries, buses (buses only for trips that ride one: that feed is too big to fetch every two minutes) | Transport for NSW Open Data Hub, **needed for the timetable too** |
+| Brisbane and SEQ | Translink, one zip (trains, Gold Coast light rail, buses, ferries), no key | trains, light rail, ferries, buses (buses only for trips that ride one) | none: open feeds |
 | Adelaide | Adelaide Metro, one zip, no key | everything | none: open feeds |
 | Perth | the Public Transport Authority of WA (free from www.transperth.wa.gov.au), one zip, no key | none published | none |
 | Canberra (light rail only) | Canberra Metro's light rail zip from Transport Canberra (CC BY 4.0), no key; no buses | none published | none |
@@ -224,7 +224,8 @@ there by that time, latest leaving first.
 
 Each option can show live delays, cancellations, changes you may miss because a train is
 late, and service alerts for the lines and stations it uses. This comes from Transport
-Victoria's GTFS Realtime metro train feeds (trains only), through the ATP server, so no key
+Victoria's GTFS Realtime feeds for metro trains, trams and buses (the bus feeds are asked
+for only while a trip on screen rides a bus), through the ATP server, so no key
 is needed. To ask Transport Victoria directly with your own free API key instead (the ATP
 server is then used only when Transport Victoria doesn't answer):
 

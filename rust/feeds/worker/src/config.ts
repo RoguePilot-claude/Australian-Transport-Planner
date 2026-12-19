@@ -12,9 +12,10 @@ export interface CityConfig {
 }
 
 export const CITIES: Record<string, CityConfig> = {
-  // Transport Victoria: 24 calls a minute per key. Worst case here 11 a minute.
-  melbourne: { trips: 15, positions: 10, alerts: 60, perMinute: 20, gapMs: 0 },
-  // Transport for NSW: 5 a second, 60,000 a day. All 16 feeds warm all day = 46,080.
+  // Transport Victoria: 20 to 27 calls a minute per feed. Trains, trams and buses (8 feeds):
+  // all warm = 3 x 3 + 3 x 4 + 2 x 0.5 = 22 a minute, held to 22 overall.
+  melbourne: { trips: 20, positions: 15, alerts: 120, perMinute: 22, gapMs: 0 },
+  // Transport for NSW: 5 a second, 60,000 a day. All 19 feeds (buses too) warm all day = 54,000.
   sydney: { trips: 30, positions: 20, alerts: 120, perMinute: 240, perDay: 55000, gapMs: 250 },
   // Auckland Transport: 600 a minute, 35,000 a week. Paced to 32,000 a week.
   auckland: { trips: 40, positions: 30, alerts: 300, perMinute: 500, perDay: Math.floor(32000 / 7), gapMs: 0 },

@@ -19,19 +19,27 @@ Each fact says where it was read. What the app does with each city is in
   The download address on the page at the time of writing is the app's (`GTFS_URL` in
   `rust/android/src/lib.rs`).
 
-## Live delays: GTFS Realtime (metro trains only)
+## Live delays: GTFS Realtime (metro trains, trams and buses)
 
 - Dataset "GTFS Realtime" on the same portal:
   https://opendata.transport.vic.gov.au/dataset/gtfs-realtime
-- Metro Train has three feeds: Trip Updates, Vehicle Positions and Service Alerts.
-  Protocol Buffers, GTFS-R standard.
+- Metro Train and Yarra Trams have three feeds each: Trip Updates, Vehicle Positions and
+  Service Alerts; Metro and Regional Bus has Trip Updates and Vehicle Positions (no
+  alerts). Protocol Buffers, GTFS-R standard. Tram and bus ids get the timetable's
+  `tram:` and `bus:` in the app. The bus feeds cover the whole state, so the app asks for
+  them only while a trip on screen (or the pinned trip) rides a bus; Sydney's and
+  Brisbane's bus feeds are handled the same way (`City::bus_trip_updates`).
 - Needs an API key from a free portal account (My Account, Profile, API tokens). The
   dataset page names the header `KeyID`; the OpenAPI files name it
-  `Ocp-Apim-Subscription-Key`. The app sends both. Limit: 24 calls per 60 seconds.
+  `Ocp-Apim-Subscription-Key`. The app sends both. Limit: each feed's page says 20 to 27
+  calls a minute (the dataset page says 24 per 60 seconds); the ATP server holds
+  Melbourne to 22 a minute overall.
 - Addresses used (from the OpenAPI files):
   `https://api.opendata.transport.vic.gov.au/opendata/public-transport/gtfs/realtime/v1/metro/trip-updates`
   `.../metro/service-alerts` and `.../metro/vehicle-positions` (train positions for the
-  map; read on a best-effort basis, so a failure there doesn't stop delays showing).
+  map; read on a best-effort basis, so a failure there doesn't stop delays showing), the
+  same three under `.../tram/`, and `.../bus/trip-updates` and `.../bus/vehicle-positions`
+  (from each resource page, 19 Dec 2026; not yet tried with a key).
 - Platforms come from the `platform_code` column of `stops.txt`; when it is empty the
   stop name is checked for "Platform N".
 - The app matches live trips to timetable trips by GTFS `trip_id`, and stops by

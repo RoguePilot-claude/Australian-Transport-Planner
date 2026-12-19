@@ -90,13 +90,26 @@ const fn live(url: &'static str, prefixes: &'static [&'static str]) -> LiveUrl {
 const VIC_GTFS_URL: &str = "https://opendata.transport.vic.gov.au/dataset/3f4e292e-7f8a-4ffe-831f-1953be0fe448/\
 resource/8af7737c-5c9e-4022-aa98-911aa04370a7/download/gtfs.zip";
 
-/// Metro trains only.
-const VIC_TRIPS: [LiveUrl; 1] =
-    [live("https://api.opendata.transport.vic.gov.au/opendata/public-transport/gtfs/realtime/v1/metro/trip-updates", &[""])];
-const VIC_ALERTS: [LiveUrl; 1] =
-    [live("https://api.opendata.transport.vic.gov.au/opendata/public-transport/gtfs/realtime/v1/metro/service-alerts", &[""])];
-const VIC_POSITIONS: [LiveUrl; 1] =
-    [live("https://api.opendata.transport.vic.gov.au/opendata/public-transport/gtfs/realtime/v1/metro/vehicle-positions", &[""])];
+/// Metro trains and Yarra Trams. Tram ids carry "tram:", as the timetable's do (see
+/// [Mode::id_prefix]). Transport Victoria's pages give each feed 20 to 27 calls a minute.
+const VIC_TRIPS: [LiveUrl; 2] = [
+    live("https://api.opendata.transport.vic.gov.au/opendata/public-transport/gtfs/realtime/v1/metro/trip-updates", &[""]),
+    live("https://api.opendata.transport.vic.gov.au/opendata/public-transport/gtfs/realtime/v1/tram/trip-updates", &["tram:"]),
+];
+const VIC_ALERTS: [LiveUrl; 2] = [
+    live("https://api.opendata.transport.vic.gov.au/opendata/public-transport/gtfs/realtime/v1/metro/service-alerts", &[""]),
+    live("https://api.opendata.transport.vic.gov.au/opendata/public-transport/gtfs/realtime/v1/tram/service-alerts", &["tram:"]),
+];
+const VIC_POSITIONS: [LiveUrl; 2] = [
+    live("https://api.opendata.transport.vic.gov.au/opendata/public-transport/gtfs/realtime/v1/metro/vehicle-positions", &[""]),
+    live("https://api.opendata.transport.vic.gov.au/opendata/public-transport/gtfs/realtime/v1/tram/vehicle-positions", &["tram:"]),
+];
+/// Metro and regional buses (no bus alerts feed is published). Asked for only while a trip
+/// shown uses a bus: see [City::bus_trip_updates].
+const VIC_BUS_TRIPS: [LiveUrl; 1] =
+    [live("https://api.opendata.transport.vic.gov.au/opendata/public-transport/gtfs/realtime/v1/bus/trip-updates", &["bus:"])];
+const VIC_BUS_POSITIONS: [LiveUrl; 1] =
+    [live("https://api.opendata.transport.vic.gov.au/opendata/public-transport/gtfs/realtime/v1/bus/vehicle-positions", &["bus:"])];
 
 /// The prefixes of Sydney's parts. Light rail is three networks, each its own download.
 const SYD_METRO: &str = "train-metro:";
@@ -134,9 +147,12 @@ const SYD_PARTS: [Part; 7] = [
 ];
 
 const LR: &[&str] = &[SYD_LR_INNER_WEST, SYD_LR_CBD, SYD_LR_PARRAMATTA];
+/// Sydney's buses: many megabytes, so asked for only while a trip shown uses a bus.
+const SYD_BUS_TRIPS: [LiveUrl; 1] = [live("https://api.transport.nsw.gov.au/v1/gtfs/realtime/buses", &[SYD_BUS])];
+const SYD_BUS_ALERTS: [LiveUrl; 1] = [live("https://api.transport.nsw.gov.au/v2/gtfs/alerts/buses", &[SYD_BUS])];
+const SYD_BUS_POSITIONS: [LiveUrl; 1] = [live("https://api.transport.nsw.gov.au/v1/gtfs/vehiclepos/buses", &[SYD_BUS])];
 
-/// Delays and cancellations. Buses are left out: their feed is many megabytes, too much to
-/// fetch every two minutes on a phone.
+/// Delays and cancellations. Buses are in [SYD_BUS_TRIPS], asked for only when needed.
 const SYD_TRIPS: [LiveUrl; 6] = [
     live("https://api.transport.nsw.gov.au/v2/gtfs/realtime/sydneytrains", &[""]),
     live("https://api.transport.nsw.gov.au/v2/gtfs/realtime/metro", &[SYD_METRO]),
@@ -168,7 +184,7 @@ const AKL_ALERTS: [LiveUrl; 1] = [live("https://api.at.govt.nz/realtime/legacy/s
 const AKL_POSITIONS: [LiveUrl; 1] = [live("https://api.at.govt.nz/realtime/legacy/vehiclelocations", &[""])];
 
 /// Translink (South East Queensland): one open zip for trains, the Gold Coast light rail,
-/// buses and ferries; open live feeds per mode, buses left out as in Sydney.
+/// buses and ferries; open live feeds per mode, buses asked for only when needed (as Sydney).
 const SEQ_PARTS: [Part; 1] = [Part { mode: None, prefix: "", file: "seq", url: "https://gtfsrt.api.translink.com.au/GTFS/SEQ_GTFS.zip" }];
 const SEQ_TRIPS: [LiveUrl; 3] = [
     live("https://gtfsrt.api.translink.com.au/api/realtime/SEQ/TripUpdates/Rail", &[""]),
@@ -176,6 +192,10 @@ const SEQ_TRIPS: [LiveUrl; 3] = [
     live("https://gtfsrt.api.translink.com.au/api/realtime/SEQ/TripUpdates/Ferry", &[""]),
 ];
 const SEQ_ALERTS: [LiveUrl; 1] = [live("https://gtfsrt.api.translink.com.au/api/realtime/SEQ/alerts", &[""])];
+/// Translink's buses, asked for only while a trip shown uses a bus (the alerts feed above
+/// already covers them).
+const SEQ_BUS_TRIPS: [LiveUrl; 1] = [live("https://gtfsrt.api.translink.com.au/api/realtime/SEQ/TripUpdates/Bus", &[""])];
+const SEQ_BUS_POSITIONS: [LiveUrl; 1] = [live("https://gtfsrt.api.translink.com.au/api/realtime/SEQ/VehiclePositions/Bus", &[""])];
 const SEQ_POSITIONS: [LiveUrl; 3] = [
     live("https://gtfsrt.api.translink.com.au/api/realtime/SEQ/VehiclePositions/Rail", &[""]),
     live("https://gtfsrt.api.translink.com.au/api/realtime/SEQ/VehiclePositions/Tram", &[""]),
@@ -388,6 +408,36 @@ impl City {
         }
     }
 
+    /// Bus delays and cancellations, where they're a big feed of their own: asked for only
+    /// while a trip shown (or the pinned trip) uses a bus. Auckland's and Adelaide's feeds
+    /// already have their buses in [City::trip_updates].
+    pub fn bus_trip_updates(self) -> &'static [LiveUrl] {
+        match self {
+            City::Melbourne => &VIC_BUS_TRIPS,
+            City::Sydney => &SYD_BUS_TRIPS,
+            City::Brisbane => &SEQ_BUS_TRIPS,
+            _ => &[],
+        }
+    }
+
+    /// Bus alerts that aren't in [City::alerts], asked for as [City::bus_trip_updates] are.
+    pub fn bus_alerts(self) -> &'static [LiveUrl] {
+        match self {
+            City::Sydney => &SYD_BUS_ALERTS,
+            _ => &[],
+        }
+    }
+
+    /// Where the buses are, asked for as [City::bus_trip_updates] are.
+    pub fn bus_positions(self) -> &'static [LiveUrl] {
+        match self {
+            City::Melbourne => &VIC_BUS_POSITIONS,
+            City::Sydney => &SYD_BUS_POSITIONS,
+            City::Brisbane => &SEQ_BUS_POSITIONS,
+            _ => &[],
+        }
+    }
+
     /// The address to fetch for one of the city's timetable or live `url`s under `access`.
     pub fn fetch_url(self, url: &str, access: Access) -> String {
         match access {
@@ -436,7 +486,8 @@ impl City {
     /// less often than Melbourne.
     pub fn positions_every_secs(self, picked: bool) -> u64 {
         match (self, picked) {
-            (City::Melbourne, true) => 3,
+            // Two feeds now (trains and trams), each within its 20 calls a minute.
+            (City::Melbourne, true) => 6,
             (City::Melbourne, false) => 20,
             (City::Sydney, true) => 10,
             (City::Sydney, false) => 30,
@@ -573,6 +624,15 @@ mod tests {
         assert_eq!(base64(b"ab"), "YWI=");
         assert!(City::Brisbane.has_live() && !City::Perth.has_live() && !City::Brisbane.live_needs_key());
         assert_eq!(City::from_id("canberra"), Some(City::Canberra));
+        // Melbourne's trams are live, their ids carrying the timetable's "tram:"; the big bus
+        // feeds are kept apart, to be asked for only for trips that ride a bus.
+        assert!(City::Melbourne.trip_updates().iter().any(|f| f.url.ends_with("/tram/trip-updates") && f.prefixes == ["tram:"]));
+        for c in [City::Melbourne, City::Sydney, City::Brisbane] {
+            assert_eq!(c.bus_trip_updates().len(), 1, "{}", c.id());
+            assert_eq!(c.bus_positions().len(), 1, "{}", c.id());
+            assert!(!c.trip_updates().iter().any(|f| c.bus_trip_updates().contains(f)), "{}", c.id());
+        }
+        assert!(City::Auckland.bus_trip_updates().is_empty() && City::Adelaide.bus_trip_updates().is_empty());
         assert!(!City::Canberra.has_live() && !City::Canberra.timetable_needs_key());
         assert!(City::Sydney.links().is_empty() && !City::Melbourne.links().is_empty());
         // Through a server of our own: same paths, no key.

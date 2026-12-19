@@ -252,6 +252,9 @@ pub fn with_live(tt: &Timetable, feed: &LiveFeed) -> Option<Timetable> {
 /// leaving out alerts about car parks unless `car_park_alerts`. For a journey planned on
 /// [with_live] times (`times_are_live`) its times already include the delays, so they aren't
 /// added again, and the planner has already left out changes that no longer work.
+/// How a trip's live summary starts when a train, tram, bus or ferry on it is cancelled.
+pub const CANCELLED: &str = "A service on this trip is cancelled";
+
 pub fn journey_live(j: &Journey, tt: &Timetable, feed: &LiveFeed, times_are_live: bool, car_park_alerts: bool) -> OptionLive {
     let mut legs = Vec::new();
     let (mut cancelled, mut missed, mut known) = (false, false, false);
@@ -320,7 +323,7 @@ pub fn journey_live(j: &Journey, tt: &Timetable, feed: &LiveFeed, times_are_live
                 let miss = !times_are_live && !is_cancelled && had_ride && ready_at.is_some_and(|r| r + change > departs);
                 let mut news = match dep {
                     _ if is_cancelled => leg("Cancelled", LiveLevel::Problem),
-                    _ if miss => leg("You may miss this one: the train before is running late", LiveLevel::Problem),
+                    _ if miss => leg("You may miss this one: the one before is running late", LiveLevel::Problem),
                     None => LegLive::default(),
                     Some(d) if d >= 60 => leg(&format!("Running about {} min late", minutes(d)), LiveLevel::Late),
                     Some(d) if d <= -60 => leg(&format!("Running about {} min early", minutes(d)), LiveLevel::Late),
@@ -378,7 +381,7 @@ pub fn journey_live(j: &Journey, tt: &Timetable, feed: &LiveFeed, times_are_live
     };
     let mut parts = Vec::new();
     if cancelled {
-        parts.push("A train on this trip is cancelled".to_string());
+        parts.push(CANCELLED.to_string());
     } else if missed {
         parts.push("Delays may make you miss a change".to_string());
     } else if let Some(a) = live_arrival.filter(|_| late >= 60) {
@@ -1029,7 +1032,7 @@ pub(crate) mod tests {
         let l = journey_live(&j, &tt, &f, false, true);
         assert!(l.cancelled);
         assert_eq!(l.legs[2].note, "Cancelled");
-        assert_eq!(l.summary, "A train on this trip is cancelled. 2 service alerts");
+        assert_eq!(l.summary, "A service on this trip is cancelled. 2 service alerts");
         assert_eq!(
             l.alerts.iter().map(|a| a.header.as_str()).collect::<Vec<_>>(),
             ["Buses replace Upfield trains", "Lift out of order at Town Hall"]
@@ -1041,7 +1044,7 @@ pub(crate) mod tests {
         assert_eq!(journey_live(&j, &tt, &f, false, true).alerts.len(), 3);
         let hidden = journey_live(&j, &tt, &f, false, false);
         assert_eq!(hidden.alerts.len(), 2);
-        assert_eq!(hidden.summary, "A train on this trip is cancelled. 2 service alerts");
+        assert_eq!(hidden.summary, "A service on this trip is cancelled. 2 service alerts");
         assert!(!f.alerts[0].about_car_parks() && f.alerts[4].about_car_parks());
         let says = |h: &str, d: &str| LiveAlert { header: h.into(), description: d.into(), ..Default::default() }.about_car_parks();
         assert!(says("Reduced car spaces at Westall", ""));

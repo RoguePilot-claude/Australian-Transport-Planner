@@ -9,6 +9,13 @@
   {
     "city": "melbourne",
     "key": true,
+    "kind": "trips",
+    "route": "/melbourne/api.opendata.transport.vic.gov.au/opendata/public-transport/gtfs/realtime/v1/tram/trip-updates",
+    "url": "https://api.opendata.transport.vic.gov.au/opendata/public-transport/gtfs/realtime/v1/tram/trip-updates"
+  },
+  {
+    "city": "melbourne",
+    "key": true,
     "kind": "alerts",
     "route": "/melbourne/api.opendata.transport.vic.gov.au/opendata/public-transport/gtfs/realtime/v1/metro/service-alerts",
     "url": "https://api.opendata.transport.vic.gov.au/opendata/public-transport/gtfs/realtime/v1/metro/service-alerts"
@@ -16,9 +23,37 @@
   {
     "city": "melbourne",
     "key": true,
+    "kind": "alerts",
+    "route": "/melbourne/api.opendata.transport.vic.gov.au/opendata/public-transport/gtfs/realtime/v1/tram/service-alerts",
+    "url": "https://api.opendata.transport.vic.gov.au/opendata/public-transport/gtfs/realtime/v1/tram/service-alerts"
+  },
+  {
+    "city": "melbourne",
+    "key": true,
     "kind": "positions",
     "route": "/melbourne/api.opendata.transport.vic.gov.au/opendata/public-transport/gtfs/realtime/v1/metro/vehicle-positions",
     "url": "https://api.opendata.transport.vic.gov.au/opendata/public-transport/gtfs/realtime/v1/metro/vehicle-positions"
+  },
+  {
+    "city": "melbourne",
+    "key": true,
+    "kind": "positions",
+    "route": "/melbourne/api.opendata.transport.vic.gov.au/opendata/public-transport/gtfs/realtime/v1/tram/vehicle-positions",
+    "url": "https://api.opendata.transport.vic.gov.au/opendata/public-transport/gtfs/realtime/v1/tram/vehicle-positions"
+  },
+  {
+    "city": "melbourne",
+    "key": true,
+    "kind": "trips",
+    "route": "/melbourne/api.opendata.transport.vic.gov.au/opendata/public-transport/gtfs/realtime/v1/bus/trip-updates",
+    "url": "https://api.opendata.transport.vic.gov.au/opendata/public-transport/gtfs/realtime/v1/bus/trip-updates"
+  },
+  {
+    "city": "melbourne",
+    "key": true,
+    "kind": "positions",
+    "route": "/melbourne/api.opendata.transport.vic.gov.au/opendata/public-transport/gtfs/realtime/v1/bus/vehicle-positions",
+    "url": "https://api.opendata.transport.vic.gov.au/opendata/public-transport/gtfs/realtime/v1/bus/vehicle-positions"
   },
   {
     "city": "melbourne",
@@ -142,6 +177,27 @@
   {
     "city": "sydney",
     "key": true,
+    "kind": "trips",
+    "route": "/sydney/api.transport.nsw.gov.au/v1/gtfs/realtime/buses",
+    "url": "https://api.transport.nsw.gov.au/v1/gtfs/realtime/buses"
+  },
+  {
+    "city": "sydney",
+    "key": true,
+    "kind": "alerts",
+    "route": "/sydney/api.transport.nsw.gov.au/v2/gtfs/alerts/buses",
+    "url": "https://api.transport.nsw.gov.au/v2/gtfs/alerts/buses"
+  },
+  {
+    "city": "sydney",
+    "key": true,
+    "kind": "positions",
+    "route": "/sydney/api.transport.nsw.gov.au/v1/gtfs/vehiclepos/buses",
+    "url": "https://api.transport.nsw.gov.au/v1/gtfs/vehiclepos/buses"
+  },
+  {
+    "city": "sydney",
+    "key": true,
     "kind": "timetable",
     "route": "/sydney/api.transport.nsw.gov.au/v1/gtfs/schedule/sydneytrains",
     "url": "https://api.transport.nsw.gov.au/v1/gtfs/schedule/sydneytrains"
@@ -236,6 +292,20 @@
     "kind": "positions",
     "route": "/brisbane/gtfsrt.api.translink.com.au/api/realtime/SEQ/VehiclePositions/Ferry",
     "url": "https://gtfsrt.api.translink.com.au/api/realtime/SEQ/VehiclePositions/Ferry"
+  },
+  {
+    "city": "brisbane",
+    "key": false,
+    "kind": "trips",
+    "route": "/brisbane/gtfsrt.api.translink.com.au/api/realtime/SEQ/TripUpdates/Bus",
+    "url": "https://gtfsrt.api.translink.com.au/api/realtime/SEQ/TripUpdates/Bus"
+  },
+  {
+    "city": "brisbane",
+    "key": false,
+    "kind": "positions",
+    "route": "/brisbane/gtfsrt.api.translink.com.au/api/realtime/SEQ/VehiclePositions/Bus",
+    "url": "https://gtfsrt.api.translink.com.au/api/realtime/SEQ/VehiclePositions/Bus"
   },
   {
     "city": "brisbane",
