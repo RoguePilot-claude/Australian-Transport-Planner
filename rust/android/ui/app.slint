@@ -570,16 +570,18 @@ component NavButton inherits Rectangle {
 component Chip inherits Rectangle {
     in property <string> text;
     in property <bool> active;
+    // Room either side of the words: less where a row has many chips.
+    in property <length> pad: 12px;
     callback clicked();
     accessible-role: button;
     accessible-label: root.text + (root.active ? ", chosen" : "");
     height: 34px * Type.scale;
-    min-width: 56px;
+    min-width: root.pad == 12px ? 56px : 40px;
     border-radius: 17px;
     background: root.active ? Look.accent : Look.surface;
     HorizontalLayout {
-        padding-left: 12px;
-        padding-right: 12px;
+        padding-left: root.pad;
+        padding-right: root.pad;
         Text {
             text: root.text;
             vertical-alignment: center;
@@ -2485,15 +2487,15 @@ export component AppWindow inherits Window {
             HorizontalLayout {
                 y: 14px;
                 height: 34px * Type.scale;
-                padding-left: 12px;
-                padding-right: 12px;
-                spacing: 6px;
-                if root.sections != 2: Chip { text: Look.tab-name(0); active: root.tab == 0; clicked => { root.tab = 0; } }
-                if root.sections != 1: Chip { text: Look.tab-name(6); active: root.tab == 6; clicked => { root.tab = 6; } }
-                if root.sections != 2: Chip { text: Look.tab-name(4); active: root.tab == 4; clicked => { root.tab = 4; } }
-                Chip { text: Look.tab-name(2); active: root.tab == 2; clicked => { root.tab = 2; } }
-                Chip { text: Look.tab-name(1) + (root.tab == 1 ? " ↓" : " ↑"); active: root.tab == 1; clicked => { root.tab = root.tab == 1 ? root.plan-tab : 1; } }
-                Chip { text: Look.tab-name(3); active: root.tab == 3; clicked => { root.tab = 3; } }
+                padding-left: root.sections == 0 ? 8px : 12px;
+                padding-right: root.sections == 0 ? 8px : 12px;
+                spacing: root.sections == 0 ? 4px : 6px;
+                if root.sections != 2: Chip { pad: root.sections == 0 ? 8px : 12px; text: Look.tab-name(0); active: root.tab == 0; clicked => { root.tab = 0; } }
+                if root.sections != 1: Chip { pad: root.sections == 0 ? 8px : 12px; text: Look.tab-name(6); active: root.tab == 6; clicked => { root.tab = 6; } }
+                if root.sections != 2: Chip { pad: root.sections == 0 ? 8px : 12px; text: Look.tab-name(4); active: root.tab == 4; clicked => { root.tab = 4; } }
+                Chip { pad: root.sections == 0 ? 8px : 12px; text: Look.tab-name(2); active: root.tab == 2; clicked => { root.tab = 2; } }
+                Chip { pad: root.sections == 0 ? 8px : 12px; text: Look.tab-name(1) + (root.tab == 1 ? " ↓" : " ↑"); active: root.tab == 1; clicked => { root.tab = root.tab == 1 ? root.plan-tab : 1; } }
+                Chip { pad: root.sections == 0 ? 8px : 12px; text: Look.tab-name(3); active: root.tab == 3; clicked => { root.tab = 3; } }
             }
         }
         // Layout 3: the home screen's name and Settings, or Back to it.
