@@ -74,8 +74,16 @@ mod keyboard {
         },
     ];
 
-    /// Every look in Settings > Look (each picks one of the layouts).
-    const LOOKS: std::ops::RangeInclusive<i32> = 0..=11;
+    /// Every look in Settings > Look (each picks one of the layouts), counted from the Look
+    /// choices in app.slint so a new look is tested without adding it here.
+    fn looks() -> std::ops::Range<i32> {
+        let src = include_str!("../../android/ui/app.slint");
+        let at = src.find("title: \"Look\";").expect("the Look setting in app.slint");
+        let line = src[at..].lines().find(|l| l.trim_start().starts_with("choices:")).expect("the Look choices");
+        let n = line.matches('"').count() / 2;
+        assert!(n >= 9, "only {n} looks found in app.slint's Look choices");
+        0..n as i32
+    }
 
     /// Moves the clock on and runs what the event loop runs each turn on the phone: due
     /// timers and `changed` handlers.
@@ -160,7 +168,7 @@ mod keyboard {
     fn every_text_box_keeps_the_keyboard() {
         let app = app();
         let mut problems = Vec::new();
-        for look in LOOKS {
+        for look in looks() {
             app.set_look(look);
             for screen in SCREENS {
                 reset(&app);
@@ -236,7 +244,7 @@ mod keyboard {
     #[test]
     fn back_works_with_and_without_the_keyboard() {
         let app = app();
-        for look in LOOKS {
+        for look in looks() {
             app.set_look(look);
             reset(&app);
             // The home screen in the one-home-screen layout, the Trip tab in the others.
