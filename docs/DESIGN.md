@@ -72,7 +72,7 @@ Transport Victoria gtfs.zip (download or import)
    │  connection closed
    ▼
 Feed::read_parts: each part read, ids prefixed ("tram:", "bus:"), one Feed
-   │  saved as feed.cache (bincode) + timetable_info.txt (when, dates, format)
+   │  saved as feed.cache (bincode, ATPFEED3) + timetable_info.txt (when, dates, format)
    ▼
 Session: per day, on demand, Timetable::build_with(feed, day, links, modes)
    │  active services for the day (and the day before, for trips after midnight)
@@ -82,6 +82,18 @@ Planner::compare / Planner::via ──► Slint screen, map, widget
 
 - **Download** streams the zip and copies out only the three metro parts at network
   speed, then reads them; the 300 MB download never sits on the phone.
+- **Stop times by pattern** (`gtfs::StopTimes`): trips that call at the same stops with
+  the same gaps share one list of times, and each trip keeps its pattern and first
+  departure. Melbourne's 20.7 million stop times are about 23,000 patterns, so the saved
+  timetable is 56 MB rather than 280 MB and the app takes about 190 MB after start rather
+  than 430 MB (bench, 19 Dec 2026). A version 2 file (`MTPFEED2`, a list per trip) still
+  loads and is saved again in the new layout. The app, the widgets and the alerts run in
+  one process and share one copy (`widget::load_shared`).
+- **Out of sight**: the app's timers (live info, train positions, location, the map's
+  glide) stop on Android's pause and start again on resume (`on_android_event`).
+- **Alerts after a restart**: `BootAlerts.java` sets the pinned trip's and saved trips'
+  alerts going again after a reboot, an app update or a change to the exact-alarm
+  permission. Only a get-off alert asks for an exact alarm.
 - **Background update**: `TimetableJob` (a JobService) runs about daily on an unmetered
   network with the battery not low, and calls the Rust `nativeUpdate`, which downloads a
   new timetable once the saved one is 7 days old, or saved by an older app (format 1 was

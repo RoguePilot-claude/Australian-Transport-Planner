@@ -506,7 +506,10 @@ Checks on the real timetable (give the zip or a saved `feed.cache`):
 cargo run --release -p trainplanner-core --example planbench -- feed.cache     # planner speed + a digest of every result
 cargo run --release -p trainplanner-core --example planaudit -- feed.cache     # detours, double walks, repeated trips
 cargo run --release -p trainplanner-core --example routercheck -- gtfs.zip 2026-12-14 2026-12-20
+cargo run --release -p trainplanner-core --example feedstats -- feed.cache      # trips, stop times, patterns and their memory
 ```
+The **Planner bench** workflow (Actions tab) runs these on the real Victorian timetable,
+plus the start-up steps and memory from a saved `feed.cache`.
 Run `planbench` before and after a speed change: the digest must match. The **Emulator test**
 workflow (after each change to the app on main, or by hand from the Actions tab) runs the app
 on an Android emulator, first through `rust/android/emulator/keyboard.txt` (taps text boxes
