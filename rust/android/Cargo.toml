@@ -28,7 +28,7 @@ slint = { version = "1.19.1", default-features = false, features = ["backend-and
 # iPhone (src/ios.rs): Slint's winit backend drawing with Skia on Metal, and Apple's own
 # frameworks for location, notifications, sharing and the app icon.
 [target.'cfg(target_os = "ios")'.dependencies]
-slint = { version = "1.19.1", default-features = false, features = ["backend-winit", "renderer-skia", "raw-window-handle-06"] }
+slint = { version = "1.19.1", default-features = false, features = ["backend-winit", "renderer-skia", "raw-window-handle-06", "unstable-winit-030"] }
 objc2 = "0.6"
 block2 = "0.6"
 objc2-foundation = { version = "0.3", features = ["std", "NSString", "NSURL", "NSArray", "NSDictionary", "NSDate", "NSNotification", "NSObject", "NSOperation", "NSError", "NSFileManager", "NSPathUtilities", "NSUserDefaults", "NSValue", "NSGeometry", "block2"] }

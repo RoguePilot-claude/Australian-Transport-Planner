@@ -96,7 +96,9 @@ pub extern "C" fn main(_argc: c_int, _argv: *const *const c_char) -> c_int {
 /// iOS settings that the app's screens show differently from Android's: called once as the
 /// window is made.
 pub fn dress(ui: &crate::AppWindow) {
+    use slint::ComponentHandle;
     ui.set_ios(true);
+    WINDOW.with(|w| *w.borrow_mut() = Some(ui.as_weak()));
 }
 
 // ---------------------------------------------------------------------------------------
@@ -305,14 +307,26 @@ fn night(mtm: MainThreadMarker) -> bool {
     style == UIUserInterfaceStyle::Dark
 }
 
-/// Light status bar writing over the app's dark colours, dark over light. Info.plist turns
-/// off the view controllers' own say (UIViewControllerBasedStatusBarAppearance), so the app's
-/// style is used.
-fn status_bar(mtm: MainThreadMarker, light: bool) {
-    let Some(app) = app(mtm) else { return };
-    // UIStatusBarStyleLightContent and UIStatusBarStyleDarkContent.
-    let style: isize = if light { 1 } else { 3 };
-    let _: () = unsafe { msg_send![&*app, setStatusBarStyle: style, animated: false] };
+/// Light status bar writing over the app's dark colours, dark over light: kept, and given to
+/// winit's view controller (once the window is there; again each time the app comes back).
+fn status_bar(_mtm: MainThreadMarker, light: bool) {
+    LIGHT_BAR.store(light, Ordering::Relaxed);
+    apply_status_bar();
+}
+
+static LIGHT_BAR: AtomicBool = AtomicBool::new(true);
+
+thread_local! {
+    static WINDOW: RefCell<Option<slint::Weak<crate::AppWindow>>> = const { RefCell::new(None) };
+}
+
+fn apply_status_bar() {
+    use slint::winit_030::winit::platform::ios::{StatusBarStyle, WindowExtIOS};
+    use slint::winit_030::WinitWindowAccessor;
+    let Some(ui) = WINDOW.with(|w| w.borrow().as_ref().and_then(|w| w.upgrade())) else { return };
+    let style = if LIGHT_BAR.load(Ordering::Relaxed) { StatusBarStyle::LightContent } else { StatusBarStyle::DarkContent };
+    use slint::ComponentHandle;
+    ui.window().with_winit_window(|w| w.set_preferred_status_bar_style(style));
 }
 
 /// The share sheet with the trip as text.
@@ -397,6 +411,7 @@ fn came_back() {
         crate::for_each_timer(|t| t.restart());
     }
     crate::RESUMED.store(true, Relaxed);
+    apply_status_bar();
     alerts::unbook_ahead();
     alerts::wake();
     timetable::opened();

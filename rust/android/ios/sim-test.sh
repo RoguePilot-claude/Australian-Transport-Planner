@@ -15,9 +15,18 @@ mkdir -p "$OUT"
 DEVICE=$(xcrun simctl list devices available -j | python3 -c '
 import json, sys
 d = json.load(sys.stdin)["devices"]
-phones = [(rt, x) for rt, xs in d.items() if "iOS" in rt for x in xs if x["name"].startswith("iPhone")]
-phones.sort(key=lambda p: (p[0], p[1]["name"]))
-print(phones[-1][1]["udid"] if phones else "")')
+import re
+# A plain numbered iPhone (with the notch or island and the home bar), newest iOS first.
+phones = []
+for rt, xs in d.items():
+    if "iOS" not in rt:
+        continue
+    v = tuple(int(n) for n in re.findall(r"\d+", rt.split("iOS")[-1]))
+    for x in xs:
+        m = re.fullmatch(r"iPhone (\d+)", x["name"])
+        phones.append((v, int(m.group(1)) if m else 0, x["udid"]))
+phones.sort()
+print(phones[-1][2] if phones else "")')
 [ -n "$DEVICE" ] || { echo "No iPhone simulator"; xcrun simctl list devices available; exit 1; }
 xcrun simctl list devices available | grep "$DEVICE" || true
 xcrun simctl boot "$DEVICE" 2>/dev/null || true
@@ -55,6 +64,36 @@ for T in 10 30 60 120 180; do
     break
   fi
 done
+# Opened again with the timetable it fetched, home and work put off and a trip in the boxes,
+# then each tab tapped (with idb, when it installs), as a person would.
+xcrun simctl terminate "$DEVICE" "$BUNDLE" 2>/dev/null || true
+DATA="$(xcrun simctl get_app_container "$DEVICE" "$BUNDLE" data)/Library/Application Support"
+printf 'later' > "$DATA/home_later.txt"
+printf 'Flinders Street\tRichmond' > "$DATA/last_trip.txt"
+ls -la "$DATA" || true
+xcrun simctl launch --stdout="$OUT/stdout-2.txt" --stderr="$OUT/app-log-2.txt" "$DEVICE" "$BUNDLE"
+sleep 25
+shot "reopened"
+if command -v idb >/dev/null 2>&1 || { brew tap facebook/fb >/dev/null 2>&1 && brew install -q facebook/fb/idb-companion >/dev/null 2>&1 \
+     && python3 -m pip install -q --break-system-packages fb-idb >/dev/null 2>&1; }; then
+  # The screen in points, from the screenshot (3 pixels a point on these iPhones).
+  SIZE=$(python3 -c "import struct; f=open('$OUT/reopened.png','rb'); f.read(16); w,h=struct.unpack('>II', f.read(8)); print(w//3, h//3)")
+  W=${SIZE% *}; H=${SIZE#* }
+  TAB_Y=$(( H - 34 - 30 ))
+  N=0
+  for NAME in now map saved settings plan; do
+    case $NAME in plan) X=1 ;; now) X=3 ;; map) X=5 ;; saved) X=7 ;; settings) X=9 ;; esac
+    idb ui tap --udid "$DEVICE" $(( W * X / 10 )) "$TAB_Y" || true
+    sleep 6
+    N=$((N + 1))
+    shot "tab-$N-$NAME"
+  done
+else
+  echo "idb didn't install: no taps"
+fi
+running || { echo "::error::ATP stopped after being opened again"; STATUS=1; }
+tail -60 "$OUT/app-log-2.txt" || true
+
 # Dark mode as the phone sets it, for the looks that follow it.
 xcrun simctl ui "$DEVICE" appearance dark 2>/dev/null && sleep 5 && shot "phone-dark" || true
 xcrun simctl ui "$DEVICE" appearance light 2>/dev/null || true
