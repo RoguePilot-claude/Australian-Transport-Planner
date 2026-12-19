@@ -82,6 +82,7 @@ pub extern "C" fn main(_argc: c_int, _argv: *const *const c_char) -> c_int {
         return 1;
     };
     notifications_start(mtm);
+    location::init(mtm);
     lifecycle_start();
     network::start();
     log::info!("ATP {} starting", crate::appcheck::own());
@@ -113,12 +114,12 @@ pub fn call(class: &str, method: &str, arg: Arg) -> Result<String, String> {
     let ok = |_: ()| String::new();
     match (class, method) {
         ("Locator", "start") => on_main(location::start).map(ok),
-        ("Locator", "state") => main_only(|mtm| location::state(mtm)),
+        ("Locator", "state") => Ok(location::state()),
         ("Locator", "follow") => {
             let on = flag();
             on_main(move |mtm| location::follow(mtm, on)).map(ok)
         }
-        ("Locator", "where") => main_only(|mtm| location::here(mtm)),
+        ("Locator", "where") => Ok(location::here()),
         ("Locator", "openSettings") => on_main(|mtm| open_settings(mtm)).map(ok),
         ("PinAlerts", "ask") => {
             ask_notifications();
@@ -764,20 +765,25 @@ mod alerts {
 
 mod location {
     use super::*;
+    use std::sync::atomic::AtomicI32;
 
     /// The newest position: latitude, longitude, accuracy in metres and when (Unix seconds).
     static FIX: Mutex<Option<(f64, f64, f64, f64)>> = Mutex::new(None);
+    /// Core Location's answer on permission (CLAuthorizationStatus), kept so the app can ask
+    /// from any thread; -1 before it's known.
+    static STATUS: AtomicI32 = AtomicI32::new(-1);
     static ASKED: AtomicBool = AtomicBool::new(false);
     /// Following for the map (on), as against a single look for "Near me".
     static FOLLOWING: AtomicBool = AtomicBool::new(false);
+    /// A single look stops at this time (Unix seconds), unless the map follows; 0 none.
+    static ONE_LOOK_UNTIL: Mutex<f64> = Mutex::new(0.0);
 
     thread_local! {
         static MANAGER: RefCell<Option<(Retained<CLLocationManager>, Retained<LocationDelegate>)>> = const { RefCell::new(None) };
-        static ONE_LOOK_UNTIL: Cell<Option<Instant>> = const { Cell::new(None) };
     }
 
     define_class!(
-        /// Keeps the newest position Core Location gives.
+        /// Keeps the newest position Core Location gives, and its answer on permission.
         #[unsafe(super = NSObject)]
         #[name = "AtpLocationDelegate"]
         struct LocationDelegate;
@@ -795,6 +801,11 @@ mod location {
             #[unsafe(method(locationManager:didFailWithError:))]
             fn failed(&self, _m: &CLLocationManager, e: &NSError) {
                 log::info!("location: {}", e.localizedDescription());
+            }
+
+            #[unsafe(method(locationManagerDidChangeAuthorization:))]
+            fn changed(&self, m: &CLLocationManager) {
+                STATUS.store(unsafe { m.authorizationStatus() }.0, Ordering::Relaxed);
             }
         }
     );
@@ -817,7 +828,8 @@ mod location {
         }
     }
 
-    fn with_manager<R>(f: impl FnOnce(&CLLocationManager) -> R) -> R {
+    /// The location manager, made on the main thread (as Core Location wants) the first time.
+    fn with_manager<R>(_mtm: MainThreadMarker, f: impl FnOnce(&CLLocationManager) -> R) -> R {
         MANAGER.with(|m| {
             let mut m = m.borrow_mut();
             let (manager, _) = m.get_or_insert_with(|| {
@@ -827,76 +839,89 @@ mod location {
                     manager.setDelegate(Some(ProtocolObject::from_ref(&*delegate)));
                     manager.setDesiredAccuracy(objc2_core_location::kCLLocationAccuracyBest);
                 }
+                STATUS.store(unsafe { manager.authorizationStatus() }.0, Ordering::Relaxed);
                 (manager, delegate)
             });
             f(manager)
         })
     }
 
+    pub fn init(mtm: MainThreadMarker) {
+        with_manager(mtm, |_| ());
+    }
+
     fn status() -> CLAuthorizationStatus {
-        with_manager(|m| unsafe { m.authorizationStatus() })
+        CLAuthorizationStatus(STATUS.load(Ordering::Relaxed))
     }
 
     fn allowed(s: CLAuthorizationStatus) -> bool {
         s == CLAuthorizationStatus::AuthorizedWhenInUse || s == CLAuthorizationStatus::AuthorizedAlways
     }
 
+    fn now() -> f64 {
+        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(0.0)
+    }
+
     /// As Locator.state(): granted, asking (iOS's question is up), never (not asked yet) or
     /// no (turned off: only Settings can turn it on).
-    pub fn state(_mtm: MainThreadMarker) -> Result<String, String> {
+    pub fn state() -> String {
         let s = status();
-        Ok(if allowed(s) {
+        if allowed(s) {
             "granted"
-        } else if s == CLAuthorizationStatus::NotDetermined {
+        } else if s == CLAuthorizationStatus::NotDetermined || s.0 < 0 {
             if ASKED.load(Ordering::Relaxed) { "asking" } else { "never" }
         } else {
             "no"
         }
-        .to_string())
+        .to_string()
     }
 
     /// Asks the first time, else looks for a fresh position for a few seconds.
-    pub fn start(_mtm: MainThreadMarker) {
-        let s = status();
+    pub fn start(mtm: MainThreadMarker) {
+        let s = with_manager(mtm, |m| unsafe { m.authorizationStatus() });
+        STATUS.store(s.0, Ordering::Relaxed);
         if s == CLAuthorizationStatus::NotDetermined {
             ASKED.store(true, Ordering::Relaxed);
-            with_manager(|m| unsafe { m.requestWhenInUseAuthorization() });
+            with_manager(mtm, |m| unsafe { m.requestWhenInUseAuthorization() });
             return;
         }
         if !allowed(s) {
             return;
         }
-        ONE_LOOK_UNTIL.with(|u| u.set(Some(Instant::now() + Duration::from_secs(20))));
-        with_manager(|m| unsafe { m.startUpdatingLocation() });
+        *ONE_LOOK_UNTIL.lock().unwrap_or_else(|e| e.into_inner()) = now() + 20.0;
+        with_manager(mtm, |m| unsafe { m.startUpdatingLocation() });
     }
 
     /// Keeps the position fresh while on (the Map tab is open).
-    pub fn follow(_mtm: MainThreadMarker, on: bool) {
+    pub fn follow(mtm: MainThreadMarker, on: bool) {
         FOLLOWING.store(on, Ordering::Relaxed);
+        let looking = *ONE_LOOK_UNTIL.lock().unwrap_or_else(|e| e.into_inner()) > 0.0;
         if on && allowed(status()) {
-            with_manager(|m| unsafe { m.startUpdatingLocation() });
-        } else if !on && ONE_LOOK_UNTIL.with(|u| u.get()).is_none() {
-            with_manager(|m| unsafe { m.stopUpdatingLocation() });
+            with_manager(mtm, |m| unsafe { m.startUpdatingLocation() });
+        } else if !on && !looking {
+            with_manager(mtm, |m| unsafe { m.stopUpdatingLocation() });
         }
     }
 
     /// As Locator.where(): "lat,lon,accuracy,age", "denied" or "" (none yet).
-    pub fn here(_mtm: MainThreadMarker) -> Result<String, String> {
+    pub fn here() -> String {
         // A single look ends after a while unless the map follows.
-        if ONE_LOOK_UNTIL.with(|u| u.get()).is_some_and(|t| t <= Instant::now()) {
-            ONE_LOOK_UNTIL.with(|u| u.set(None));
-            if !FOLLOWING.load(Ordering::Relaxed) {
-                with_manager(|m| unsafe { m.stopUpdatingLocation() });
+        {
+            let mut until = ONE_LOOK_UNTIL.lock().unwrap_or_else(|e| e.into_inner());
+            if *until > 0.0 && *until <= now() {
+                *until = 0.0;
+                if !FOLLOWING.load(Ordering::Relaxed) {
+                    let _ = on_main(|mtm| with_manager(mtm, |m| unsafe { m.stopUpdatingLocation() }));
+                }
             }
         }
         if !allowed(status()) {
-            return Ok("denied".into());
+            return "denied".into();
         }
         let Some((lat, lon, acc, at)) = *FIX.lock().unwrap_or_else(|e| e.into_inner()) else {
-            return Ok(String::new());
+            return String::new();
         };
-        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(at);
-        Ok(format!("{lat},{lon},{acc},{}", (now - at).max(0.0) as u64))
+        format!("{lat},{lon},{acc},{}", (now() - at).max(0.0) as u64)
     }
 }
 

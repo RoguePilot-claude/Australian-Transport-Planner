@@ -33,6 +33,14 @@ running() {
 shot() {
   xcrun simctl io "$DEVICE" screenshot "$OUT/$1.png" >/dev/null 2>&1 || true
   echo "screenshot $1"
+  # A small copy in the log too, between SHOT lines (base64 JPEG), for reading it without
+  # downloading the artifact.
+  if sips -Z 640 -s format jpeg -s formatOptions 55 "$OUT/$1.png" --out "$OUT/$1.jpg" >/dev/null 2>&1; then
+    echo "SHOT-BEGIN $1"
+    base64 -i "$OUT/$1.jpg" | fold -w 900
+    echo "SHOT-END $1"
+    rm -f "$OUT/$1.jpg"
+  fi
 }
 
 xcrun simctl launch --terminate-running-process --stdout="$OUT/stdout.txt" --stderr="$OUT/app-log.txt" "$DEVICE" "$BUNDLE"
