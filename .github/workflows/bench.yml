@@ -37,6 +37,11 @@ jobs:
           ls -l "$RUNNER_TEMP/feed.cache" | awk '{ printf "bench: feed.cache %d MB\n", $5 / 1048576 }' | tee start.txt
           ./rust/target/release/trainplanner "$RUNNER_TEMP/feed.cache" Westall Upfield 17:50 "$(TZ=Australia/Melbourne date +%F)" --bench 2>&1 | tee -a start.txt
           grep -E "^Read|bench: (feed|day|station|stop|route|ready|memory)" start.txt | sed 's/^Read/bench: read/' >> "$GITHUB_STEP_SUMMARY"
+      - name: Timetable size
+        run: |
+          cd rust && cargo build -q --release -p trainplanner-core --example feedstats
+          ./target/release/examples/feedstats "$RUNNER_TEMP/feed.cache" 2>&1 | tee feedstats.txt
+          grep bench: feedstats.txt >> "$GITHUB_STEP_SUMMARY"
       - name: Route lines
         run: |
           cd rust && cargo build -q --release -p trainplanner-core --example routelines

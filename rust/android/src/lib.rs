@@ -568,7 +568,7 @@ pub fn run(base_dir: PathBuf, external_dir: Option<PathBuf>) -> Result<(), slint
         let cache = app.lock().unwrap().data_dir.join(CACHE_FILE);
         if cache.exists() {
             ui.set_busy("Loading saved timetable…".into());
-            spawn_load(&ui, &app, move |_| Feed::load_cache(&cache).map_err(|e| e.to_string()), false);
+            spawn_load(&ui, &app, move |_| widget::load_shared(&cache), false);
         } else if settings.auto_update {
             update::run_soon();
         }
@@ -637,7 +637,7 @@ fn wire_timetable(ui: &AppWindow, app: &Shared) {
         ui.set_error("".into());
         ui.set_busy(format!("Downloading {}'s timetable ({}, use Wi-Fi)…", city().name(), city().download_size()).into());
         ui.set_progress(0.0);
-        spawn_load(&ui, &a, move |progress| update::download_and_save(&dir, &key, progress), true);
+        spawn_load(&ui, &a, move |progress| update::download_and_save(&dir, &key, progress).map(|f| widget::share_feed(&dir.join(CACHE_FILE), f)), true);
     });
 
     let weak = ui.as_weak();
@@ -659,7 +659,7 @@ fn wire_timetable(ui: &AppWindow, app: &Shared) {
         };
         ui.set_busy(format!("Importing {}…", zip.file_name().unwrap_or_default().to_string_lossy()).into());
         ui.set_progress(-1.0);
-        spawn_load(&ui, &a, move |progress| update::import_and_save(&zip, &dir, progress), true);
+        spawn_load(&ui, &a, move |progress| update::import_and_save(&zip, &dir, progress).map(|f| widget::share_feed(&dir.join(CACHE_FILE), f)), true);
     });
 }
 
@@ -4302,7 +4302,7 @@ type Progress = Box<dyn Fn(String, f32) + Send>;
 fn spawn_load(
     ui: &AppWindow,
     app: &Shared,
-    work: impl FnOnce(&Progress) -> Result<Feed, String> + Send + 'static,
+    work: impl FnOnce(&Progress) -> Result<Arc<Feed>, String> + Send + 'static,
     fresh: bool,
 ) {
     app.lock().unwrap().loading = true;
@@ -4316,8 +4316,7 @@ fn spawn_load(
                 ui.set_progress(frac);
             });
         });
-        let result = work(&progress);
-        let feed = result.map(Arc::new);
+        let feed = work(&progress);
         // Today's timetable, the stop index and the rest are made here, without holding the
         // app, so the screen keeps answering while they're built.
         let prepared = feed.as_ref().ok().map(|f| {
@@ -4415,7 +4414,7 @@ fn reload_if_saved(ui: &AppWindow, app: &Shared) {
     };
     ui.set_busy("Loading the new timetable…".into());
     ui.set_progress(-1.0);
-    spawn_load(ui, app, move |_| Feed::load_cache(&cache).map_err(|e| e.to_string()), true);
+    spawn_load(ui, app, move |_| widget::load_shared(&cache), true);
 }
 
 /// The timetable's line on the Settings tab and, when it's missing or out of date, the

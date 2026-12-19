@@ -34,6 +34,48 @@ use trainplanner_core::Feed;
 /// the saved timetable file was written so a new download is picked up.
 static LOADED: Mutex<Option<(SystemTime, Session)>> = Mutex::new(None);
 
+/// The saved timetable as last read in this process (by the app or for the widget), with
+/// the file and when it was written. The app, the widgets and the alerts run in one
+/// process, and a timetable takes a few hundred MB, so they share one copy rather than
+/// each reading their own.
+static SHARED: Mutex<Option<(std::path::PathBuf, SystemTime, std::sync::Weak<Feed>)>> = Mutex::new(None);
+
+fn file_stamp(path: &Path) -> Option<SystemTime> {
+    std::fs::metadata(path).and_then(|m| m.modified()).ok()
+}
+
+/// Offers `feed`, just read from or saved to `cache`, to the rest of the process.
+pub fn share_feed(cache: &Path, feed: Feed) -> Arc<Feed> {
+    share_feed_at(cache, file_stamp(cache), Arc::new(feed))
+}
+
+fn share_feed_at(cache: &Path, stamp: Option<SystemTime>, feed: Arc<Feed>) -> Arc<Feed> {
+    if let Some(t) = stamp {
+        *SHARED.lock().unwrap_or_else(|e| e.into_inner()) = Some((cache.to_path_buf(), t, Arc::downgrade(&feed)));
+    }
+    feed
+}
+
+/// The saved timetable in `cache`: the copy already in memory when it's of the file as it
+/// is now, else read (and shared).
+pub fn load_shared(cache: &Path) -> Result<Arc<Feed>, String> {
+    // The file's time before reading, so a file replaced while it's read isn't taken for
+    // the new one.
+    let stamp = file_stamp(cache);
+    {
+        let shared = SHARED.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((path, t, weak)) = shared.as_ref() {
+            if path == cache && Some(*t) == stamp {
+                if let Some(f) = weak.upgrade() {
+                    return Ok(f);
+                }
+            }
+        }
+    }
+    let feed = Feed::load_cache(cache).map_err(|e| e.to_string())?;
+    Ok(share_feed_at(cache, stamp, Arc::new(feed)))
+}
+
 /// The last live info the widget downloaded, kept briefly: a pinned trip redraws the widget
 /// every minute, and the feeds don't need fetching that often.
 static LIVE: Mutex<Option<(Instant, trainplanner_core::city::City, LiveFeed)>> = Mutex::new(None);
@@ -61,11 +103,11 @@ fn loaded_session(dir: &Path, wanted: bool) -> std::sync::MutexGuard<'static, Op
         *loaded = None;
     } else if wanted && loaded.as_ref().map(|l| l.0) != stamp {
         *loaded = None;
-        match Feed::load_cache(&cache) {
+        match load_shared(&cache) {
             Ok(feed) => {
                 let mut s = Session::default();
                 s.set_links(city().links());
-                s.set_feed(Arc::new(feed));
+                s.set_feed(feed);
                 *loaded = stamp.map(|t| (t, s));
             }
             Err(e) => log::warn!("widget: couldn't load the timetable: {e}"),
