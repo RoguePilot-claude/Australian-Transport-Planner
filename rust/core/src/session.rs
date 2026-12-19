@@ -835,6 +835,19 @@ impl Session {
         self.find_pinned_with_trains(date, from, to, depart_at, label, trips, feed).map(|t| t.0)
     }
 
+    /// The pinned trip `trip` found again: a ride alone as it was pinned, else its trains (as
+    /// [Session::find_pinned_with_trains]) with any bike or scooter legs around them.
+    pub fn find_pinned_trip(&mut self, trip: &crate::current::CurrentTrip, feed: Option<&LiveFeed>) -> Option<(OptionView, Option<TrainPick>)> {
+        if trip.ride_only {
+            return Some((ride_view(trip, Vec::new()), None));
+        }
+        let (v, pick) = self.find_pinned_with_trains(trip.date, &trip.from, &trip.to, trip.depart_at, &trip.label, &trip.trips, feed)?;
+        if trip.rides.is_empty() {
+            return Some((v, pick));
+        }
+        Some((ride_view(trip, vec![v]), pick))
+    }
+
     /// [Session::find_pinned], with which live trains go on its map.
     #[allow(clippy::too_many_arguments)]
     pub fn find_pinned_with_trains(
@@ -1218,6 +1231,41 @@ pub(crate) fn leg_view(tt: &Timetable, leg: &Leg) -> LegView {
             ..Default::default()
         },
     }
+}
+
+/// A pinned ride's option: its bike or scooter legs, around the train part `trains` (none
+/// for a ride alone).
+fn ride_view(trip: &crate::current::CurrentTrip, trains: Vec<OptionView>) -> OptionView {
+    let leg = |r: &crate::current::PinnedRide| LegView {
+        kind: "bike",
+        line: r.line.clone(),
+        color: crate::bikes::Part::Path.color(),
+        title: r.title.clone(),
+        detail: r.detail.clone(),
+        what: r.what.clone(),
+        from: r.from.clone(),
+        to: r.to.clone(),
+        start: r.start,
+        end: r.end,
+        ..Default::default()
+    };
+    let mut v = trains.into_iter().next().unwrap_or_default();
+    let before: Vec<LegView> = trip.rides.iter().filter(|r| !r.after).map(leg).collect();
+    let after: Vec<LegView> = trip.rides.iter().filter(|r| r.after).map(leg).collect();
+    let mut legs = before;
+    legs.append(&mut v.legs);
+    legs.extend(after);
+    v.legs = legs;
+    v.label = trip.label.clone();
+    v.has_journey = true;
+    v.depart_at = v.legs.first().map_or(trip.depart_at, |l| l.start);
+    v.arrive_at = v.legs.last().map_or(trip.arrive_at, |l| l.end);
+    v.arrive = clock(v.arrive_at);
+    v.minutes = (((v.arrive_at - v.depart_at) + 30) / 60).max(1).to_string();
+    if v.changes.is_empty() {
+        v.changes = "0".into();
+    }
+    v
 }
 
 /// The journey's map, with its walks drawn along the streets when there's a street map.

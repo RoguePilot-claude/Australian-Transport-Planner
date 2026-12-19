@@ -401,24 +401,27 @@ and new planning ones under Trips. Each setting is described below.
   card offers From here, To here and **Navigate here** (from where you are, planned and
   with voice directions started at once). Planning trains, a spot or an address lists the
   stops near it instead. Ride then lists:
-  - riding all the way, three kinds: **Low stress** (off busy roads wherever another way
+  - riding all the way, four kinds: **Low stress** (off busy roads wherever another way
     exists, crossing them at traffic lights where it can), **Quieter** (bike paths and quiet
-    streets first, a busier road for a while when it saves a lot) and **Fastest**; two that
-    find the same way show once;
-  - **Ride to a station and park**, then whatever's quickest from there (two stations);
+    streets first, a busier road for a while when it saves a lot), **Efficient** (fewer
+    turns, road crossings, traffic lights and hills, so less stopping and starting) and
+    **Fastest**; two that find the same way show once; listed by arrival with Soonest;
+  - **Ride to a station and park**, then a train, tram or ferry from there (two stations;
+    no buses, rail replacement buses included);
   - **Bike (or Scooter) on board**: ride to a station, take it on the trains (or ferries, or
     light rail) the city allows, and ride from where you get off (two ways), with the
-    city's rules in a line.
+    city's rules in a line. Never on a rail replacement bus.
   Each ride says how long, how far, how much climbing, what it rides on (bike paths, quiet
   streets, busier roads, main roads, footpaths, walking it, how much is unpaved), and draws
   on the map coloured by that. Where riding isn't allowed (steps, footpaths where the state
   doesn't allow it, ways marked no bikes, against a one-way street) the route walks it, and
   says so. Earlier and Later move a quarter of an hour. From a stop, the train (or tram,
   bus, ferry) from it is listed too. No option rides away from the start to catch a train
-  back past it. A ride and train trip pins its train part; a ride on its own is followed
-  with voice directions. A ride over the longest ride setting isn't listed.
+  back past it. Any of them pins like a trip by public transport, a ride on its own too: the
+  Pinned view and the widgets show the ride with the train between. A ride over the longest
+  ride setting isn't listed. With Sections set to bikes only, nothing after a ride is a bus.
 - **Navigate** (on the Map tab, under a bike or scooter option, and Navigate here on a map
-  spot) opens the **riding screen**: the map follows you, turned the way you're going
+  spot, planned on its own so the trip on Plan or Ride stays) opens the **riding screen**: the map follows you, turned the way you're going
   (Overview shows the whole route), the next thing to do in big writing with its arrow and
   distance, the street you're on, arrival time, distance left, speed, range left with a
   motor and a longest-ride setting, the train part of a ride and train trip, and "Off the
@@ -440,7 +443,7 @@ and new planning ones under Trips. Each setting is described below.
   trip** (no limit, or 5 to 40 km: with a motor each metre climbed counts as about 18 m of
   range; routes over it are listed saying so, and bike and train trips keep the riding in
   both ends within it), **Hills on bike routes** (any way, or avoid them) and **Riding to
-  and from stations** (Low stress, Quieter or Fastest).
+  and from stations** (Low stress, Quieter, Efficient or Fastest).
 - **Rules followed** (December 2026). Riding on footpaths: allowed for adults in Queensland,
   SA, WA, Tasmania and the ACT, not in Victoria, NSW or New Zealand. Bikes on board:
   Melbourne and Adelaide trains (Adelaide asks a peak concession fare for the bike on

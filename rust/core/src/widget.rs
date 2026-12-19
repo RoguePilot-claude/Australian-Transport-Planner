@@ -317,7 +317,7 @@ pub fn widget_view(
 /// gets in, and where you change after that. `session` must already have the timetable.
 pub fn pinned_view(session: &mut Session, trip: &CurrentTrip, today: Date, now: Seconds, live_state: LiveState) -> WidgetView {
     let title = format!("{} → {}", trip.from, trip.to);
-    if !session.has_feed() {
+    if !session.has_feed() && !trip.ride_only {
         return WidgetView::message(title, "Open ATP and download the timetable first.", false);
     }
     // Seconds after midnight of the trip's day, for a trip from yesterday past midnight too.
@@ -332,7 +332,7 @@ pub fn pinned_view(session: &mut Session, trip: &CurrentTrip, today: Date, now: 
     };
     // The trip as timetabled with the live news laid over it, so a cancelled train shows as
     // cancelled rather than the trip going missing.
-    let Some(v) = session.find_pinned(trip.date, &trip.from, &trip.to, trip.depart_at, &trip.label, &trip.trips, live) else {
+    let Some((v, _)) = session.find_pinned_trip(trip, live) else {
         let mut w = WidgetView::message(
             title,
             &format!("{} isn't in the timetable any more. Open the app to plan it again.", trip.summary()),
@@ -718,6 +718,8 @@ mod tests {
             depart_at: 8 * 3600,
             arrive_at: 9 * 3600 + 26 * 60,
             trips: Vec::new(),
+            rides: Vec::new(),
+            ride_only: false,
         };
         let no_feed = pinned_view(&mut s, &trip, d, 0, LiveState::Off);
         assert_eq!(no_feed.title, "Westall → Upfield");
@@ -788,6 +790,8 @@ mod tests {
             depart_at: 8 * 3600,
             arrive_at: 9 * 3600 + 26 * 60,
             trips: Vec::new(),
+            rides: Vec::new(),
+            ride_only: false,
         };
         // Too early: look again an hour before it leaves. The day before too.
         let n = pinned_news(&mut s, &trip, d, 6 * 3600, None);

@@ -23,11 +23,68 @@ pub struct CurrentTrip {
     /// The timetable's id for each train ridden, in order, so the pin stays on those trains
     /// however late they run. Empty for a pin saved before these were kept.
     pub trips: Vec<String>,
+    /// The bike or scooter legs of a ride (Ride tab), before and after the trains, as shown
+    /// when it was pinned. With trains, `from` and `to` are the stations of the train part.
+    pub rides: Vec<PinnedRide>,
+    /// A ride with no train: nothing to find in the timetable, the legs are the trip.
+    pub ride_only: bool,
+}
+
+/// One bike or scooter leg of a pinned ride.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PinnedRide {
+    /// After the trains (the ride from the station got off at).
+    pub after: bool,
+    pub start: Seconds,
+    pub end: Seconds,
+    pub from: String,
+    pub to: String,
+    /// "Bike" or "Scooter".
+    pub line: String,
+    pub title: String,
+    pub what: String,
+    pub detail: String,
+}
+
+impl PinnedRide {
+    fn encode(&self) -> String {
+        let f = |s: &str| one_line(s).replace('|', "/");
+        format!(
+            "{}|{}|{}|{}|{}|{}|{}|{}|{}",
+            if self.after { 1 } else { 0 },
+            self.start,
+            self.end,
+            f(&self.from),
+            f(&self.to),
+            f(&self.line),
+            f(&self.title),
+            f(&self.what),
+            f(&self.detail)
+        )
+    }
+
+    fn decode(s: &str) -> Option<PinnedRide> {
+        let p: Vec<&str> = s.splitn(9, '|').collect();
+        if p.len() < 9 {
+            return None;
+        }
+        Some(PinnedRide {
+            after: p[0] == "1",
+            start: p[1].parse().ok()?,
+            end: p[2].parse().ok()?,
+            from: p[3].into(),
+            to: p[4].into(),
+            line: p[5].into(),
+            title: p[6].into(),
+            what: p[7].into(),
+            detail: p[8].into(),
+        })
+    }
 }
 
 impl CurrentTrip {
     pub fn encode(&self) -> String {
-        format!(
+        let mut s = format!(
             "from={}\nto={}\ntime={}\ndate={}\nlabel={}\ndepart={}\narrive={}\ntrips={}\n",
             one_line(&self.from),
             one_line(&self.to),
@@ -37,7 +94,14 @@ impl CurrentTrip {
             self.depart_at,
             self.arrive_at,
             self.trips.iter().map(|t| one_line(t).replace('|', " ")).collect::<Vec<_>>().join("|")
-        )
+        );
+        for r in &self.rides {
+            s += &format!("ride={}\n", r.encode());
+        }
+        if self.ride_only {
+            s += "ride_only=1\n";
+        }
+        s
     }
 
     pub fn decode(text: &str) -> Option<CurrentTrip> {
@@ -51,6 +115,8 @@ impl CurrentTrip {
             depart_at: get("depart")?.parse().ok()?,
             arrive_at: get("arrive")?.parse().ok()?,
             trips: get("trips").map(|t| t.split('|').filter(|t| !t.is_empty()).map(str::to_string).collect()).unwrap_or_default(),
+            rides: text.lines().filter_map(|l| l.strip_prefix("ride=")).filter_map(PinnedRide::decode).collect(),
+            ride_only: get("ride_only") == Some("1"),
         };
         (!trip.from.is_empty() && !trip.to.is_empty()).then_some(trip)
     }
@@ -92,7 +158,20 @@ mod tests {
             depart_at: 7 * 3600 + 58 * 60,
             arrive_at: 8 * 3600 + 59 * 60,
             trips: vec!["1.T2.2-PKM-vpt-1.1.R".into(), "2.T2.2-UFD-vpt-1.4.R".into()],
+            rides: Vec::new(),
+            ride_only: false,
         }
+    }
+
+    #[test]
+    fn a_pinned_ride_round_trips() {
+        let mut t = trip(Date::from_ymd(2026, 12, 14));
+        t.rides = vec![PinnedRide { after: false, start: 100, end: 400, from: "12 Smith St".into(), to: "Westall".into(), line: "Scooter".into(), title: "00:01  Ride to Westall".into(), what: "Ride 5 min | 1.2 km".into(), detail: "a → b".into() }];
+        t.ride_only = true;
+        let back = CurrentTrip::decode(&t.encode()).unwrap();
+        assert_eq!(back.rides.len(), 1);
+        assert_eq!(back.rides[0].what, "Ride 5 min / 1.2 km");
+        assert!(back.ride_only);
     }
 
     #[test]

@@ -700,7 +700,10 @@ pub fn replacement_buses(tt: &Timetable, j: &Journey) -> Vec<String> {
 
 /// Rail replacement buses are named "<line> replacement bus" by [route_line_name].
 pub fn is_replacement_bus(line: &str) -> bool {
-    line.to_ascii_lowercase().ends_with("replacement bus")
+    // "Belgrave Line Replacement Bus", and names with more after it ("... Replacement Bus
+    // (Ringwood - Belgrave)") or calling it a coach.
+    let l = line.to_ascii_lowercase();
+    l.contains("replacement bus") || l.contains("replacement coach") || l.contains("rail replacement")
 }
 
 /// The name shown for a route of any mode: "Tram 19" and "Bus 903" for trams and buses,
@@ -1200,6 +1203,16 @@ pub fn build_full(feed: &Feed, date: Date, links: &[WalkingLink], modes: &[Mode]
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn replacement_buses_are_known_by_any_of_their_names() {
+        assert!(is_replacement_bus("Belgrave Line Replacement Bus"));
+        assert!(is_replacement_bus("Belgrave Line Replacement Bus (Ringwood - Belgrave)"));
+        assert!(is_replacement_bus("Frankston Line replacement coach"));
+        assert!(is_replacement_bus("Rail Replacement Service"));
+        assert!(!is_replacement_bus("Belgrave Line"));
+        assert!(!is_replacement_bus("Bus 906"));
+    }
+
     #[test]
     fn metro_lines_have_their_group_colours() {
         use super::metro_line_color;

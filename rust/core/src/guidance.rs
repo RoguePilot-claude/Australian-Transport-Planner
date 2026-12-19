@@ -115,6 +115,8 @@ pub struct Maneuver {
     /// Getting off to walk (with the metres walked), or back on.
     pub walk_from_here: Option<f64>,
     pub ride_on: bool,
+    /// Getting on for the first time: the ride started by walking the bike.
+    pub first_on: bool,
     /// At traffic lights (for a turn on the road).
     pub lights: bool,
 }
@@ -419,6 +421,7 @@ impl Guide {
                 onto_part: g.part_out,
                 walk_from_here: walk_start.then_some(0.0),
                 ride_on: walk_end,
+                first_on: walk_end && walked_from.is_none(),
                 lights: g.lights,
             });
             if walk_end {
@@ -495,7 +498,7 @@ impl Guide {
             parts.push(format!("get off and walk your {}{how}", self.thing()));
         }
         if m.ride_on {
-            parts.push("get back on and ride".into());
+            parts.push(if m.first_on { "get on and ride".into() } else { "get back on and ride".into() });
         }
         let turned = m.turn != Turn::Straight;
         if turned || m.onto.is_some() || parts.is_empty() {
@@ -517,8 +520,10 @@ impl Guide {
 
     /// Said on starting: which way to head, on what, and how far it is.
     pub fn start_words(&self, max_ride_m: Option<f64>) -> String {
+        // Starting on a way that can't be ridden: walking first.
+        let head = if self.first_part == Part::Walk { format!("Walk your {}", self.thing()) } else { "Head".to_string() };
         let mut s = format!(
-            "Head {} on {}. The ride is {}",
+            "{head} {} on {}. The ride is {}",
             compass(self.heading),
             Self::way_words(&self.first_name, self.first_part),
             spoken_distance(self.metres)
@@ -661,9 +666,20 @@ impl Navigator {
         let ahead = point_at(&g.points, &g.cum, (self.progress + 20.0).min(total));
         let heading = if geo::metres(at, ahead) > 1.0 { bearing(at, ahead) } else { g.heading };
         let passed = g.maneuvers.iter().rfind(|m| m.along_m <= self.progress + 3.0);
+        // The way's name, or what it is when it has none ("Bike path").
+        let shown = |name: &Option<String>, part: Part| match (name, part) {
+            (Some(n), _) => n.clone(),
+            (None, Part::Path) => "Bike path".to_string(),
+            (None, Part::Footpath) => "Footpath".to_string(),
+            (None, Part::Walk) => format!("Walking the {}", g.thing()),
+            (None, Part::QuietStreet) => "Quiet street".to_string(),
+            (None, _) => "Road".to_string(),
+        };
         let street = match passed {
-            Some(m) => Guide::way_words(&m.onto, m.onto_part),
-            None => Guide::way_words(&g.first_name, g.first_part),
+            // A turn onto a way with no new name stays on the name before it.
+            Some(m) if m.onto.is_some() => shown(&m.onto, m.onto_part),
+            Some(m) => g.maneuvers.iter().filter(|x| x.along_m <= m.along_m).rev().find_map(|x| x.onto.clone()).unwrap_or_else(|| shown(&g.first_name, m.onto_part)),
+            None => shown(&g.first_name, g.first_part),
         };
         let (turn, cross, walk, text, to_next_m) = match self.next() {
             Some((i, d)) => {

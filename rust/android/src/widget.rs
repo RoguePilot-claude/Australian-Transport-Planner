@@ -620,6 +620,8 @@ mod tests {
             depart_at: 24 * 3600,
             arrive_at: 25 * 3600,
             trips: Vec::new(),
+            rides: Vec::new(),
+            ride_only: false,
         };
         let path = dir.join(CURRENT_FILE);
         let pin = |age: Duration| {

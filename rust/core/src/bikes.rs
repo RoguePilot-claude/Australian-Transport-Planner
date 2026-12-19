@@ -276,17 +276,31 @@ pub enum Profile {
     #[default]
     Quieter,
     Fastest,
+    /// Few turns, few roads to cross and stop for, and few hills: a steady ride that keeps
+    /// its speed (Rogue's idea), not the shortest.
+    Efficient,
 }
 
 impl Profile {
-    pub const ALL: [Profile; 3] = [Profile::LowStress, Profile::Quieter, Profile::Fastest];
+    pub const ALL: [Profile; 4] = [Profile::LowStress, Profile::Quieter, Profile::Fastest, Profile::Efficient];
 
     pub fn name(self) -> &'static str {
         match self {
             Profile::LowStress => "Low stress",
             Profile::Quieter => "Quieter",
             Profile::Fastest => "Fastest",
+            Profile::Efficient => "Efficient",
         }
+    }
+
+    /// Seconds a turn counts as (slowing down for it and getting going again), and a stop at
+    /// traffic lights: only Efficient counts them.
+    fn turn(self) -> f64 {
+        if self == Profile::Efficient { 8.0 } else { 0.0 }
+    }
+
+    fn lights(self) -> f64 {
+        if self == Profile::Efficient { 15.0 } else { 0.0 }
     }
 
     /// What a second on a road of each stress counts as, against a second on a bike path.
@@ -295,13 +309,14 @@ impl Profile {
             Profile::LowStress => [1.0, 1.4, 4.0, 12.0],
             Profile::Quieter => [1.0, 1.15, 1.8, 3.5],
             Profile::Fastest => [1.0, 1.0, 1.05, 1.15],
+            Profile::Efficient => [1.0, 1.05, 1.25, 1.6],
         };
         t[(stress.clamp(1, 4) - 1) as usize]
     }
 
     fn path(self) -> f64 {
         match self {
-            Profile::Fastest => 1.0,
+            Profile::Fastest | Profile::Efficient => 1.0,
             _ => 0.95,
         }
     }
@@ -312,6 +327,7 @@ impl Profile {
             Profile::LowStress => 1.3,
             Profile::Quieter => 1.4,
             Profile::Fastest => 1.2,
+            Profile::Efficient => 1.3,
         }
     }
 
@@ -320,6 +336,7 @@ impl Profile {
             Profile::LowStress => 1.2,
             Profile::Quieter => 1.3,
             Profile::Fastest => 1.0,
+            Profile::Efficient => 1.6,
         }
     }
 
@@ -329,6 +346,7 @@ impl Profile {
             Profile::LowStress => 60.0,
             Profile::Quieter => 20.0,
             Profile::Fastest => 0.0,
+            Profile::Efficient => 25.0,
         }
     }
 }
@@ -760,6 +778,8 @@ impl<'a> BikeMap<'a> {
         };
         if rider.avoid_hills && grade > 0.02 {
             factor *= 1.0 + 25.0 * (grade - 0.02);
+        } else if rider.profile == Profile::Efficient && grade > 0.02 {
+            factor *= 1.0 + 12.0 * (grade - 0.02);
         }
         Some(Step { secs, cost: secs * factor, part })
     }
@@ -964,15 +984,30 @@ impl<'m, 'a> Search<'m, 'a> {
                 }
                 let Some(st) = self.edge_step(e, u, 1.0) else { continue };
                 let mut extra = 0.0;
+                if !self.reverse && came != NONE && self.rider.profile.turn() > 0.0 {
+                    // Efficient: a turn, and a stop at lights where ways meet.
+                    let p = self.m.other_end(came, v);
+                    let at = |n: u32| (s.lat[n as usize] as f64 / 1e6, s.lon[n as usize] as f64 / 1e6);
+                    let b = |a: (f64, f64), c: (f64, f64)| ((c.1 - a.1) * a.0.to_radians().cos()).atan2(c.0 - a.0).to_degrees();
+                    let turn = (b(at(v), at(u)) - b(at(p), at(v))).rem_euclid(360.0);
+                    let turn = if turn > 180.0 { 360.0 - turn } else { turn };
+                    if turn > 45.0 {
+                        extra += self.rider.profile.turn();
+                    }
+                    let ways = s.adj_start[i + 1] - s.adj_start[i];
+                    if ways >= 3 && self.m.info.node.get(i).is_some_and(|f| f & SIGNALS != 0) {
+                        extra += self.rider.profile.lights();
+                    }
+                }
                 if !self.reverse && came != NONE && self.rider.profile.crossing() > 0.0 {
                     let came_part = self.m.part(came, s.eb[came as usize] == v, &self.rider);
                     if !came_part.busy() && !st.part.busy() && self.m.hard_crossing(v, came, e) {
-                        extra = self.rider.profile.crossing();
+                        extra += self.rider.profile.crossing();
                     } else if !came_part.busy() && st.part.busy() {
                         // Getting onto a busy road from a path or a quiet street: worth it for
                         // a long way, not to cut a few metres off and back (the line zig-zags
                         // from one side's path to the other's).
-                        extra = self.rider.profile.crossing() / 2.0;
+                        extra += self.rider.profile.crossing() / 2.0;
                     }
                 }
                 let h = self.estimate(u, goal_at);
@@ -1182,6 +1217,51 @@ mod tests {
 
     fn at(s: &Streets, v: usize) -> LatLon {
         LatLon::new(s.lat[v] as f64 / 1e6, s.lon[v] as f64 / 1e6)
+    }
+
+    /// Efficient takes the way with two turns over the one that jogs left and right twenty
+    /// times, though that one is shorter; Fastest takes the shorter.
+    #[test]
+    fn efficient_keeps_to_fewer_turns() {
+        let (lat0, lon0) = (-37_800_000, 144_960_000);
+        let p = |n: f64, e: f64| (lat0 + (n * 9.0) as i32, lon0 + (e * 11.3) as i32);
+        let mut nodes = vec![p(0.0, 0.0)];
+        let mut edges = Vec::new();
+        let quiet = edge_byte(1, KIND_ROAD, false, 0);
+        let mut bytes = Vec::new();
+        let mut add = |a: u32, b: u32, m: u32, edges: &mut Vec<RawEdge>| {
+            edges.push(RawEdge { a, b, len_dm: m * 10, flags: crate::streets::ROAD, points: vec![] });
+            bytes.push(quiet);
+        };
+        // The jogging way: 100 m east, 10 m north or south, ten times.
+        let (mut x, mut y) = (0.0, 0.0);
+        for _ in 0..10 {
+            x += 100.0;
+            nodes.push(p(y, x));
+            let n = nodes.len() as u32;
+            add(n - 2, n - 1, 100, &mut edges);
+            y = if y == 0.0 { 10.0 } else { 0.0 };
+            nodes.push(p(y, x));
+            let n = nodes.len() as u32;
+            add(n - 2, n - 1, 10, &mut edges);
+        }
+        let end = nodes.len() as u32 - 1;
+        // The other way: 150 m north, 1000 m east, 150 m south.
+        nodes.push(p(150.0, 0.0));
+        nodes.push(p(150.0, 1000.0));
+        let (n1, n2) = (end + 1, end + 2);
+        add(0, n1, 150, &mut edges);
+        add(n1, n2, 1000, &mut edges);
+        add(n2, end, 150, &mut edges);
+        let n = nodes.len();
+        let mut s = Streets::from_parts("melbourne", "2026-12-01", &nodes, &edges);
+        s.set_bikes(BikeInfo { edge: bytes, elev_dm: Vec::new(), node: vec![0; n], ..Default::default() });
+        let m = BikeMap::new(&s).unwrap();
+        let (a, b) = (at(&s, 0), at(&s, end as usize));
+        let fast = m.route(a, b, Rider { profile: Profile::Fastest, ..Default::default() }, 10_000.0).unwrap();
+        let steady = m.route(a, b, Rider { profile: Profile::Efficient, ..Default::default() }, 10_000.0).unwrap();
+        assert!(fast.metres < 1200.0, "Fastest jogs: {}", fast.metres);
+        assert!(steady.metres > 1250.0, "Efficient goes round: {}", steady.metres);
     }
 
     #[test]

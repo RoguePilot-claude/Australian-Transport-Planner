@@ -3567,7 +3567,7 @@ export component AppWindow inherits Window {
                 }
                 if root.sections != 1: SettingChoice {
                     title: "Riding to and from stations";
-                    choices: ["Low stress: off busy roads wherever another way exists", "Quieter: bike paths and quiet streets first", "Fastest"];
+                    choices: ["Low stress: off busy roads wherever another way exists", "Quieter: bike paths and quiet streets first", "Fastest", "Efficient: few turns, crossings, lights and hills"];
                     index <=> root.bike-profile-index;
                     chosen(i) => { root.setting-choose(35, i); }
                 }
@@ -4148,7 +4148,9 @@ export component AppWindow inherits Window {
         property <brush> panel: root.nav-night ? #162033 : #ffffff;
         property <brush> ink: root.nav-night ? #e8edf5 : #14202e;
         property <brush> soft: root.nav-night ? #9fb0c8 : #4a5a6e;
-        property <length> diag: sqrt((root.width / 1px) * (root.width / 1px) + (root.height / 1px) * (root.height / 1px)) * 1px;
+        // The turning map's side: twice the way from its centre (62% down) to the farthest
+        // corner, and a little over, so no corner of the screen is left uncovered as it turns.
+        property <length> diag: 2.04 * sqrt((root.width / 2px) * (root.width / 2px) + (root.height * 0.62 / 1px) * (root.height * 0.62 / 1px)) * 1px;
         Rectangle {
             clip: true;
             JourneyMap {

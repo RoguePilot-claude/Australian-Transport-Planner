@@ -402,6 +402,8 @@ struct App {
     plan_ride: bool,
     /// Navigate here was tapped before the phone knew where it was: go once it does.
     navigate_pending: bool,
+    /// The route being ridden with directions, shown on the map while they're on.
+    ride_map: Option<JourneyMap>,
     /// Ride's Where I am was tapped by From (1) or To (2) before the phone knew where it was.
     here_pending: Option<i32>,
     /// Where the phone was when last asked, and whether it's being asked now (and the map
@@ -605,6 +607,7 @@ pub fn run(base_dir: PathBuf, external_dir: Option<PathBuf>) -> Result<(), slint
         box_spot: [None, None],
         plan_ride: false,
         navigate_pending: false,
+        ride_map: None,
         here_pending: None,
         me: None,
         me_acc: 0.0,
@@ -1570,6 +1573,17 @@ fn wire_settings_choices(ui: &AppWindow, app: &Shared) {
         if (32..=36).contains(&which) && !a.lock().unwrap().views.is_empty() {
             plan(&ui, &a);
         }
+        if which == 37 {
+            // Public transport only: a ride planned before leaves the map and its Navigate.
+            let stale = {
+                let g = a.lock().unwrap();
+                !s.sections.ride() && g.plan_ride && !g.views.is_empty()
+            };
+            if stale {
+                clear_plan(&ui, &a);
+            }
+            draw_map(&ui, &a);
+        }
         if which == 30 {
             // Plan again with the new choice, if there's a plan on screen.
             if !a.lock().unwrap().views.is_empty() {
@@ -2152,45 +2166,42 @@ fn navigate_here(ui: &AppWindow, app: &Shared) {
         ui.set_map_note("You're already there.".into());
         return;
     }
+    if !ride {
+        return;
+    }
     {
         let mut g = app.lock().unwrap();
         g.place = None;
         g.picked = None;
     }
-    ui.set_plan_tab(if ride { 6 } else { 0 });
-    set_box_spot(ui, app, 1, me, WHERE_I_AM);
-    set_box_spot(ui, app, 2, at, &name);
     show_stop(ui, app);
-    // Now, today.
+    ui.set_map_note("Finding the way there…".into());
+    // Planned on its own, now: the trip planned on Plan or Ride stays as it is.
     let (date, now) = local_now();
-    ui.set_day_offset(0);
-    refresh_date_label(ui);
-    ui.set_arrive_by(false);
-    ui.set_time_text(clock(now).into());
-    {
-        let mut g = app.lock().unwrap();
-        g.time_text = clock(now);
-        g.time_by_hand = false;
-    }
-    let then: AfterPlan = Box::new(move |ui, a| {
-        let ok = a.lock().unwrap().views.iter().any(|v| v.has_journey);
-        if !ok {
-            ui.set_tab(plan_tab(ui));
-            return;
-        }
-        if ride {
-            // The first ride that fits: on the map, with its directions spoken.
-            let first = a.lock().unwrap().views.iter().position(|v| v.has_journey && !v.rides.is_empty());
-            if let Some(i) = first {
-                ui.invoke_select(i as i32);
-                ui.set_tab(1);
-                ui.invoke_ride_start();
+    let mut session = app.lock().unwrap().session.clone();
+    let weak = ui.as_weak();
+    let a = app.clone();
+    std::thread::spawn(move || {
+        let from = PlanEnd::Spot(WHERE_I_AM.to_string(), me);
+        let to = PlanEnd::Spot(name, at);
+        let found = session.plan_bikes(date, &from, &to, now, false, city());
+        let _ = weak.upgrade_in_event_loop(move |ui| {
+            let first = match found {
+                Ok(views) => views.into_iter().find(|v| v.has_journey && !v.rides.is_empty()),
+                Err(e) => {
+                    ui.set_map_note(e.into());
+                    return;
+                }
+            };
+            let Some(v) = first else {
+                ui.set_map_note("No ride there was found.".into());
                 return;
-            }
-        }
-        ui.set_tab(plan_tab(ui));
+            };
+            ui.set_map_note("".into());
+            ui.set_tab(1);
+            start_ride(&ui, &a, &v);
+        });
     });
-    run_plan_then(ui, app, (WHERE_I_AM.to_string(), name, now, date), false, false, Some(then));
 }
 
 /// Picking a stop or a train on the map to plan with.
@@ -2785,17 +2796,34 @@ fn pin(ui: &AppWindow, app: &Shared, i: i32) {
         if !v.has_journey {
             return;
         }
+        // A ride's bike or scooter legs, before and after any train, kept with the pin.
+        let first_other = v.legs.iter().position(|l| l.kind != "bike");
+        let rides: Vec<trainplanner_core::current::PinnedRide> = v
+            .legs
+            .iter()
+            .enumerate()
+            .filter(|(_, l)| l.kind == "bike")
+            .map(|(k, l)| trainplanner_core::current::PinnedRide {
+                after: first_other.is_some_and(|f| k > f),
+                start: l.start,
+                end: l.end,
+                from: l.from.clone(),
+                to: l.to.clone(),
+                line: l.line.clone(),
+                title: l.title.clone(),
+                what: l.what.clone(),
+                detail: l.detail.clone(),
+            })
+            .collect();
         let trip = if let Some((on, off, leaves, gets_in)) = v.train_part.clone() {
-            // A ride and a train (or Ride's train from a stop): its train part is pinned, with
-            // alerts and live news like any trip.
-            CurrentTrip { from: on, to: off, time: leaves, date, label: v.label.clone(), depart_at: leaves, arrive_at: gets_in, trips: v.trip_ids.clone() }
-        } else if v.legs.iter().any(|l| l.kind == "bike") {
-            // A ride on its own is followed with Voice directions instead.
-            drop(g);
-            ui.set_error("A ride on its own can't be pinned. Open it on the map and tap Voice directions to follow it.".into());
-            return;
+            // A ride and a train (or Ride's train from a stop): the train part is found again
+            // with alerts and live news like any trip, the rides kept around it.
+            CurrentTrip { from: on, to: off, time: leaves, date, label: v.label.clone(), depart_at: leaves, arrive_at: gets_in, trips: v.trip_ids.clone(), rides, ride_only: false }
+        } else if !rides.is_empty() {
+            // A ride alone: pinned as planned.
+            CurrentTrip { from, to, time, date, label: v.label.clone(), depart_at: v.depart_at, arrive_at: v.arrive_at, trips: Vec::new(), rides, ride_only: true }
         } else {
-            CurrentTrip { from, to, time, date, label: v.label.clone(), depart_at: v.depart_at, arrive_at: v.arrive_at, trips: v.trip_ids.clone() }
+            CurrentTrip { from, to, time, date, label: v.label.clone(), depart_at: v.depart_at, arrive_at: v.arrive_at, trips: v.trip_ids.clone(), rides: Vec::new(), ride_only: false }
         };
         log::info!("pin: {} {} at {}, same as pinned: {}", trip.date, trip.label, clock(trip.depart_at), g.current.as_ref() == Some(&trip));
         let (today, now) = local_now();
@@ -2842,7 +2870,7 @@ fn rebuild_pin(ui: &AppWindow, app: &Shared) {
     std::thread::spawn(move || {
         let started = Instant::now();
         // Found the same way the widget and the alerts find it, so all three follow one trip.
-        let found = session.find_pinned_with_trains(c.date, &c.from, &c.to, c.depart_at, &c.label, &c.trips, live.as_ref());
+        let found = session.find_pinned_trip(&c, live.as_ref());
         log::info!("pinned trip found again in {} ms", started.elapsed().as_millis());
         let _ = weak.upgrade_in_event_loop(move |ui| {
             {
@@ -2856,6 +2884,22 @@ fn rebuild_pin(ui: &AppWindow, app: &Shared) {
                 };
                 if pick.is_some() || found.is_some() {
                     g.pin_pick = pick;
+                }
+                // A pinned ride's own lines on the map are kept: the timetable has only the trains.
+                let mut found = found;
+                if let (Some(f), Some(old)) = (found.as_mut(), g.pinned.as_ref().and_then(|p| p.map.as_ref())) {
+                    let bikes: Vec<_> = old.legs.iter().filter(|l| l.kind == MapLegKind::Bike).cloned().collect();
+                    if !bikes.is_empty() {
+                        match f.map.as_mut() {
+                            Some(m) if !m.legs.iter().any(|l| l.kind == MapLegKind::Bike) => {
+                                let mut legs = bikes;
+                                legs.append(&mut m.legs);
+                                m.legs = legs;
+                            }
+                            Some(_) => {}
+                            None => f.map = Some(old.clone()),
+                        }
+                    }
                 }
                 // Keep what was found before if the timetable no longer has it (say, a cancelled train).
                 if found.is_some() || g.pinned.is_none() {
@@ -3297,10 +3341,36 @@ fn wire_ride(ui: &AppWindow, app: &Shared) {
     let a = app.clone();
     ui.on_ride_start(move || {
         let ui = weak.unwrap();
+        let v = {
+            let g = a.lock().unwrap();
+            g.views.get(g.selected).cloned()
+        };
+        if let Some(v) = v {
+            start_ride(&ui, &a, &v);
+        }
+    });
+    let weak = ui.as_weak();
+    let a = app.clone();
+    ui.on_ride_stop(move || {
+        ride::stop();
+        let ui = weak.unwrap();
+        a.lock().unwrap().ride_map = None;
+        ui.set_nav_open(false);
+        nav_changed(&ui, &a);
+    });
+    let weak = ui.as_weak();
+    let a = app.clone();
+    ui.on_nav_changed(move || nav_changed(&weak.unwrap(), &a));
+}
+
+/// Starts the riding screen and spoken directions for option `v`, whose route the map then
+/// shows while you ride.
+fn start_ride(ui: &AppWindow, a: &Shared, v: &OptionView) {
+    {
         let (streets, rides, max_ride, train) = {
             let g = a.lock().unwrap();
             let s = g.session.settings();
-            let v = g.views.get(g.selected);
+            let v = Some(v);
             // The train part of a ride and train trip, for the riding screen.
             let train = v
                 .and_then(|v| v.legs.iter().find(|l| l.kind != "bike" && l.kind != "walk"))
@@ -3325,28 +3395,18 @@ fn wire_ride(ui: &AppWindow, app: &Shared) {
         }
         match ride::start(streets, rides, max_ride, train) {
             Ok(banner) => {
+                a.lock().unwrap().ride_map = v.map.clone();
                 ui.set_ride_on(true);
                 ui.set_ride_banner(banner.into());
                 ride::set_muted(ui.get_nav_muted());
                 ui.set_nav_follow(true);
                 ui.set_nav_open(true);
                 location::follow(true);
-                nav_changed(&ui, &a);
+                nav_changed(ui, a);
             }
             Err(e) => ui.set_map_note(e.into()),
         }
-    });
-    let weak = ui.as_weak();
-    let a = app.clone();
-    ui.on_ride_stop(move || {
-        ride::stop();
-        let ui = weak.unwrap();
-        ui.set_nav_open(false);
-        nav_changed(&ui, &a);
-    });
-    let weak = ui.as_weak();
-    let a = app.clone();
-    ui.on_nav_changed(move || nav_changed(&weak.unwrap(), &a));
+    }
 }
 
 /// The riding screen opened, closed or a button on it tapped: speech, the screen staying on,
@@ -3470,6 +3530,10 @@ fn legend_rows(m: &JourneyMap, ridden: &str) -> Vec<LegendRow> {
 
 /// The route on the Map tab: the pinned trip's, or the selected option's.
 fn shown_map(g: &App) -> Option<JourneyMap> {
+    // Riding with directions: that ride's route.
+    if g.ride_map.is_some() && ride::on() {
+        return g.ride_map.clone();
+    }
     match route_on_map(g.map_pinned, g.route_hidden) {
         RouteOnMap::Pinned => g.pinned.as_ref().and_then(|v| v.map.clone()),
         RouteOnMap::Selected => g.maps.get(g.selected).and_then(|e| e.map.clone()),

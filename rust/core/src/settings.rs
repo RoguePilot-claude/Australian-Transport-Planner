@@ -231,8 +231,12 @@ impl Sections {
 pub const MAX_RIDE_CHOICES: [i32; 9] = [0, 5, 8, 10, 15, 20, 25, 30, 40];
 
 /// The kinds of bike route in Settings > Trips, in the order listed, with their keys.
-pub const BIKE_PROFILE_KEYS: [(crate::bikes::Profile, &str); 3] =
-    [(crate::bikes::Profile::LowStress, "low_stress"), (crate::bikes::Profile::Quieter, "quieter"), (crate::bikes::Profile::Fastest, "fastest")];
+pub const BIKE_PROFILE_KEYS: [(crate::bikes::Profile, &str); 4] = [
+    (crate::bikes::Profile::LowStress, "low_stress"),
+    (crate::bikes::Profile::Quieter, "quieter"),
+    (crate::bikes::Profile::Fastest, "fastest"),
+    (crate::bikes::Profile::Efficient, "efficient"),
+];
 
 /// Hours [Settings::way_back_from] can take (0 = never).
 pub const WAY_BACK_CHOICES: [i32; 6] = [0, 11, 12, 13, 14, 15];

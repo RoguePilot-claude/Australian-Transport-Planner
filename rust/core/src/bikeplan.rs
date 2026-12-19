@@ -143,6 +143,8 @@ pub fn plan(inp: &Input) -> Result<Vec<OptionView>, String> {
         }
         return Err("No bike route was found between these places on the street map.".into());
     }
+    // Soonest there first (the order "Soonest" shows them in).
+    out.sort_by_key(|v| (v.arrive_at, v.depart_at));
     let quickest = out.iter().enumerate().filter(|(_, v)| v.has_journey).min_by_key(|(_, v)| (v.arrive_at - v.depart_at, v.arrive_at)).map(|(i, _)| i);
     for (i, v) in out.iter_mut().enumerate() {
         v.fastest = Some(i) == quickest;
@@ -383,6 +385,9 @@ fn park_and_ride(inp: &Input, bm: &BikeMap, pa: LatLon) -> Vec<OptionView> {
     let mut tried: Vec<(u32, BikeRoute)> = near.iter().zip(rides).filter_map(|(n, r)| r.map(|r| (n.0, r))).filter(|(_, r)| r.range_m() <= limit).collect();
     tried.sort_by(|a, b| a.1.seconds.total_cmp(&b.1.seconds));
     tried.truncate(6);
+    // Parked: on by train, tram or ferry (not a bus, and not a replacement bus).
+    let rail = rail_timetable(tt);
+    let tt = &rail;
     let router = Router::new(tt);
     let ends = train_ends(inp);
     if ends.is_empty() {
@@ -423,6 +428,23 @@ fn park_and_ride(inp: &Input, bm: &BikeMap, pa: LatLon) -> Vec<OptionView> {
 }
 
 /// The walk from the last stop to a spot, at the end of a trip.
+/// The day's timetable without buses: what's taken after parking the bike, and from a stop
+/// when Ride is all that shows.
+fn rail_timetable(tt: &Timetable) -> Timetable {
+    use crate::gtfs::Mode;
+    let connections: Vec<_> = tt
+        .connections
+        .iter()
+        .filter(|c| matches!(tt.line_mode(c.line), Mode::Train | Mode::Tram | Mode::Ferry) && !is_replacement_bus(tt.line_name(c.line)))
+        .copied()
+        .collect();
+    let footpaths: Vec<(u32, u32, Seconds)> =
+        tt.footpaths_from.iter().enumerate().flat_map(|(a, fs)| fs.iter().map(move |f| (a as u32, f.to, f.seconds))).collect();
+    let mut out = Timetable::new(tt.stations.clone(), tt.trips.clone(), tt.lines.clone(), connections, &footpaths, Some(tt.min_change.clone()));
+    out.copy_extras_from(tt);
+    out
+}
+
 /// Where trains can take you for `inp.to`: to a stop, that stop; to a spot, the stops near
 /// it, each with the walk from it.
 fn train_ends(inp: &Input) -> Vec<(u32, Option<crate::streets::Walk>)> {
@@ -462,7 +484,14 @@ fn backtracks(tt: &Timetable, j: &Journey, start: LatLon) -> bool {
 /// From a stop: public transport from it, as a trip like any other (the ride isn't needed).
 fn transit_only(inp: &Input) -> Option<OptionView> {
     let s = inp.from.station?;
-    let tt = inp.tt;
+    // Bikes only: trains, trams and ferries, no buses.
+    let rail;
+    let tt = if inp.settings.sections == crate::settings::Sections::Bikes {
+        rail = rail_timetable(inp.tt);
+        &rail
+    } else {
+        inp.tt
+    };
     let ends: Vec<_> = train_ends(inp).into_iter().filter(|e| e.0 != s).collect();
     if ends.is_empty() {
         return None;
@@ -657,14 +686,16 @@ mod tests {
         let views = plan(&inp).unwrap();
         let labels: Vec<&str> = views.iter().map(|v| v.label.as_str()).collect();
         // One bike route (the only street), riding to S and parking, and the bike on board.
-        assert!(labels[0].starts_with("Bike, "), "{labels:?}");
+        assert!(labels.iter().any(|l| l.starts_with("Bike, ")), "{labels:?}");
+        // Soonest there first.
+        assert!(views.windows(2).all(|w| w[0].arrive_at <= w[1].arrive_at), "{labels:?}");
         assert!(labels.iter().any(|l| l.starts_with("Ride to S")), "{labels:?}");
         let board = views.iter().find(|v| v.label.starts_with("Bike on board from S")).expect("bike on board");
         assert_eq!(board.legs.first().unwrap().kind, "bike");
         assert_eq!(board.legs.last().unwrap().kind, "bike");
         // 1 km at 4.4 m/s, a minute to board, the train at 08:10 to 08:15, a minute off, 1 km.
         assert!(board.arrive_at < 8 * 3600 + 20 * 60, "{}", clock(board.arrive_at));
-        let only = &views[0];
+        let only = views.iter().find(|v| v.label.starts_with("Bike, ")).unwrap();
         assert!(board.arrive_at < only.arrive_at, "the train is quicker than riding 10 km");
         assert!(board.fastest);
         assert!(board.map.as_ref().unwrap().legs.len() >= 3);
