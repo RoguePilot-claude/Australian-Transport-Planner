@@ -215,9 +215,9 @@ impl Journey {
 }
 
 /// "Upfield" becomes "Upfield train"; a replacement bus, a tram ("Tram 19") or a bus
-/// ("Bus 903") keeps its own name.
+/// ("Bus 903") or a ferry ("Ferry F1") keeps its own name.
 pub fn vehicle_name(line: &str) -> String {
-    if line.to_ascii_lowercase().contains("bus") || line.starts_with("Tram ") {
+    if line.to_ascii_lowercase().contains("bus") || line.starts_with("Tram ") || line.starts_with("Ferry ") {
         line.to_string()
     } else {
         format!("{line} train")
@@ -713,11 +713,20 @@ pub fn mode_line_name(mode: Mode, short: &str, long: &str, fallback: &str) -> St
         Mode::Ferry => "Ferry",
     };
     let short = short.trim();
-    if !short.is_empty() {
+    if !short.is_empty() && !is_code(short, long) {
         format!("{word} {short}")
     } else {
-        format!("{word} {}", if long.trim().is_empty() { fallback } else { long.trim() })
+        let long = long.trim();
+        let long = long.strip_suffix(word).or_else(|| long.strip_prefix(word)).map(str::trim).filter(|l| !l.is_empty()).unwrap_or(long);
+        format!("{word} {}", if long.is_empty() { fallback } else { long })
     }
+}
+
+/// A short name that is an operator's code rather than something riders read, like
+/// Translink's "IPCA" or Adelaide Metro's "GLNELG": three or more capital letters and
+/// nothing else, with a long name to use instead.
+fn is_code(short: &str, long: &str) -> bool {
+    short.len() >= 3 && short.bytes().all(|b| b.is_ascii_uppercase()) && !long.trim().is_empty()
 }
 
 /// Melbourne's metro train line colours, by line group, for a timetable whose routes give
@@ -753,7 +762,7 @@ pub fn route_line_name(short: &str, long: &str, fallback: &str) -> String {
     let long = long.trim().trim_end_matches(" Line").trim();
     if short.eq_ignore_ascii_case("Replacement Bus") && !long.is_empty() {
         format!("{long} replacement bus")
-    } else if !short.is_empty() {
+    } else if !short.is_empty() && !is_code(short, long) {
         short.to_string()
     } else if !long.is_empty() {
         long.to_string()
@@ -1365,4 +1374,20 @@ B,B,2,600,T1,T2\nA,A,3,900,,\nB,B,2,240,,\n",
         assert_eq!(tt.min_change[id("Alpha")], DEFAULT_MIN_CHANGE, "not-possible row");
         assert_eq!(tt.min_change[id("Beta")], 240, "trip-to-trip row");
     }
+
+    #[test]
+    fn operator_codes_give_way_to_the_line_s_name() {
+        use super::{mode_line_name, route_line_name};
+        use crate::gtfs::Mode;
+        assert_eq!(route_line_name("IPCA", "Ipswich - Caboolture", "R"), "Ipswich - Caboolture");
+        assert_eq!(route_line_name("GAW", "Gawler Central Line", "R"), "Gawler Central");
+        assert_eq!(route_line_name("Cranbourne", "Cranbourne Line", "R"), "Cranbourne");
+        assert_eq!(route_line_name("T1", "North Shore & Western Line", "R"), "T1");
+        // No long name: the code is all there is.
+        assert_eq!(route_line_name("IPCA", "", "R"), "IPCA");
+        assert_eq!(mode_line_name(Mode::Tram, "GLNELG", "Glenelg Tram", "R"), "Tram Glenelg");
+        assert_eq!(mode_line_name(Mode::Tram, "19", "North Coburg - Flinders St", "R"), "Tram 19");
+        assert_eq!(mode_line_name(Mode::Bus, "BUZ", "", "R"), "Bus BUZ");
+    }
+
 }

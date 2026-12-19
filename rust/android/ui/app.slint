@@ -6,7 +6,7 @@
 import "fonts/DejaVuSansMono.ttf";
 import "fonts/DejaVuSansMono-Bold.ttf";
 import { AppIcons } from "app_icons.slint";
-import { Button, ComboBox, LineEdit, ScrollView, ProgressIndicator, Palette, DatePickerPopup, TimePickerPopup } from "std-widgets.slint";
+import { Button, LineEdit, ScrollView, ProgressIndicator, Palette, DatePickerPopup, TimePickerPopup } from "std-widgets.slint";
 
 export struct StopRow {
     time: string,
@@ -61,6 +61,13 @@ export struct AlertRow {
     description: string,
 }
 
+// One row of an option's line pills: a trip with many legs wraps onto a second row rather
+// than squeezing every pill down to "W…". `cont`: this row carries on from the one above.
+export struct PillRow {
+    legs: [LegRow],
+    cont: bool,
+}
+
 export struct OptionRow {
     label: string,
     arrive: string,
@@ -93,6 +100,7 @@ export struct OptionRow {
     others: int,
     shown: bool,
     open: bool,
+    pills: [PillRow], // the same legs, split into rows that fit the width
 }
 
 // One line on the line status list (Now tab): its name in its colours, how it's running
@@ -467,6 +475,8 @@ export struct LegendRow {
 // One of the two tabs at the top: Trip and Map.
 component TabButton inherits Rectangle {
     in property <string> text;
+    // Its share of the width, so big writing can shrink to fit (the Old look's five tabs).
+    in property <length> room: 72px;
     in property <bool> active;
     callback clicked();
     accessible-role: tab;
@@ -475,7 +485,8 @@ component TabButton inherits Rectangle {
     horizontal-stretch: 1;
     Text {
         text: root.text;
-        font-size: 15px * Type.scale;
+        // Five tabs share the width: big writing shrinks to fit rather than being cut off.
+        font-size: min(15px * Type.scale, (root.room - 6px) / max(4, root.text.character-count) * 1.75);
         font-weight: root.active ? 600 : 400;
         color: root.active ? Look.accent : Look.ink.with-alpha(0.75);
     }
@@ -667,7 +678,7 @@ component LineStatus inherits Card {
 component LinePill inherits Rectangle {
     in property <LegRow> leg;
     height: 22px * Type.scale;
-    min-width: 30px;
+    min-width: min(t.preferred-width + 16px, 160px);
     max-width: t.preferred-width + 16px;
     preferred-width: t.preferred-width + 16px;
     horizontal-stretch: 0;
@@ -709,7 +720,7 @@ component Nearby inherits Card {
                 spacing: 8px;
                 accessible-role: text;
                 accessible-label: d.line + " to " + d.headsign + ", " + d.mins + (d.live != "" ? ", " + d.live : "");
-                Text { text: d.mins; width: 52px; font-size: 15px * Type.scale; font-weight: 800; vertical-alignment: center; color: d.level == 3 ? Tone.bad : Look.ink; }
+                Text { text: d.mins; min-width: 52px; font-size: 15px * Type.scale; font-weight: 800; vertical-alignment: center; color: d.level == 3 ? Tone.bad : Look.ink; }
                 VerticalLayout {
                     alignment: center;
                     Rectangle {
@@ -801,7 +812,7 @@ component JourneyRow inherits VerticalLayout {
             }
         }
     }
-    if root.r.has-journey: HorizontalLayout {
+    if root.r.has-journey && root.r.pills.length == 0: HorizontalLayout {
         spacing: 4px;
         for l[j] in root.r.legs: HorizontalLayout {
             horizontal-stretch: 0;
@@ -810,6 +821,19 @@ component JourneyRow inherits VerticalLayout {
             LinePill { leg: l; }
         }
         Rectangle { horizontal-stretch: 1; }
+    }
+    if root.r.has-journey && root.r.pills.length > 0: VerticalLayout {
+        spacing: 4px;
+        for pr in root.r.pills: HorizontalLayout {
+            spacing: 4px;
+            for l[j] in pr.legs: HorizontalLayout {
+                horizontal-stretch: 0;
+                spacing: 4px;
+                if j > 0 || pr.cont: Text { text: "›"; vertical-alignment: center; font-size: 14px * Type.scale; color: Look.ink.with-alpha(0.4); }
+                LinePill { leg: l; }
+            }
+            Rectangle { horizontal-stretch: 1; }
+        }
     }
     if root.r.has-journey && Look.bars: LegBar { legs: root.r.legs; }
     HorizontalLayout {
@@ -897,7 +921,10 @@ component NextTrain inherits Rectangle {
             alignment: center;
             spacing: 4px;
             Text {
-                text: Look.board || Look.rusty ? "NEXT TRAIN" : "Next train";
+                // The first thing you ride: a tram, bus or ferry is called one.
+                property <string> kind: root.r.legs.length > 0 && root.r.legs[0].kind != "walk" ? root.r.legs[0].kind : root.r.legs.length > 1 ? root.r.legs[1].kind : "ride";
+                property <string> noun: self.kind == "tram" ? "tram" : self.kind == "bus" || self.kind == "busroute" ? "bus" : self.kind == "ferry" ? "ferry" : "train";
+                text: Look.board || Look.rusty ? ("NEXT " + self.noun).to-uppercase() : "Next " + self.noun;
                 font-size: 12px * Type.scale;
                 font-weight: 700;
                 letter-spacing: 1.5px;
@@ -941,17 +968,70 @@ component SettingChoice inherits Rectangle {
     border-radius: Look.radius;
     border-width: Look.legacy || Look.system ? 0px : 1px;
     border-color: Look.border;
+    // Tapping the box opens the app's own list (Chooser, drawn by AppWindow) rather than a
+    // drop-down: that one could open under the phone's buttons at the bottom of the screen,
+    // and a long choice made the card wider than the screen.
+    property <int> serial: Chooser.serial;
+    changed serial => {
+        if Chooser.owner == root.title && Chooser.picked != root.index {
+            root.index = Chooser.picked;
+            root.chosen(Chooser.picked);
+        }
+    }
     VerticalLayout {
         padding: 12px;
         spacing: 6px;
         SectionTitle { text: root.title; }
-        ComboBox {
+        Rectangle {
             min-height: 48px;
-            model: root.choices;
-            current-index <=> root.index;
-            selected => { root.chosen(self.current-index); }
+            border-radius: 8px;
+            border-width: 1px;
+            border-color: Look.border;
+            background: box.pressed ? Look.ink.with-alpha(0.06) : transparent;
+            accessible-role: combobox;
+            accessible-label: root.title;
+            accessible-value: root.choices[root.index];
+            accessible-action-default => { box.open(); }
+            HorizontalLayout {
+                padding-left: 12px;
+                padding-right: 12px;
+                padding-top: 8px;
+                padding-bottom: 8px;
+                spacing: 8px;
+                Text {
+                    text: root.choices[root.index];
+                    horizontal-stretch: 1;
+                    wrap: word-wrap;
+                    vertical-alignment: center;
+                    font-size: 14px * Type.scale;
+                    color: Look.ink;
+                }
+                Text { text: "▾"; vertical-alignment: center; font-size: 14px * Type.scale; color: Look.ink.with-alpha(0.6); }
+            }
+            box := TouchArea {
+                clicked => { self.open(); }
+                function open() {
+                    Chooser.owner = root.title;
+                    Chooser.title = root.title;
+                    Chooser.choices = root.choices;
+                    Chooser.index = root.index;
+                    Chooser.open = true;
+                }
+            }
         }
     }
+}
+
+// The list a SettingChoice opens: drawn by AppWindow over everything, inside the phone's safe
+// area. `serial` goes up on each pick, and the SettingChoice named by `owner` takes `picked`.
+global Chooser {
+    in-out property <bool> open;
+    in-out property <string> owner;
+    in-out property <string> title;
+    in-out property <[string]> choices;
+    in-out property <int> index;
+    in-out property <int> picked;
+    in-out property <int> serial;
 }
 
 // A button at the map's side that shows or hides one kind of transport: filled in its
@@ -1041,7 +1121,7 @@ component IconChoice inherits Rectangle {
             }
         }
         Text {
-            text: "The app closes while your phone swaps the icon. Open it again from the new one.";
+            text: "The app closes while your phone swaps the icon, and Android takes the old icon off your home screen and dock. Add the new one back from the app list.";
             font-size: 12px * Type.scale;
             wrap: word-wrap;
             color: Look.ink.with-alpha(0.75);
@@ -1952,6 +2032,10 @@ export component AppWindow inherits Window {
     in property <bool> home-set;
     // First open with no home and work yet: ask for both over everything else.
     in-out property <bool> ask-home;
+    // Something wrong with what was typed in the home and work boxes, or "".
+    in property <string> home-problem;
+    // "Later" on the first-open question: not asked again for this city.
+    callback home-later();
     in property <string> home-note;
     callback home-edited(int, string);
     callback home-picked(int, string);
@@ -2164,6 +2248,10 @@ export component AppWindow inherits Window {
     // The phone's back button: close the date picker or the key box, or go back to the
     // Trip tab, before letting Android close the app.
     public function go-back() -> bool {
+        if Chooser.open {
+            Chooser.open = false;
+            return true;
+        }
         if root.popup-open {
             date-popup.close();
             time-popup.close();
@@ -2218,11 +2306,11 @@ export component AppWindow inherits Window {
         if root.layout == 0: HorizontalLayout {
             y: root.top-inset;
             height: root.tabs-height;
-            TabButton { text: "Trip"; active: root.tab == 0; clicked => { root.tab = 0; } }
-            TabButton { text: "Map"; active: root.tab == 1; clicked => { root.tab = 1; } }
-            TabButton { text: "Current"; active: root.tab == 4; clicked => { root.tab = 4; } }
-            TabButton { text: "Saved"; active: root.tab == 2; clicked => { root.tab = 2; } }
-            TabButton { text: "Settings"; active: root.tab == 3; clicked => { root.tab = 3; } }
+            TabButton { room: root.width / 5; text: "Trip"; active: root.tab == 0; clicked => { root.tab = 0; } }
+            TabButton { room: root.width / 5; text: "Map"; active: root.tab == 1; clicked => { root.tab = 1; } }
+            TabButton { room: root.width / 5; text: "Current"; active: root.tab == 4; clicked => { root.tab = 4; } }
+            TabButton { room: root.width / 5; text: "Saved"; active: root.tab == 2; clicked => { root.tab = 2; } }
+            TabButton { room: root.width / 5; text: "Settings"; active: root.tab == 3; clicked => { root.tab = 3; } }
         }
         if root.layout == 0 || root.layout == 3: Rectangle {
             y: root.content-top - 1px;
@@ -3538,7 +3626,7 @@ export component AppWindow inherits Window {
                 alignment: start;
                 if root.layout == 0 || root.layout == 2: Text { text: root.layout == 2 ? Look.tab-title(2) : "Saved trips"; font-size: 22px * Type.scale; font-weight: 600; color: Look.ink; }
                 if root.favourites.length == 0: Text {
-                    text: "Nothing saved yet. Pick From and To on the Trip tab and tap ☆ Save trip.";
+                    text: "Nothing saved yet. Pick From and To where you plan a trip, then tap ☆ Save trip.";
                     wrap: word-wrap;
                     color: Look.ink.with-alpha(0.8);
                 }
@@ -3651,7 +3739,65 @@ export component AppWindow inherits Window {
         }
     }
 
-    // First open: home and work, asked once each start until they're saved.
+    // A setting's choices, from its SettingChoice: one tap picks, a tap outside or Back closes.
+    if Chooser.open: Rectangle {
+        x: 0; y: 0; width: root.width; height: root.height;
+        background: #000000a0;
+        TouchArea { clicked => { Chooser.open = false; } }
+        Card {
+            property <length> room: root.height - root.top-inset - root.bottom-inset - 48px;
+            solid: true;
+            x: 16px;
+            width: root.width - 32px;
+            height: min(choice-list.preferred-height, self.room);
+            y: root.top-inset + 24px + max(0px, (self.room - self.height) / 2);
+            TouchArea { }
+            ScrollView {
+                choice-list := VerticalLayout {
+                    padding: 8px;
+                    Text {
+                        text: Chooser.title;
+                        wrap: word-wrap;
+                        font-size: 16px * Type.scale;
+                        font-weight: 600;
+                        color: Look.ink;
+                    }
+                    for c[i] in Chooser.choices: Rectangle {
+                        min-height: 48px;
+                        border-radius: 8px;
+                        background: i == Chooser.index ? Look.accent.with-alpha(0.14) : pick.pressed ? Look.ink.with-alpha(0.06) : transparent;
+                        accessible-role: button;
+                        accessible-label: c + (i == Chooser.index ? ", chosen" : "");
+                        accessible-action-default => { pick.choose(); }
+                        HorizontalLayout {
+                            padding-left: 12px;
+                            padding-right: 12px;
+                            padding-top: 8px;
+                            padding-bottom: 8px;
+                            Text {
+                                text: c;
+                                wrap: word-wrap;
+                                vertical-alignment: center;
+                                font-size: 15px * Type.scale;
+                                font-weight: i == Chooser.index ? 700 : 400;
+                                color: Look.ink;
+                            }
+                        }
+                        pick := TouchArea {
+                            clicked => { self.choose(); }
+                            function choose() {
+                                Chooser.picked = i;
+                                Chooser.open = false;
+                                Chooser.serial += 1;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // First open: home and work, asked until they're saved or "Later" is tapped.
     if root.ask-home: Rectangle {
         x: 0; y: 0; width: root.width; height: root.height;
         background: #000000a0;
@@ -3690,12 +3836,12 @@ export component AppWindow inherits Window {
                     focused => { root.home-focused(2); }
                     picked(s) => { root.home-picked(2, s); }
                 }
-                if root.home-note != "" && !root.home-set: Text { text: root.home-note; font-size: 12px * Type.scale; wrap: word-wrap; color: Look.ink.with-alpha(0.75); }
+                if root.home-problem != "": Text { text: root.home-problem; font-size: 12px * Type.scale; wrap: word-wrap; color: Tone.bad; }
                 HorizontalLayout {
                     spacing: 8px;
                     alignment: start;
                     Btn { text: "Save"; primary: true; enabled: root.home-text != "" && root.work-text != ""; clicked => { root.save-home(); } }
-                    Btn { text: "Later"; clicked => { root.ask-home = false; } }
+                    Btn { text: "Later"; clicked => { root.ask-home = false; root.home-later(); } }
                 }
             }
         }

@@ -81,6 +81,9 @@ const LOCATION_FILE: &str = "location.txt";
 const WIDGET_TRIP_FILE: &str = "widget_trip.txt";
 /// Home and work, as Settings has them ("home=…" and "work=…").
 const HOME_FILE: &str = "home_work.txt";
+/// Written when "Later" is tapped on the first-open home and work question, so it isn't
+/// asked again for this city (Settings still has the boxes).
+const HOME_LATER_FILE: &str = "home_later.txt";
 /// Which layout was tried before there were looks: 0 tabs on top, 1 tabs at the bottom, 2 map
 /// first, 3 one home screen. Read once to carry the choice over to [LOOK_FILE].
 const LAYOUT_FILE: &str = "layout.txt";
@@ -126,6 +129,11 @@ thread_local! {
     /// The app's repeating timers (see [every]), stopped while the app is in the background.
     static TIMERS: std::cell::RefCell<Vec<std::rc::Weak<slint::Timer>>> = const { std::cell::RefCell::new(Vec::new()) };
 }
+
+/// The room across an option card for its line pills, in logical pixels, and the writing's
+/// size, so `pill_rows` can wrap a long trip onto a second row. Set from the window.
+static PILL_ROOM: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(320);
+static PILL_SCALE: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(100);
 
 /// Set while the app is out of sight, from Android's pause until its resume.
 #[cfg_attr(not(target_os = "android"), allow(dead_code))]
@@ -365,6 +373,9 @@ struct App {
     /// The last failed load, download or import's message, while it's on screen, so it
     /// can be taken off when it no longer holds (see [timetable_error_done]).
     load_error: Option<String>,
+    /// The busy line says the background job is downloading the timetable (see
+    /// [show_timetable]), so it's taken off when the job is done.
+    background_busy: bool,
     /// Every stop, for the map, and the one tapped there.
     stops: Option<Arc<StopIndex>>,
     /// Bus, tram and train routes' lines for the map (in that order, trains drawn on top),
@@ -446,6 +457,7 @@ pub fn run(base_dir: PathBuf, external_dir: Option<PathBuf>) -> Result<(), slint
         .and_then(|s| s.trim().parse::<f32>().ok())
         .unwrap_or(1.0);
     ui.global::<Type>().set_scale(font_scale.clamp(0.85, 1.4));
+    PILL_SCALE.store((font_scale.clamp(0.85, 1.4) * 100.0) as u32, std::sync::atomic::Ordering::Relaxed);
     ui.set_look(trainplanner_core::look::look_from(&read_base(LOOK_FILE), &read_base(LAYOUT_FILE)) as i32);
     apply_dark_mode(&ui, Settings::decode(&read_base(SETTINGS_FILE)).dark_mode);
     // The phone's status bar and bottom buttons: light icons over dark colours.
@@ -464,7 +476,7 @@ pub fn run(base_dir: PathBuf, external_dir: Option<PathBuf>) -> Result<(), slint
     let home_work = HomeWork::decode(&read(HOME_FILE));
     show_home_work(&ui, &home_work, "");
     // Not set yet: ask for home and work as the app opens.
-    ui.set_ask_home(!home_work.is_set());
+    ui.set_ask_home(!home_work.is_set() && read(HOME_LATER_FILE).is_empty());
     let last = read(LAST_TRIP_FILE).trim().split_once('\t').map(|(f, t)| (f.to_string(), t.to_string()));
     if home_work.is_set() && last.as_ref().is_none_or(|(f, t)| home_work.matches(f, t)) {
         // Home and work open the way they go at this time of day.
@@ -561,6 +573,7 @@ pub fn run(base_dir: PathBuf, external_dir: Option<PathBuf>) -> Result<(), slint
         cache_stamp: None,
         loading: false,
         load_error: None,
+        background_busy: false,
         stops: None,
         route_maps: None,
         picked: None,
@@ -849,6 +862,15 @@ fn wire_home_work(ui: &AppWindow, app: &Shared) {
     });
     let weak = ui.as_weak();
     let a = app.clone();
+    ui.on_home_later({
+        let a = a.clone();
+        move || {
+            let dir = a.lock().unwrap().data_dir.clone();
+            if let Err(e) = std::fs::write(dir.join(HOME_LATER_FILE), "1") {
+                log::warn!("home later: {e}");
+            }
+        }
+    });
     ui.on_save_home(move || {
         let ui = weak.unwrap();
         ui.set_home_matches(strings(vec![]));
@@ -1146,6 +1168,16 @@ fn wire_plans(ui: &AppWindow, app: &Shared) {
 }
 
 /// A line's colour for the screen, from 0xAARRGGBB, and the text colour that reads on it.
+/// How soon something leaves, short enough for the narrow column beside it: "now", "7 min",
+/// and from an hour away "1h 05", so "583 min" never runs past its column.
+fn soon_text(mins: i32) -> String {
+    match mins {
+        m if m <= 0 => "now".into(),
+        m if m < 60 => format!("{m} min"),
+        m => format!("{}h {:02}", m / 60, m % 60),
+    }
+}
+
 fn line_tones(argb: u32) -> (slint::Color, slint::Color) {
     let c = slint::Color::from_argb_encoded(argb);
     let lum = 0.299 * c.red() as f32 + 0.587 * c.green() as f32 + 0.114 * c.blue() as f32;
@@ -1233,7 +1265,7 @@ fn wire_settings(ui: &AppWindow, app: &Shared) {
         ui.set_live_ready(live_on());
         show_server(&ui, "");
         ui.set_live_status(
-            if live_on() { "The key was removed from this phone. Live info still comes in.".to_string() } else { format!("The key was removed. {}", live_off_text(city())) }.into(),
+            if live_on() { "The key was removed from this phone. Live info now comes through the ATP server.".to_string() } else { format!("The key was removed. {}", live_off_text(city())) }.into(),
         );
         apply_live(&ui, &a);
     });
@@ -2058,7 +2090,7 @@ fn show_city(ui: &AppWindow, c: City) {
     // A key of your own only helps where the city's live feeds take one.
     ui.set_key_useful(c.has_live() && c.live_needs_key());
     ui.set_download_note(
-        format!("The download is {}, so use Wi-Fi. Updating by itself waits for Wi-Fi and a charged battery.", c.download_size()).into(),
+        format!("It's {}, so use Wi-Fi. Updating by itself waits for Wi-Fi and a charged battery.", c.download_size()).into(),
     );
 }
 
@@ -2671,14 +2703,18 @@ fn show_plan(
                 g.session.sort_plan(&mut rows, by);
                 g.session.planned_live()
             };
-            let trains = rows.iter().filter(|r| r.has_journey && r.first_of_train).count();
+            let firsts: Vec<&OptionView> = rows.iter().filter(|r| r.has_journey && r.first_of_train).collect();
+            let trains = firsts.len();
+            // "trains", "trams", "buses" or "ferries" when they're all one kind, else "trips".
+            let nouns: HashSet<&str> = firsts.iter().filter_map(|r| r.legs.iter().find(|l| l.kind != "walk").map(|l| vehicle_noun(l.kind))).collect();
+            let noun = if nouns.len() == 1 { *nouns.iter().next().unwrap() } else { "trip" };
             ui.set_result_note(
                 format!(
                     "{}{}, planned in {} ms for {} {}{}",
                     match trains {
                         0 => format!("{} option{}", rows.len(), if rows.len() == 1 { "" } else { "s" }),
-                        1 => "1 train".to_string(),
-                        n => format!("Next {n} trains"),
+                        1 => format!("1 {noun}"),
+                        n => format!("Next {n} {}", plural(noun)),
                     },
                     if arrive_by { format!(" arriving by {}", clock(time)) } else { String::new() },
                     started.elapsed().as_millis(),
@@ -4211,6 +4247,7 @@ fn refresh_saved_stops(g: &mut App) {
 /// Settings' home and work boxes and the line under them; `problem`, when not empty, takes
 /// the line's place and the boxes keep what was typed.
 fn show_home_work(ui: &AppWindow, hw: &HomeWork, problem: &str) {
+    ui.set_home_problem(problem.into());
     if problem.is_empty() {
         ui.set_home_text(hw.home.as_str().into());
         ui.set_work_text(hw.work.as_str().into());
@@ -4222,7 +4259,7 @@ fn show_home_work(ui: &AppWindow, hw: &HomeWork, problem: &str) {
     let note = if !problem.is_empty() {
         problem.to_string()
     } else if hw.is_set() {
-        "The widget, the home screen and the Home button on the Trip tab use these. They go the way back from the hour set below.".to_string()
+        "The widget, the home screen and the Home button where you plan a trip use these. They go the way back from the hour set below.".to_string()
     } else {
         "Pick the two stations or stops you travel between most. Any two work the same: where to change, walks and platforms come from the timetable.".to_string()
     };
@@ -4323,6 +4360,7 @@ fn apply_live(ui: &AppWindow, app: &Shared) {
 /// Rebuilds the option cards from the kept views, in place when the count is unchanged so
 /// the list doesn't jump.
 fn refresh_rows(ui: &AppWindow, app: &Shared) {
+    note_pill_room(ui);
     let (now_date, now) = local_now();
     let rows: Vec<OptionRow> = {
         let g = app.lock().unwrap();
@@ -4430,7 +4468,7 @@ fn show_nearby(ui: &AppWindow, app: &Shared) {
                     _ => (String::new(), LiveLevel::None),
                 };
                 NearbyDep {
-                    mins: if d.cancelled { "—".into() } else if m == 0 { "now".into() } else { format!("{m} min").into() },
+                    mins: if d.cancelled { "—".into() } else { soon_text(m).into() },
                     time: clock(d.at).into(),
                     line: d.line.as_str().into(),
                     tone,
@@ -4705,7 +4743,7 @@ fn crowd_words(l: &trainplanner_core::session::LegView) -> String {
 /// dims what's already behind you; `key` names it in `open` (the legs with stops opened).
 fn option_row(v: &OptionView, now: Option<i32>, open: &HashSet<(String, usize)>, key: &str, pinned: bool) -> OptionRow {
     let past = |t: i32| now.is_some_and(|n| t <= n);
-    OptionRow {
+    let mut row = OptionRow {
         depart_in: match now {
             Some(now) if v.has_journey => depart_in(v.depart_at, now).into(),
             _ => "".into(),
@@ -4781,7 +4819,70 @@ fn option_row(v: &OptionView, now: Option<i32>, open: &HashSet<(String, usize)>,
                 })
                 .collect::<Vec<_>>(),
         )),
+        pills: Default::default(),
+    };
+    let legs: Vec<LegRow> = row.legs.iter().collect();
+    let texts: Vec<String> = legs.iter().map(|l| if l.kind == "walk" { format!("Walk {}", l.mins) } else { l.line.to_string() }).collect();
+    let scale = PILL_SCALE.load(std::sync::atomic::Ordering::Relaxed) as f32 / 100.0;
+    let room = PILL_ROOM.load(std::sync::atomic::Ordering::Relaxed) as f32;
+    row.pills = ModelRc::new(VecModel::from(
+        pill_rows(&texts, scale, room)
+            .into_iter()
+            .map(|r| PillRow { cont: r.start > 0, legs: ModelRc::new(VecModel::from(legs[r].to_vec())) })
+            .collect::<Vec<_>>(),
+    ));
+    row
+}
+
+/// What a leg rides, by its kind: "train", "tram", "bus" or "ferry".
+fn vehicle_noun(kind: &str) -> &'static str {
+    match kind {
+        "tram" => "tram",
+        "bus" | "busroute" => "bus",
+        "ferry" => "ferry",
+        _ => "train",
     }
+}
+
+fn plural(noun: &str) -> String {
+    match noun {
+        "bus" => "buses".into(),
+        "ferry" => "ferries".into(),
+        n => format!("{n}s"),
+    }
+}
+
+/// Keeps the card width for `pill_rows`: the window less the card's margins and padding.
+fn note_pill_room(ui: &AppWindow) {
+    let w = ui.window().size().width as f32 / ui.window().scale_factor().max(0.5);
+    if w > 100.0 {
+        PILL_ROOM.store((w - 56.0).max(200.0) as u32, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
+/// About how wide a line pill is: its writing (bold, 12 px times the font size) and padding.
+fn pill_width(text: &str, scale: f32) -> f32 {
+    (text.chars().count() as f32 * 7.6 * scale + 16.0).min(160.0)
+}
+
+/// Splits an option's legs into rows of pills that fit `room` pixels across, each row as
+/// full as it'll go, with the "›" between pills counted.
+fn pill_rows(texts: &[String], scale: f32, room: f32) -> Vec<std::ops::Range<usize>> {
+    let mut rows = Vec::new();
+    let (mut start, mut used) = (0, 0.0);
+    for (i, t) in texts.iter().enumerate() {
+        let w = pill_width(t, scale) + if i > 0 { 4.0 + 8.0 * scale + 4.0 } else { 0.0 };
+        if i > start && used + w > room {
+            rows.push(start..i);
+            start = i;
+            used = 0.0;
+        }
+        used += w;
+    }
+    if start < texts.len() {
+        rows.push(start..texts.len());
+    }
+    rows
 }
 
 /// Progress callback: (message, fraction or -1 for unknown).
@@ -4923,8 +5024,23 @@ fn reload_if_saved(ui: &AppWindow, app: &Shared) {
 /// The timetable's line on the Settings tab and, when it's missing or out of date, the
 /// warning on the Trip tab.
 fn show_timetable(ui: &AppWindow, app: &Shared) {
+    let writing = update::is_writing();
     let (info, loading) = {
         let mut g = app.lock().unwrap();
+        // The background job downloading (the first timetable, or a new city's): say so where
+        // Update now is, and keep that from being tapped, rather than show nothing until it's
+        // done and then "already being updated".
+        let background = background_text();
+        if writing && ui.get_busy().is_empty() {
+            ui.set_busy(background.clone().into());
+            ui.set_progress(-1.0);
+            g.background_busy = true;
+        } else if !writing && g.background_busy {
+            g.background_busy = false;
+            if ui.get_busy() == background.as_str() {
+                ui.set_busy("".into());
+            }
+        }
         // The job writes the note just after the timetable, so read it again.
         if let Some(i) = update::read_info(&g.data_dir).filter(|i| g.timetable.is_some_and(|t| i.saved >= t.saved)) {
             g.timetable = Some(i);
@@ -4948,10 +5064,16 @@ fn show_timetable(ui: &AppWindow, app: &Shared) {
                 city().agency(),
                 freshness::describe(i, today.add_days(-((now - i.saved).max(0) / 86_400) as i32))
             ),
+            None if writing => format!("No {} timetable yet. It's downloading from {} now.", city().name(), city().agency()),
             None => format!("No {} timetable yet. Tap Update now to download it from {}.", city().name(), city().agency()),
         }
         .into(),
     );
+}
+
+/// The busy line while the background job downloads the timetable.
+fn background_text() -> String {
+    format!("Downloading {}'s timetable in the background…", city().name())
 }
 
 /// What to list under a station box: the last few stations while it's empty, otherwise
@@ -5140,4 +5262,33 @@ fn newest_zip(dir: &Path) -> Option<PathBuf> {
         .filter(|e| e.path().extension().is_some_and(|x| x.eq_ignore_ascii_case("zip")))
         .max_by_key(|e| e.metadata().and_then(|m| m.modified()).ok())
         .map(|e| e.path())
+}
+
+#[cfg(test)]
+mod pill_tests {
+    use super::{pill_rows, soon_text};
+
+    #[test]
+    fn a_long_trip_wraps_its_line_pills_rather_than_squeezing_them() {
+        let legs: Vec<String> =
+            ["Walk 4", "Ferry to Manly", "Walk 3", "Northern Beaches B-Line", "Walk 6"].iter().map(|s| s.to_string()).collect();
+        let rows = pill_rows(&legs, 1.0, 320.0);
+        assert!(rows.len() >= 2, "{rows:?}");
+        assert_eq!(rows.first().unwrap().start, 0);
+        assert_eq!(rows.last().unwrap().end, legs.len());
+        // Bigger writing needs more rows.
+        assert!(pill_rows(&legs, 1.4, 320.0).len() >= rows.len());
+        // Two short pills share a row.
+        assert_eq!(pill_rows(&["Walk 2".into(), "Sandringham".into()], 1.0, 320.0), vec![0..2]);
+        // One pill too wide for the row still gets a row of its own.
+        assert_eq!(pill_rows(&["A very long line name indeed".into()], 1.4, 100.0), vec![0..1]);
+    }
+
+    #[test]
+    fn how_soon_fits_its_column() {
+        assert_eq!(soon_text(0), "now");
+        assert_eq!(soon_text(7), "7 min");
+        assert_eq!(soon_text(65), "1h 05");
+        assert_eq!(soon_text(583), "9h 43");
+    }
 }

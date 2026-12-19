@@ -99,6 +99,10 @@ fn plan(c: City, a: &[String]) {
         }
     };
     println!("check: {} stops, {} trips, {} routes", feed.stops.len(), feed.trips.len(), feed.routes.len());
+    println!("check: trips by mode (train, tram, bus, ferry): {:?}", feed.mode_counts());
+    for r in feed.routes.iter().filter(|r| r.mode == trainplanner_core::gtfs::Mode::Bus).take(5) {
+        println!("check:   bus route {} {:?} {:?}", r.id, r.short_name, r.long_name);
+    }
     let mut s = Session::default();
     s.set_links(c.links());
     s.set_feed(std::sync::Arc::new(feed));

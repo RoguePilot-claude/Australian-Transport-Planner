@@ -1962,7 +1962,7 @@ mod city_tests {
         assert_eq!(rows[0].arrive, "08:32", "{rows:?}");
         let legs = &rows[0].legs;
         assert_eq!(legs.last().unwrap().kind, "ferry", "{legs:?}");
-        assert!(legs.last().unwrap().title.contains("Ferry DEV"), "{legs:?}");
+        assert!(legs.last().unwrap().title.contains("Ferry Devonport to Devonport"), "{legs:?}");
         assert!(legs.iter().any(|l| l.kind == "walk"), "{legs:?}");
         let _ = std::fs::remove_dir_all(&dir);
     }

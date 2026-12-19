@@ -681,4 +681,55 @@ mod big_text {
         }
         assert!(problems.is_empty(), "wider than the phone:\n{}", problems.join("\n"));
     }
+
+    /// A setting's choices open in the app's own list, which picks with one tap and sets the
+    /// setting; a long choice wraps rather than making the Settings card wider than the phone.
+    #[test]
+    fn a_setting_s_choices_open_in_a_list_that_fits_and_picks() {
+        i_slint_backend_testing::init_no_event_loop();
+        let app = AppWindow::new().unwrap();
+        app.window().set_size(slint::LogicalSize::new(WIDTH, 914.));
+        app.set_ready(true);
+        app.global::<Type>().set_scale(1.4);
+        app.show().unwrap();
+        let long = |n: i32| slint::SharedString::from(format!("{n} minutes slower than the fastest way there, or any other long words"));
+        app.set_cutoff_choices(Rc::new(VecModel::from(vec![long(10), long(20), long(30)])).into());
+        app.set_cutoff_index(0);
+        let tick = || {
+            for _ in 0..6 {
+                i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(50));
+                slint::platform::update_timers_and_animations();
+            }
+        };
+        for look in super::keyboard::looks() {
+            app.set_look(look);
+            app.set_tab(3);
+            tick();
+            for e in ElementQuery::from_root(&app).match_descendants().find_all() {
+                let (p, sz) = (e.absolute_position(), e.size());
+                if sz.width > 0. && sz.height > 0. && e.computed_opacity() > 0. {
+                    assert!(p.x + sz.width <= WIDTH + 0.5, "look {look}: {:?} {:?} reaches {}", e.type_name(), e.accessible_label(), p.x + sz.width);
+                }
+            }
+        }
+        let open = ElementQuery::from_root(&app)
+            .match_descendants()
+            .match_accessible_role(i_slint_backend_testing::AccessibleRole::Combobox)
+            .match_accessible_label("Show change options up to")
+            .find_first()
+            .expect("the setting");
+        open.invoke_accessible_default_action();
+        tick();
+        let choice = ElementQuery::from_root(&app)
+            .match_descendants()
+            .match_accessible_role(i_slint_backend_testing::AccessibleRole::Button)
+            .match_accessible_label(long(20).as_str())
+            .find_first()
+            .expect("the list of choices");
+        choice.invoke_accessible_default_action();
+        tick();
+        assert_eq!(app.get_cutoff_index(), 1);
+        assert!(ElementQuery::from_root(&app).match_descendants().match_accessible_role(i_slint_backend_testing::AccessibleRole::Button).match_accessible_label(long(30).as_str()).find_first().is_none(), "the list closes");
+    }
+
 }
