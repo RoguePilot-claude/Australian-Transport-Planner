@@ -392,10 +392,15 @@ and new planning ones under Trips. Each setting is described below.
 
 ### Bike and scooter routes
 
-- **The Bike chip** above Plan (or Settings > Trips > Plan by bike or scooter) plans by bike,
-  e-bike or e-scooter instead of the usual trips, offline on the city's street map (which
-  since December 2026 carries a bike layer; download it again in Settings > Map if the app
-  says it has none). Plan then lists:
+- **The Ride tab** plans by bike, e-bike or e-scooter, offline on the city's street map
+  (which since December 2026 carries a bike layer; download it again in Settings > Map if
+  the app says it has none). Plan stays public transport only. **Settings > Trips >
+  Sections** (also asked on first open) shows Plan and Ride, public transport only, or
+  bikes only. From and To on Ride can be a stop, an address (Search addresses under the
+  box puts the address itself in it), **Where I am**, or any spot tapped on the map, whose
+  card offers From here, To here and **Navigate here** (from where you are, planned and
+  with voice directions started at once). Planning trains, a spot or an address lists the
+  stops near it instead. Ride then lists:
   - riding all the way, three kinds: **Low stress** (off busy roads wherever another way
     exists, crossing them at traffic lights where it can), **Quieter** (bike paths and quiet
     streets first, a busier road for a while when it saves a lot) and **Fastest**; two that
@@ -408,7 +413,10 @@ and new planning ones under Trips. Each setting is described below.
   streets, busier roads, main roads, footpaths, walking it, how much is unpaved), and draws
   on the map coloured by that. Where riding isn't allowed (steps, footpaths where the state
   doesn't allow it, ways marked no bikes, against a one-way street) the route walks it, and
-  says so. Earlier and Later move a quarter of an hour. Bike trips aren't pinned yet.
+  says so. Earlier and Later move a quarter of an hour. From a stop, the train (or tram,
+  bus, ferry) from it is listed too. No option rides away from the start to catch a train
+  back past it. A ride and train trip pins its train part; a ride on its own is followed
+  with voice directions. A ride over the longest ride setting isn't listed.
 - **Voice directions** (on the Map tab, under a bike or scooter option): spoken turn by
   turn as you ride, with the screen off or the phone in a pocket on Android (a location
   service with its own notification and Stop button; music turns down while it speaks), and
