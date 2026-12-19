@@ -123,9 +123,14 @@ pub fn note(dir: &Path, map: Option<&Streets>, busy: &str) -> String {
     }
     match (map, age_days(dir)) {
         (Some(m), _) => format!(
-            "Walks are timed and drawn along the streets, from OpenStreetMap of {}. {}",
+            "Walks are timed and drawn along the streets, from OpenStreetMap of {}. {} {}",
             m.osm_date,
-            streets::CREDIT.trim_start_matches("Walking routes: ")
+            streets::CREDIT.trim_start_matches("Walking routes: "),
+            if m.bikes().is_some() {
+                trainplanner_core::bikes::CREDIT.replace("Bike routes: map data © OpenStreetMap contributors, ODbL; heights", "Bike routes too: heights")
+            } else {
+                "This map has no bike routes yet: Download gets the newer one.".to_string()
+            }
         ),
         (None, Some(_)) => "The walking map is saved but couldn't be read. Download it again.".to_string(),
         (None, None) => "No walking map yet: walks are straight-line guesses. It downloads with the timetable, or tap Download.".to_string(),

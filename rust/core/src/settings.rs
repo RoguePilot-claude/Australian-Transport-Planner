@@ -177,14 +177,33 @@ pub struct Settings {
     pub step_free: bool,
     /// Dark colours for the light looks (Settings > Look and icon).
     pub dark_mode: DarkMode,
+    /// Plan by bike: the Bike chip on the Trip tab gives bike routes, and bike and train
+    /// trips, in place of the usual trips (see [crate::bikeplan]).
+    pub bike: bool,
+    /// What you ride: a bike, an e-bike or an e-scooter (Settings > Trips).
+    pub vehicle: crate::bikes::Vehicle,
+    /// The longest ride in one trip, km (0 = no limit): for a battery's range. Counts hills
+    /// with a motor (see [crate::bikes::BikeRoute::range_m]).
+    pub max_ride_km: i32,
+    /// Keep bike routes off hills where another way isn't much longer (Settings > Trips).
+    pub avoid_hills: bool,
+    /// The kind of route ridden to and from stations in bike and train trips.
+    pub bike_profile: crate::bikes::Profile,
 }
+
+/// Choices for [Settings::max_ride_km].
+pub const MAX_RIDE_CHOICES: [i32; 9] = [0, 5, 8, 10, 15, 20, 25, 30, 40];
+
+/// The kinds of bike route in Settings > Trips, in the order listed, with their keys.
+pub const BIKE_PROFILE_KEYS: [(crate::bikes::Profile, &str); 3] =
+    [(crate::bikes::Profile::LowStress, "low_stress"), (crate::bikes::Profile::Quieter, "quieter"), (crate::bikes::Profile::Fastest, "fastest")];
 
 /// Hours [Settings::way_back_from] can take (0 = never).
 pub const WAY_BACK_CHOICES: [i32; 6] = [0, 11, 12, 13, 14, 15];
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { cutoff_minutes: 30, extra_change_minutes: 0, walk_percent: 100, live_auto: true, modes: Modes::All, auto_update: true, street_map: true, car_park_alerts: true, way_back_from: 0, app_update_check: true, line_style: LineStyle::default(), map_trains: true, map_trams: true, map_buses: true, map_ferries: true, use_server: true, get_off_minutes: 2, sort_by: SortBy::Soonest, saved_watch: crate::savedwatch::SavedWatch::Weekdays, step_free: false, dark_mode: DarkMode::Off }
+        Settings { cutoff_minutes: 30, extra_change_minutes: 0, walk_percent: 100, live_auto: true, modes: Modes::All, auto_update: true, street_map: true, car_park_alerts: true, way_back_from: 0, app_update_check: true, line_style: LineStyle::default(), map_trains: true, map_trams: true, map_buses: true, map_ferries: true, use_server: true, get_off_minutes: 2, sort_by: SortBy::Soonest, saved_watch: crate::savedwatch::SavedWatch::Weekdays, step_free: false, dark_mode: DarkMode::Off, bike: false, vehicle: crate::bikes::Vehicle::Bike, max_ride_km: 0, avoid_hills: false, bike_profile: crate::bikes::Profile::Quieter }
     }
 }
 
@@ -211,7 +230,7 @@ impl Settings {
 
     pub fn encode(&self) -> String {
         format!(
-            "cutoff_minutes={}\nextra_change_minutes={}\nwalk_percent={}\nlive_auto={}\nmodes={}\nauto_update={}\nstreet_map={}\ncar_park_alerts={}\nway_back_from={}\napp_update_check={}\nline_style={}\nmap_trains={}\nmap_trams={}\nmap_buses={}\nmap_ferries={}\nfeed_source={}\nget_off_minutes={}\nsort_by={}\nsaved_watch={}\nstep_free={}\ndark_mode={}\n",
+            "cutoff_minutes={}\nextra_change_minutes={}\nwalk_percent={}\nlive_auto={}\nmodes={}\nauto_update={}\nstreet_map={}\ncar_park_alerts={}\nway_back_from={}\napp_update_check={}\nline_style={}\nmap_trains={}\nmap_trams={}\nmap_buses={}\nmap_ferries={}\nfeed_source={}\nget_off_minutes={}\nsort_by={}\nsaved_watch={}\nstep_free={}\ndark_mode={}\nbike={}\nvehicle={}\nmax_ride_km={}\navoid_hills={}\nbike_profile={}\n",
             self.cutoff_minutes,
             self.extra_change_minutes,
             self.walk_percent,
@@ -232,7 +251,12 @@ impl Settings {
             self.sort_by.key(),
             self.saved_watch.key(),
             self.step_free,
-            self.dark_mode.key()
+            self.dark_mode.key(),
+            self.bike,
+            self.vehicle.key(),
+            self.max_ride_km,
+            self.avoid_hills,
+            BIKE_PROFILE_KEYS.iter().find(|(p, _)| *p == self.bike_profile).map_or("quieter", |(_, k)| k)
         )
     }
 
@@ -266,6 +290,19 @@ impl Settings {
                 ("map_ferries", _) if v == "true" || v == "false" => s.map_ferries = v == "true",
                 ("feed_source", _) if v == "server" || v == "own_key" => s.use_server = v == "server",
                 ("step_free", _) if v == "true" || v == "false" => s.step_free = v == "true",
+                ("bike", _) if v == "true" || v == "false" => s.bike = v == "true",
+                ("vehicle", _) => {
+                    if let Some(x) = crate::bikes::Vehicle::ALL.into_iter().find(|x| x.key() == v) {
+                        s.vehicle = x;
+                    }
+                }
+                ("max_ride_km", Some(n)) if MAX_RIDE_CHOICES.contains(&n) => s.max_ride_km = n,
+                ("avoid_hills", _) if v == "true" || v == "false" => s.avoid_hills = v == "true",
+                ("bike_profile", _) => {
+                    if let Some((p, _)) = BIKE_PROFILE_KEYS.iter().find(|(_, k)| *k == v) {
+                        s.bike_profile = *p;
+                    }
+                }
                 ("get_off_minutes", Some(n)) if GET_OFF_CHOICES.contains(&n) => s.get_off_minutes = n,
                 ("saved_watch", _) => {
                     if let Some(w) = crate::savedwatch::SavedWatch::from_key(v) {
@@ -353,6 +390,11 @@ mod tests {
             saved_watch: crate::savedwatch::SavedWatch::Evenings,
             step_free: true,
             dark_mode: DarkMode::FollowPhone,
+            bike: true,
+            vehicle: crate::bikes::Vehicle::EScooter,
+            max_ride_km: 20,
+            avoid_hills: true,
+            bike_profile: crate::bikes::Profile::LowStress,
         };
         assert_eq!(Settings::decode(&s.encode()), s);
         assert!(!s.way_back_at(11 * 3600 + 59 * 60) && s.way_back_at(12 * 3600) && s.way_back_at(23 * 3600));

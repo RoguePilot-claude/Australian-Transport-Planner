@@ -361,6 +361,53 @@ and new planning ones under Trips. Each setting is described below.
   that way). Kerbs, lifts inside stations and gaps at the platform aren't in the data: check
   before you go.
 
+### Bike and scooter routes
+
+- **The Bike chip** above Plan (or Settings > Trips > Plan by bike or scooter) plans by bike,
+  e-bike or e-scooter instead of the usual trips, offline on the city's street map (which
+  since December 2026 carries a bike layer; download it again in Settings > Map if the app
+  says it has none). Plan then lists:
+  - riding all the way, three kinds: **Low stress** (off busy roads wherever another way
+    exists, crossing them at traffic lights where it can), **Quieter** (bike paths and quiet
+    streets first, a busier road for a while when it saves a lot) and **Fastest**; two that
+    find the same way show once;
+  - **Ride to a station and park**, then whatever's quickest from there (two stations);
+  - **Bike (or Scooter) on board**: ride to a station, take it on the trains (or ferries, or
+    light rail) the city allows, and ride from where you get off (two ways), with the
+    city's rules in a line.
+  Each ride says how long, how far, how much climbing, what it rides on (bike paths, quiet
+  streets, busier roads, main roads, footpaths, walking it, how much is unpaved), and draws
+  on the map coloured by that. Where riding isn't allowed (steps, footpaths where the state
+  doesn't allow it, ways marked no bikes, against a one-way street) the route walks it, and
+  says so. Earlier and Later move a quarter of an hour. Bike trips aren't pinned yet.
+- **Settings > Trips**: **What you ride** (Bike, E-bike, E-scooter), **Longest ride in one
+  trip** (no limit, or 5 to 40 km: with a motor each metre climbed counts as about 18 m of
+  range; routes over it are listed saying so, and bike and train trips keep the riding in
+  both ends within it), **Hills on bike routes** (any way, or avoid them) and **Riding to
+  and from stations** (Low stress, Quieter or Fastest).
+- **Rules followed** (December 2026). Riding on footpaths: allowed for adults in Queensland,
+  SA, WA, Tasmania and the ACT, not in Victoria, NSW or New Zealand. Bikes on board:
+  Melbourne and Adelaide trains (Adelaide asks a peak concession fare for the bike on
+  weekdays before 9 and 3 to 6 pm); Sydney trains, Metro, ferries and light rail; Brisbane
+  trains and ferries (not the G:link); Perth trains (not the peak direction in weekday
+  peaks, so ATP leaves the whole peak out) and ferries; Canberra light rail; Auckland trains
+  and ferries; Hobart's weren't found, so only parking there. E-scooters: Victoria roads up
+  to 60 km/h and paths, not footpaths, trains yes (factory made); Queensland footpaths at 12
+  km/h and local roads, trains and CityCats; WA footpaths at 10, local roads, trains and
+  ferries; SA footpaths and shared paths at 10, local roads, no public transport; Tasmania
+  and the ACT footpaths at 15, local roads, Canberra light rail; NSW private scooters only
+  on private property, so none in Sydney. The map doesn't hold road speed limits, so "local
+  roads up to 50 km/h" is taken as the quiet streets. Check signs and current rules.
+- **How the bike layer is made** (`rust/streets`, monthly with the walking map): for each
+  stretch, what it is to ride (bike path, footpath, road, walk, steps), how busy (a level of
+  traffic stress, 1 to 4, from the speed limit, lanes, painted bike lanes and separated
+  tracks; roads on signed bike routes count a step calmer), one-way for bikes, and rough;
+  for each junction its height (Copernicus DEM GLO-30) and traffic lights. Roads with no
+  footpath and bike paths closed to walkers join the map for bikes only; walks never use
+  them. Melbourne's map went from about 9 to 10.8 MB with it.
+
+
+
 ### Map
 
 Drag to move and pinch (or double-tap) to zoom, or use the +, − and Trip buttons (Trip fits the whole trip in). **Train** centres on the
@@ -606,3 +653,7 @@ Timetable data: Transport Victoria, Creative Commons Attribution 4.0.
 Walking maps: map data © OpenStreetMap contributors, under the Open Database Licence (ODbL)
 1.0. The street map files on the `streets` release are made from it and are offered under
 the ODbL too; the app credits OpenStreetMap in Settings > Map.
+
+Heights for bike routes: made from the Copernicus DEM GLO-30, © DLR e.V. 2010-2014 and ©
+Airbus Defence and Space GmbH 2014-2018, provided under COPERNICUS by the European Union and
+ESA; free to use, commercially too, with this credit.

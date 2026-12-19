@@ -92,6 +92,73 @@ pub fn footpaths_allowed(city: City) -> bool {
     matches!(city, City::Brisbane | City::Adelaide | City::Perth | City::Hobart | City::Canberra)
 }
 
+/// What a full-size bike may ride on in `city`, from each operator's own rules (December
+/// 2026): trains everywhere they run but Hobart (whose rules weren't found, so its trips
+/// park the bike), Sydney's and Canberra's light rail, and ferries where allowed. Not
+/// trams in Melbourne or Brisbane's G:link, and not buses (folding bikes aside).
+///
+/// E-scooters (factory made, switched off): Melbourne's trains, Brisbane's trains and ferries,
+/// Perth's trains and ferries, Canberra's light rail; not Adelaide's or Hobart's services,
+/// and Auckland's rules weren't checked, so none there.
+pub fn on_board_modes(city: City, vehicle: Vehicle) -> &'static [crate::gtfs::Mode] {
+    use crate::gtfs::Mode::*;
+    if vehicle == Vehicle::EScooter {
+        return match city {
+            City::Melbourne => &[Train],
+            City::Brisbane | City::Perth => &[Train, Ferry],
+            City::Canberra => &[Tram],
+            _ => &[],
+        };
+    }
+    match city {
+        City::Melbourne | City::Adelaide => &[Train],
+        City::Sydney => &[Train, Tram, Ferry],
+        City::Brisbane | City::Perth | City::Auckland => &[Train, Ferry],
+        City::Canberra => &[Tram],
+        City::Hobart => &[],
+    }
+}
+
+/// Whether a bike may board `mode` at `secs` after midnight on `date` in `city`. Perth has no
+/// bikes on trains going the busy way in the weekday peaks (7 to 9 am towards the city, 4:30
+/// to 6:30 pm away from it); not knowing the way here, the whole peak is left out.
+pub fn on_board_at(city: City, vehicle: Vehicle, mode: crate::gtfs::Mode, date: crate::Date, secs: crate::Seconds) -> bool {
+    if !on_board_modes(city, vehicle).contains(&mode) {
+        return false;
+    }
+    let weekday = date.weekday() < 5;
+    let t = secs.rem_euclid(86_400);
+    if city == City::Perth && mode == crate::gtfs::Mode::Train && weekday {
+        let am = (7 * 3600..9 * 3600).contains(&t);
+        let pm = (16 * 3600 + 1800..18 * 3600 + 1800).contains(&t);
+        return !(am || pm);
+    }
+    true
+}
+
+/// What to know before taking the bike on board in `city`, in a line.
+pub fn on_board_note(city: City, vehicle: Vehicle) -> &'static str {
+    if vehicle == Vehicle::EScooter {
+        return match city {
+            City::Melbourne => "Factory-made e-scooters go on trains switched off, not trams or buses. Converted ones are banned.",
+            City::Brisbane => "E-scooters go on trains and CityCat ferries, not buses or the G:link.",
+            City::Perth => "E-scooters go on trains and ferries, with the same peak rules as bikes.",
+            City::Canberra => "Light rail takes e-scooters up to 25 kg.",
+            _ => "",
+        };
+    }
+    match city {
+        City::Melbourne => "Bikes go on trains, not trams or buses. Keep clear of busy carriages in the peak.",
+        City::Sydney => "Bikes ride free on trains, Metro, ferries and light rail, not buses. Best outside the peak.",
+        City::Brisbane => "Board the first or last carriage, two bikes at most each. Not on buses or the G:link.",
+        City::Adelaide => "Bikes go on trains only, in the wheelchair space. Weekdays before 9 am and 3 to 6 pm the bike needs a peak concession fare.",
+        City::Perth => "No bikes on trains the busy way in the weekday peaks, nor into Perth, Perth Underground or Elizabeth Quay then. Not on buses.",
+        City::Canberra => "Light rail has four bike racks a vehicle, through the middle doors.",
+        City::Auckland => "Bikes ride free on trains and ferries, not buses.",
+        City::Hobart => "",
+    }
+}
+
 /// The bike layer of a street map: one byte per edge, and per node its height (decimetres;
 /// empty when the map was made without heights) and flags.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -223,19 +290,112 @@ impl Profile {
     }
 }
 
-/// Who's riding, and how.
-#[derive(Clone, Copy, Debug, PartialEq, Default)]
+/// What you ride.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Hash)]
+pub enum Vehicle {
+    #[default]
+    Bike,
+    EBike,
+    EScooter,
+}
+
+impl Vehicle {
+    pub const ALL: [Vehicle; 3] = [Vehicle::Bike, Vehicle::EBike, Vehicle::EScooter];
+
+    pub fn key(self) -> &'static str {
+        match self {
+            Vehicle::Bike => "bike",
+            Vehicle::EBike => "ebike",
+            Vehicle::EScooter => "escooter",
+        }
+    }
+
+    pub fn noun(self) -> &'static str {
+        match self {
+            Vehicle::EScooter => "Scooter",
+            _ => "Bike",
+        }
+    }
+
+    /// Whether a motor helps, so hills use up the battery's range.
+    pub fn motor(self) -> bool {
+        self != Vehicle::Bike
+    }
+}
+
+/// Whether a private e-scooter may be ridden in public in `city`'s state. Not in New South
+/// Wales, where they're kept to private property (hire scooters in trial areas aside).
+pub fn scooters_allowed(city: City) -> bool {
+    city != City::Sydney
+}
+
+/// Who's riding, and how: the kind of route, and what the state's rules let them ride on and
+/// how fast.
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Rider {
     pub profile: Profile,
-    pub ebike: bool,
+    pub vehicle: Vehicle,
     pub avoid_hills: bool,
-    /// Whether riding on footpaths is allowed ([footpaths_allowed]).
+    /// Whether riding on footpaths is allowed ([footpaths_allowed], or the e-scooter rules).
     pub footpaths: bool,
+    /// Riding speeds on the flat, metres a second: on roads, on bike paths, on footpaths.
+    pub road_m_s: f64,
+    pub path_m_s: f64,
+    pub footpath_m_s: f64,
+    /// The busiest road it may ride on (1 to 4); busier ones are walked.
+    pub road_max_stress: u8,
+}
+
+impl Default for Rider {
+    fn default() -> Self {
+        Rider {
+            profile: Profile::default(),
+            vehicle: Vehicle::Bike,
+            avoid_hills: false,
+            footpaths: false,
+            road_m_s: RIDE_M_PER_S,
+            path_m_s: RIDE_M_PER_S,
+            footpath_m_s: FOOTPATH_M_PER_S,
+            road_max_stress: 4,
+        }
+    }
 }
 
 impl Rider {
-    pub fn for_city(city: City, profile: Profile, ebike: bool, avoid_hills: bool) -> Rider {
-        Rider { profile, ebike, avoid_hills, footpaths: footpaths_allowed(city) }
+    /// The rider in `city`. E-scooters follow each state's rules (December 2026, from WestCycle's
+    /// state by state table and the NRMA): Victoria not on footpaths, roads up to 60 km/h, 20
+    /// km/h; Queensland footpaths at 12 km/h, local roads up to 50 km/h; Western Australia
+    /// footpaths at 10, roads up to 50; South Australia footpaths and shared paths at 10, roads
+    /// up to 50; Tasmania and the ACT footpaths at 15, roads up to 50 (the ACT only where
+    /// there's no path, so roads count as busier there). A road's speed isn't on the map, so
+    /// "up to 50" is taken as the quiet streets (stress 1 and 2) and "up to 60" as not the
+    /// main roads (stress up to 3); the rest is walked. Auckland's rules weren't checked: as
+    /// Queensland's.
+    pub fn for_city(city: City, profile: Profile, vehicle: Vehicle, avoid_hills: bool) -> Rider {
+        let base = Rider { profile, vehicle, avoid_hills, footpaths: footpaths_allowed(city), ..Default::default() };
+        match vehicle {
+            Vehicle::Bike => base,
+            Vehicle::EBike => Rider { road_m_s: EBIKE_M_PER_S, path_m_s: EBIKE_M_PER_S, ..base },
+            Vehicle::EScooter => {
+                let kmh = |k: f64| k / 3.6;
+                let (footpath, path, road, max) = match city {
+                    City::Melbourne => (None, 18.0, 18.0, 3),
+                    City::Sydney => (None, 10.0, 18.0, 2),
+                    City::Brisbane | City::Auckland => (Some(12.0), 22.0, 22.0, 2),
+                    City::Perth => (Some(10.0), 22.0, 22.0, 2),
+                    City::Adelaide => (Some(10.0), 10.0, 22.0, 2),
+                    City::Hobart | City::Canberra => (Some(15.0), 22.0, 22.0, 2),
+                };
+                Rider {
+                    footpaths: footpath.is_some(),
+                    footpath_m_s: kmh(footpath.unwrap_or(10.0)),
+                    path_m_s: kmh(path),
+                    road_m_s: kmh(road),
+                    road_max_stress: max,
+                    ..base
+                }
+            }
+        }
     }
 }
 
@@ -296,6 +456,8 @@ pub struct BikeRoute {
     pub descent_m: Option<f64>,
     /// Metres on each [Part], in [Part::ALL]'s order.
     pub by_part: [f64; 6],
+    /// Metres unpaved (gravel, dirt, grass), whatever the part.
+    pub unpaved_m: f64,
     /// The way, a piece per stretch of one [Part].
     pub pieces: Vec<(Part, Vec<LatLon>)>,
 }
@@ -317,6 +479,19 @@ impl BikeRoute {
         } else {
             ((m / WALK_M_PER_S / 60.0).ceil() as i32).max(1)
         }
+    }
+
+    /// Metres ridden (not walked).
+    pub fn ridden_m(&self) -> f64 {
+        self.metres - self.metres_on(Part::Walk)
+    }
+
+    /// How much of a battery's range the ride takes, as metres on the flat: the metres
+    /// ridden, and with a motor each metre climbed as about 18 more (lifting rider and machine
+    /// 10 m takes about what 180 m on the flat does). Without a motor, just the metres ridden.
+    pub fn range_m(&self) -> f64 {
+        let climb = if self.rider.vehicle.motor() { self.climb_m.unwrap_or(0.0) * 18.0 } else { 0.0 };
+        self.ridden_m() + climb
     }
 
     /// The share of the way off busy roads (bike paths, quiet streets, footpaths, walking).
@@ -352,10 +527,12 @@ impl BikeRoute {
                 Part::BusyRoad => "busier roads",
                 Part::MainRoad => "main roads",
                 Part::Footpath => "footpaths",
-                Part::Walk => "walk the bike",
+                Part::Walk => if self.rider.vehicle == Vehicle::EScooter { "walk the scooter" } else { "walk the bike" },
             };
-            let len = if m >= 950.0 { format!("{:.1} km", m / 1000.0) } else { format!("{:.0} m", (m / 10.0).round() * 10.0) };
-            out.push(format!("{name} {len}"));
+            out.push(format!("{name} {}", length(m)));
+        }
+        if self.unpaved_m >= 50.0 {
+            out.push(format!("{} of it unpaved", length(self.unpaved_m)));
         }
         let mut s = out.join(", ");
         if let Some(c) = s.get(..1) {
@@ -387,6 +564,15 @@ impl BikeRoute {
             }
         }
         out
+    }
+}
+
+/// "1.2 km" or "300 m".
+fn length(m: f64) -> String {
+    if m >= 950.0 {
+        format!("{:.1} km", m / 1000.0)
+    } else {
+        format!("{:.0} m", (m / 10.0).round() * 10.0)
     }
 }
 
@@ -446,6 +632,7 @@ impl<'a> BikeMap<'a> {
         match kind_of(b) {
             KIND_PATH => Part::Path,
             KIND_FOOTPATH if rider.footpaths => Part::Footpath,
+            KIND_ROAD if stress_of(b) > rider.road_max_stress => Part::Walk,
             KIND_ROAD => match stress_of(b) {
                 1 | 2 => Part::QuietStreet,
                 3 => Part::BusyRoad,
@@ -475,15 +662,21 @@ impl<'a> BikeMap<'a> {
             let base = if kind_of(b) == KIND_STEPS { STEPS_M_PER_S } else { WALK_M_PER_S };
             base / (1.0 + 6.0 * grade.max(0.0))
         } else {
-            let mut base = if rider.ebike { EBIKE_M_PER_S } else { RIDE_M_PER_S };
-            if part == Part::Footpath {
-                base = base.min(FOOTPATH_M_PER_S);
-            }
+            let mut base = match part {
+                Part::Path => rider.path_m_s,
+                Part::Footpath => rider.footpath_m_s.min(rider.road_m_s),
+                _ => rider.road_m_s,
+            };
             if b & ROUGH != 0 {
-                base *= 0.75;
+                base *= if rider.vehicle == Vehicle::EScooter { 0.5 } else { 0.75 };
             }
             if grade > 0.0 {
-                base / (1.0 + if rider.ebike { 4.0 } else { 14.0 } * grade)
+                let slow = match rider.vehicle {
+                    Vehicle::Bike => 14.0,
+                    Vehicle::EBike => 4.0,
+                    Vehicle::EScooter => 3.0,
+                };
+                base / (1.0 + slow * grade)
             } else {
                 (base * (1.0 + (-grade * 5.0).min(0.35))).min(MAX_M_PER_S)
             }
@@ -526,9 +719,15 @@ impl<'a> BikeMap<'a> {
         }
     }
 
-    /// Where a place meets the bike map: the nearest street or path a bike can use.
+    /// Where a place meets the bike map: the nearest street or path that isn't a main road
+    /// or only for bikes (a stop beside a highway is reached from its footpath or side
+    /// street), else the nearest of any kind.
     pub fn snap(&self, p: LatLon) -> Option<Snap> {
-        self.s.snap_any(p, SNAP_M, |_| true)
+        let calm = |e: u32| {
+            let b = self.info.edge[e as usize];
+            self.s.flags[e as usize] & NO_FOOT == 0 && !(kind_of(b) == KIND_ROAD && stress_of(b) >= 4)
+        };
+        self.s.snap_any(p, 80.0, calm).or_else(|| self.s.snap_any(p, SNAP_M, |_| true))
     }
 
     /// The route from `a` to `b` for `rider`, or None when either is off the map or there's
@@ -768,6 +967,8 @@ impl<'m, 'a> Search<'m, 'a> {
         let mut pieces: Vec<(Part, Vec<LatLon>)> = Vec::new();
         let mut by_part = [0.0f64; 6];
         let mut metres = 0.0;
+        let rough = |e: u32| m.info.edge[e as usize] & ROUGH != 0;
+        let mut unpaved_m = 0.0;
         let mut add = |part: Part, pts: Vec<LatLon>, dm: f64, pieces: &mut Vec<(Part, Vec<LatLon>)>| {
             by_part[part.index()] += dm / 10.0;
             metres += dm / 10.0;
@@ -786,6 +987,9 @@ impl<'m, 'a> Search<'m, 'a> {
             let forward = sb.along_dm >= sa.along_dm;
             let part = m.part(sa.edge, forward, &self.rider);
             let dm = (sb.along_dm as f64 - sa.along_dm as f64).abs();
+            if rough(sa.edge) {
+                unpaved_m += dm / 10.0;
+            }
             add(part, vec![start, sa.position()], 0.0, &mut pieces);
             add(part, s.edge_part(sa.edge, sa.along_dm, sb.along_dm), dm, &mut pieces);
         } else {
@@ -806,18 +1010,29 @@ impl<'m, 'a> Search<'m, 'a> {
             let forward0 = first_to > sa.along_dm;
             let part0 = m.part(sa.edge, forward0, &self.rider);
             add(part0, vec![start, sa.position()], 0.0, &mut pieces);
-            add(part0, s.edge_part(sa.edge, sa.along_dm, first_to), (first_to as f64 - sa.along_dm as f64).abs(), &mut pieces);
+            let dm0 = (first_to as f64 - sa.along_dm as f64).abs();
+            if rough(sa.edge) {
+                unpaved_m += dm0 / 10.0;
+            }
+            add(part0, s.edge_part(sa.edge, sa.along_dm, first_to), dm0, &mut pieces);
             heights.extend(m.height(v));
             for &(pe, reached) in chain.iter().rev() {
                 let len = s.len_dm[pe as usize];
                 let forward = s.eb[pe as usize] == reached;
                 let (a, b) = if forward { (0, len) } else { (len, 0) };
+                if rough(pe) {
+                    unpaved_m += len as f64 / 10.0;
+                }
                 add(m.part(pe, forward, &self.rider), s.edge_part(pe, a, b), len as f64, &mut pieces);
                 heights.extend(m.height(reached));
             }
             let from_end = if how == 0 { 0 } else { s.len_dm[e as usize] };
             let forward = how == 0;
-            add(m.part(e, forward, &self.rider), s.edge_part(e, from_end, sb.along_dm), (sb.along_dm as f64 - from_end as f64).abs(), &mut pieces);
+            let dm1 = (sb.along_dm as f64 - from_end as f64).abs();
+            if rough(e) {
+                unpaved_m += dm1 / 10.0;
+            }
+            add(m.part(e, forward, &self.rider), s.edge_part(e, from_end, sb.along_dm), dm1, &mut pieces);
         }
         if let Some((_, v)) = pieces.last_mut() {
             v.push(sb.position());
@@ -840,7 +1055,7 @@ impl<'m, 'a> Search<'m, 'a> {
         } else {
             (None, None)
         };
-        Some(BikeRoute { rider: self.rider, metres, seconds: secs, climb_m, descent_m, by_part, pieces })
+        Some(BikeRoute { rider: self.rider, metres, seconds: secs, climb_m, descent_m, by_part, unpaved_m, pieces })
     }
 }
 
@@ -937,7 +1152,8 @@ mod tests {
         // still comes back.
         let avoid = m.route(a, b, Rider { profile: Profile::Fastest, avoid_hills: true, ..Default::default() }, 10_000.0).unwrap();
         assert!(avoid.metres >= plain.metres - 1.0);
-        let ebike = m.route(a, b, Rider { profile: Profile::Fastest, ebike: true, ..Default::default() }, 10_000.0).unwrap();
+        let ebike = m.route(a, b, Rider::for_city(City::Melbourne, Profile::Fastest, Vehicle::EBike, false), 10_000.0).unwrap();
+        assert!(ebike.range_m() > ebike.ridden_m() + 300.0, "the climb counts against range");
         assert!(ebike.seconds < plain.seconds);
     }
 
@@ -950,13 +1166,24 @@ mod tests {
         }
         s.set_bikes(info);
         let m = BikeMap::new(&s).unwrap();
-        let vic = Rider::for_city(City::Melbourne, Profile::Quieter, false, false);
-        let qld = Rider::for_city(City::Brisbane, Profile::Quieter, false, false);
+        let vic = Rider::for_city(City::Melbourne, Profile::Quieter, Vehicle::Bike, false);
+        let qld = Rider::for_city(City::Brisbane, Profile::Quieter, Vehicle::Bike, false);
         let a = m.route(at(&s, 5), at(&s, 9), vic, 10_000.0).unwrap();
         let b = m.route(at(&s, 5), at(&s, 9), qld, 10_000.0).unwrap();
         assert!(a.metres_on(Part::Walk) > 300.0);
         assert!(b.metres_on(Part::Footpath) > 300.0);
         assert!(b.seconds < a.seconds);
+    }
+
+    #[test]
+    fn scooters_keep_off_roads_the_state_doesnt_allow() {
+        let s = grid(false);
+        let m = BikeMap::new(&s).unwrap();
+        // Along the bottom row, the main road: a scooter in Perth walks it or goes round.
+        let r = m.route(at(&s, 0), at(&s, 4), Rider::for_city(City::Perth, Profile::Fastest, Vehicle::EScooter, false), 10_000.0).unwrap();
+        assert!(r.metres_on(Part::MainRoad) < 1.0, "{:?}", r.by_part);
+        assert!(r.metres_on(Part::Walk) < 1.0, "it goes round on the quiet streets: {:?}", r.by_part);
+        assert!(r.parts_text().to_lowercase().contains("quiet streets"));
     }
 
     #[test]

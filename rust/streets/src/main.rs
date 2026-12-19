@@ -407,6 +407,16 @@ fn bike_byte(tags: &HashMap<&str, &str>, walkable: bool) -> u8 {
     bikes::edge_byte(stress, bikes::KIND_ROAD, rough, oneway)
 }
 
+/// A road on a signed bike route: one step calmer, but a main road (stress 4) stays one.
+fn calmer(b: u8) -> u8 {
+    let st = bikes::stress_of(b);
+    if bikes::kind_of(b) == bikes::KIND_ROAD && (2..=3).contains(&st) {
+        (b & !bikes::STRESS_MASK) | (st - 2)
+    } else {
+        b
+    }
+}
+
 trait PipeSpeed {
     fn pipe_speed(self) -> Option<f64>;
 }
@@ -454,6 +464,23 @@ type NodeOf<'a> = dyn FnMut(i64, (i32, i32), &mut Vec<(i32, i32)>) -> u32 + 'a;
 
 /// Reads the walkable (and rideable) ways and makes junctions and edges, with the bike layer.
 fn read(path: &str, dem: Option<&Dem>) -> Result<Graph, String> {
+    // Pass 0: ways on signed bike routes (route=bicycle relations), which count as a step
+    // calmer: councils sign them along quieter streets.
+    let mut signed: std::collections::HashSet<i64> = std::collections::HashSet::new();
+    ElementReader::from_path(path)
+        .map_err(|e| e.to_string())?
+        .for_each(|el| {
+            if let Element::Relation(r) = el {
+                if r.tags().any(|(k, v)| k == "route" && (v == "bicycle" || v == "mtb")) {
+                    for m in r.members() {
+                        if m.member_type == osmpbf::RelMemberType::Way {
+                            signed.insert(m.member_id);
+                        }
+                    }
+                }
+            }
+        })
+        .map_err(|e| e.to_string())?;
     // Pass 1: walkable and rideable ways.
     let mut ways: Vec<Way> = Vec::new();
     let mut used: HashMap<i64, u16> = HashMap::new();
@@ -464,7 +491,10 @@ fn read(path: &str, dem: Option<&Dem>) -> Result<Graph, String> {
                 let tags: HashMap<&str, &str> = w.tags().collect();
                 let walk = walk_flags(&tags);
                 if let Some(flags) = walk.or_else(|| bike_only_flags(&tags)) {
-                    let bike = bike_byte(&tags, walk.is_some());
+                    let mut bike = bike_byte(&tags, walk.is_some());
+                    if signed.contains(&w.id()) {
+                        bike = calmer(bike);
+                    }
                     let ground = !off_ground(&tags);
                     let refs: Vec<i64> = w.refs().collect();
                     if refs.len() >= 2 {
@@ -906,6 +936,9 @@ mod tests {
         assert_eq!(b(&[("highway", "residential"), ("oneway", "yes"), ("oneway:bicycle", "no")]) & (bikes::ONLY_FORWARD | bikes::ONLY_BACKWARD), 0);
         assert_ne!(b(&[("highway", "residential"), ("junction", "roundabout")]) & bikes::ONLY_FORWARD, 0);
         assert_ne!(b(&[("highway", "cycleway"), ("surface", "gravel")]) & bikes::ROUGH, 0);
+        // A signed bike route along a residential street is calmer; a main road isn't.
+        assert_eq!(bikes::stress_of(calmer(b(&[("highway", "residential")]))), 1);
+        assert_eq!(bikes::stress_of(calmer(b(&[("highway", "primary"), ("lanes", "4")]))), 4);
         // On the map for bikes only.
         assert_eq!(bike_only_flags(&t(&[("highway", "cycleway"), ("foot", "no")])), Some(streets::NO_FOOT));
         assert_eq!(bike_only_flags(&t(&[("highway", "trunk")])), Some(streets::NO_FOOT | streets::ROAD));

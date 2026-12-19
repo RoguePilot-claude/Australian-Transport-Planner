@@ -37,7 +37,7 @@ use trainplanner_core::look::LOOKS;
 use trainplanner_core::names::StopRef;
 use trainplanner_core::recent;
 use trainplanner_core::savedwatch::SavedWatch;
-use trainplanner_core::settings::{DarkMode, Modes, Settings, SortBy, CUTOFF_CHOICES, EXTRA_CHANGE_CHOICES, GET_OFF_CHOICES, WALK_CHOICES, WAY_BACK_CHOICES};
+use trainplanner_core::settings::{DarkMode, Modes, Settings, SortBy, BIKE_PROFILE_KEYS, CUTOFF_CHOICES, MAX_RIDE_CHOICES, EXTRA_CHANGE_CHOICES, GET_OFF_CHOICES, WALK_CHOICES, WAY_BACK_CHOICES};
 use trainplanner_core::motion::Motion;
 use trainplanner_core::session::{OptionView, Session, TrainInfo};
 use trainplanner_core::{clock, entered_time, parse_clock, time_entry, Date as Day, Feed};
@@ -1470,6 +1470,12 @@ fn wire_settings_choices(ui: &AppWindow, app: &Shared) {
                 30 => s.step_free = index == 1,
                 // Dark mode: Settings > Look and icon.
                 31 => s.dark_mode = DarkMode::CHOICES.get(index.max(0) as usize).copied().unwrap_or_default(),
+                // By bike: the Bike chip on the Trip tab, and the bike choices in Settings > Trips.
+                32 => s.bike = index == 1,
+                33 => s.vehicle = trainplanner_core::bikes::Vehicle::ALL.get(index.max(0) as usize).copied().unwrap_or_default(),
+                36 => s.max_ride_km = MAX_RIDE_CHOICES.get(index.max(0) as usize).copied().unwrap_or(0),
+                34 => s.avoid_hills = index == 1,
+                35 => s.bike_profile = BIKE_PROFILE_KEYS.get(index.max(0) as usize).map(|k| k.0).unwrap_or_default(),
                 6 => s.auto_update = index == 0,
                 _ => {
                     log::warn!("unknown setting {which}");
@@ -1510,6 +1516,9 @@ fn wire_settings_choices(ui: &AppWindow, app: &Shared) {
         }
         if which == 9 {
             show_home(&ui, &a);
+        }
+        if (32..=36).contains(&which) && !a.lock().unwrap().views.is_empty() {
+            plan(&ui, &a);
         }
         if which == 30 {
             // Plan again with the new choice, if there's a plan on screen.
@@ -2323,6 +2332,14 @@ fn show_settings(ui: &AppWindow, s: &Settings) {
     ui.set_saved_watch_index(SavedWatch::CHOICES.iter().position(|&w| w == s.saved_watch).unwrap_or(0) as i32);
     ui.set_step_free(s.step_free);
     ui.set_step_free_index(if s.step_free { 1 } else { 0 });
+    ui.set_bike(s.bike);
+    ui.set_bike_index(if s.bike { 1 } else { 0 });
+    ui.set_vehicle_index(trainplanner_core::bikes::Vehicle::ALL.iter().position(|&v| v == s.vehicle).unwrap_or(0) as i32);
+    ui.set_bike_chip(if s.vehicle == trainplanner_core::bikes::Vehicle::EScooter { "Scooter" } else { "Bike" }.into());
+    ui.set_max_ride_choices(strings(MAX_RIDE_CHOICES.iter().map(|&k| if k == 0 { "No limit".to_string() } else { format!("{k} km (hills count against it with a motor)") }).collect()));
+    ui.set_max_ride_index(MAX_RIDE_CHOICES.iter().position(|&k| k == s.max_ride_km).unwrap_or(0) as i32);
+    ui.set_avoid_hills_index(if s.avoid_hills { 1 } else { 0 });
+    ui.set_bike_profile_index(BIKE_PROFILE_KEYS.iter().position(|k| k.0 == s.bike_profile).unwrap_or(1) as i32);
     ui.set_get_off_index(GET_OFF_CHOICES.iter().position(|&m| m == s.get_off_minutes).unwrap_or(0) as i32);
     ui.set_modes_choices(strings(Modes::CHOICES.iter().map(|m| m.label().to_string()).collect()));
     ui.set_modes_index(Modes::CHOICES.iter().position(|&m| m == s.modes).unwrap_or(0) as i32);
@@ -2437,8 +2454,15 @@ fn step_trains(ui: &AppWindow, app: &Shared, earlier: bool) {
     }
     let (step, arrive_by) = {
         let g = app.lock().unwrap();
-        let Some((from, to, _, date)) = g.last_request.clone() else { return };
+        let Some((from, to, asked, date)) = g.last_request.clone() else { return };
         let arrive_by = g.arrive_by;
+        if g.session.settings().bike {
+            // By bike: a quarter of an hour either way.
+            let t = asked + if earlier { -900 } else { 900 };
+            drop(g);
+            step_to(ui, app, (t >= 0).then_some(t), arrive_by, earlier, false);
+            return;
+        }
         let trips: Vec<(i32, i32)> = g.views.iter().filter(|v| v.has_journey).map(|v| (v.depart_at, v.arrive_at)).collect();
         let first_arrival = trips.iter().map(|t| t.1).min();
         let last_departure = trips.iter().map(|t| t.0).max();
@@ -2528,6 +2552,11 @@ fn pin(ui: &AppWindow, app: &Shared, i: i32) {
             return;
         };
         if !v.has_journey {
+            return;
+        }
+        if v.legs.iter().any(|l| l.kind == "bike") {
+            drop(g);
+            ui.set_error("Bike and scooter trips can't be pinned yet. Open one on the map to follow it.".into());
             return;
         }
         let trip = CurrentTrip { from, to, time, date, label: v.label.clone(), depart_at: v.depart_at, arrive_at: v.arrive_at, trips: v.trip_ids.clone() };
@@ -2824,7 +2853,11 @@ fn run_plan_then(ui: &AppWindow, app: &Shared, request: (String, String, i32, Da
     std::thread::spawn(move || {
         // Laying the live times over the day's timetable makes a copy of it: done here too.
         session.set_live(date, live.as_ref());
-        let result = session.plan_trains(date, &from, &to, time, arrive_by, TRAINS_SHOWN);
+        let result = if session.settings().bike {
+            session.plan_bikes(date, &from, &to, time, arrive_by, city())
+        } else {
+            session.plan_trains(date, &from, &to, time, arrive_by, TRAINS_SHOWN)
+        };
         let _ = weak.upgrade_in_event_loop(move |ui| {
             {
                 let mut g = a.lock().unwrap();
@@ -2867,6 +2900,22 @@ fn show_plan(
             // "trains", "trams", "buses" or "ferries" when they're all one kind, else "trips".
             let nouns: HashSet<&str> = firsts.iter().filter_map(|r| r.legs.iter().find(|l| l.kind != "walk").map(|l| vehicle_noun(l.kind))).collect();
             let noun = if nouns.len() == 1 { *nouns.iter().next().unwrap() } else { "trip" };
+            let by_bike = rows.iter().any(|r| r.legs.iter().any(|l| l.kind == "bike"));
+            if by_bike {
+                let bike_only = rows.iter().filter(|r| r.legs.iter().all(|l| l.kind == "bike")).count();
+                ui.set_result_note(
+                    format!(
+                        "{} bike route{} and {} bike and train trip{}, planned in {} ms{}",
+                        bike_only,
+                        if bike_only == 1 { "" } else { "s" },
+                        rows.len() - bike_only,
+                        if rows.len() - bike_only == 1 { "" } else { "s" },
+                        started.elapsed().as_millis(),
+                        if arrive_by { ". Bike and train trips are planned leaving at a time, not arriving by one." } else { "" }
+                    )
+                    .into(),
+                );
+            } else {
             ui.set_result_note(
                 format!(
                     "{}{}, planned in {} ms for {} {}{}",
@@ -2883,6 +2932,7 @@ fn show_plan(
                 )
                 .into(),
             );
+            }
             let keep = {
                 let mut g = app.lock().unwrap();
                 let n = rows.len();
@@ -2990,12 +3040,19 @@ fn show_selected_map(ui: &AppWindow, app: &Shared) {
 }
 
 fn legend_rows(m: &JourneyMap) -> Vec<LegendRow> {
+    let mut seen: HashSet<String> = HashSet::new();
     m.legs
         .iter()
+        // A bike route comes in many pieces: each kind once.
+        .filter(|l| seen.insert(format!("{:?}{:?}{}", l.kind, l.line, l.color)))
         .map(|l| LegendRow {
             color: slint::Color::from_argb_encoded(l.color),
             text: match l.kind {
-                MapLegKind::Walk => "Walk (dashed)".into(),
+                MapLegKind::Walk => match l.line.as_deref() {
+                    Some(what) => format!("{what} (dashed)").into(),
+                    None => "Walk (dashed)".into(),
+                },
+                MapLegKind::Bike => format!("Bike: {}", l.line.as_deref().unwrap_or("ride").to_lowercase()).into(),
                 MapLegKind::Bus => {
                     let line = l.line.as_deref().unwrap_or("bus");
                     format!("Replacement bus: {} (orange, dashed)", line.strip_suffix(" replacement bus").unwrap_or(line)).into()
@@ -3613,7 +3670,7 @@ fn render(
         let color = slint::Color::from_argb_encoded(leg.color);
         let (path, width) = match leg.kind {
             MapLegKind::Train => (view.path_within(&leg.points, margin, 1.0), 6.0),
-            MapLegKind::Tram | MapLegKind::RouteBus | MapLegKind::Ferry => (view.path_within(&leg.points, margin, 1.0), 5.0),
+            MapLegKind::Tram | MapLegKind::RouteBus | MapLegKind::Ferry | MapLegKind::Bike => (view.path_within(&leg.points, margin, 1.0), 5.0),
             MapLegKind::Bus | MapLegKind::Walk => (view.dashed_path(&leg.points, 7.0, 6.0), 5.0),
         };
         lines.push(MapLine { path: path.into(), color, width });

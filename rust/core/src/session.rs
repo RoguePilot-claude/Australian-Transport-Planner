@@ -717,6 +717,35 @@ impl Session {
         Ok(views)
     }
 
+    /// Bike routes, and bike and train trips, from `from` to `to` (the Bike chip; see
+    /// [crate::bikeplan]). They aren't laid over live times or kept for live news.
+    pub fn plan_bikes(&mut self, date: Date, from: &str, to: &str, time: Seconds, arrive_by: bool, city: crate::city::City) -> Result<Vec<OptionView>, String> {
+        let streets = self.streets.clone().ok_or(crate::bikeplan::NO_STREET_MAP)?;
+        self.ensure(date).ok_or(NO_TIMETABLE)?;
+        let ids = (self.stop_id(date, from), self.stop_id(date, to));
+        let (tt, _) = self.plan_tt(date).ok_or(NO_TIMETABLE)?;
+        let find = |id: Option<String>, text: &str| id.and_then(|id| tt.station_by_id(&id)).ok_or_else(|| format!("No station called \"{text}\""));
+        let (a, b) = (find(ids.0, from)?, find(ids.1, to)?);
+        if a == b {
+            return Err("From and To are the same station".into());
+        }
+        let input = crate::bikeplan::Input {
+            tt,
+            shapes: self.shapes.as_deref(),
+            streets: &streets,
+            from: a,
+            to: b,
+            time,
+            arrive_by,
+            date,
+            city,
+            settings: self.settings,
+        };
+        let views = crate::bikeplan::plan(&input)?;
+        self.last_plan = Some((date, vec![None; views.len()], false));
+        Ok(views)
+    }
+
     /// For "Earlier trains" with [Session::plan_trains]: the time to leave after to see the
     /// `trains` trains before those that get in at `arrive_before`, or None.
     pub fn leave_for_earlier_trains(&mut self, date: Date, from: &str, to: &str, arrive_before: Seconds, trains: usize) -> Option<Seconds> {
@@ -1086,7 +1115,7 @@ fn lay_live(v: &mut OptionView, j: &Journey, tt: &Timetable, feed: &LiveFeed, ti
     }
 }
 
-fn leg_view(tt: &Timetable, leg: &Leg) -> LegView {
+pub(crate) fn leg_view(tt: &Timetable, leg: &Leg) -> LegView {
     match *leg {
         Leg::Ride { from, to, start, end, stops, .. } => {
             let segs = tt.ride_segments(leg);
@@ -1158,7 +1187,7 @@ fn leg_view(tt: &Timetable, leg: &Leg) -> LegView {
 }
 
 /// The journey's map, with its walks drawn along the streets when there's a street map.
-fn map_with_walks(j: &Journey, tt: &Timetable, shapes: Option<&TrackShapes>, streets: Option<&Streets>, step_free: bool) -> JourneyMap {
+pub(crate) fn map_with_walks(j: &Journey, tt: &Timetable, shapes: Option<&TrackShapes>, streets: Option<&Streets>, step_free: bool) -> JourneyMap {
     let mut map = journey_map(j, tt, shapes);
     if let Some(s) = streets {
         crate::map::walks_along_streets(&mut map, s, step_free);

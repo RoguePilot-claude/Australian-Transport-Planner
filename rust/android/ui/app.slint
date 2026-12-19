@@ -15,7 +15,7 @@ export struct StopRow {
 }
 
 export struct LegRow {
-    kind: string, // "ride" (train), "bus" (a replacement bus), "tram", "busroute", "ferry" or "walk"
+    kind: string, // "ride" (train), "bus" (a replacement bus), "tram", "busroute", "ferry", "bike" or "walk"
     // The line ("Cranbourne", "Tram 19", "Replacement bus"; empty for a walk), its colour and
     // the colour of writing on it.
     line: string,
@@ -295,6 +295,7 @@ export global Tone {
     out property <color> good: dark ? #81c784 : #24692a;
     out property <color> tram: dark ? #aed581 : #3d6b1f;
     out property <color> ferry: dark ? #4dd0c8 : #00796b;
+    out property <color> bike: dark ? #80cbc4 : #00695c;
     out property <color> late: dark ? #ffb74d : #a8380a;
     out property <color> warn: dark ? #ffb74d : #934207;
     out property <color> bad: dark ? #ef9a9a : #b01e1e;
@@ -1573,6 +1574,7 @@ component LegBlock inherits VerticalLayout {
     property <color> tone: leg.kind == "bus" || leg.kind == "busroute" ? Tone.bus
         : leg.kind == "tram" ? Tone.tram
         : leg.kind == "ferry" ? Tone.ferry
+        : leg.kind == "bike" ? Tone.bike
         : leg.kind == "walk" ? Look.ink.with-alpha(0.35)
         : Tone.train;
     spacing: 0px;
@@ -1635,6 +1637,7 @@ component LegBlock inherits VerticalLayout {
                 if leg.kind == "tram": HorizontalLayout { alignment: start; Pill { text: "TRAM"; tone: Tone.tram; } }
                 if leg.kind == "busroute": HorizontalLayout { alignment: start; Pill { text: "BUS"; tone: Tone.bus; } }
                 if leg.kind == "ferry": HorizontalLayout { alignment: start; Pill { text: "FERRY"; tone: Tone.ferry; } }
+                if leg.kind == "bike": HorizontalLayout { alignment: start; Pill { text: leg.line.to-uppercase(); tone: Tone.bike; } }
                 Text {
                     text: leg.what;
                     wrap: word-wrap;
@@ -2019,6 +2022,15 @@ export component AppWindow inherits Window {
     // Step-free trips: the chip on the Trip tab and the choice in Settings > Trips.
     in property <bool> step-free;
     in-out property <int> step-free-index;
+    // By bike: the Bike chip on the Trip tab, and the bike choices in Settings > Trips.
+    in property <bool> bike;
+    in-out property <int> bike-index;
+    in-out property <int> vehicle-index;
+    in property <string> bike-chip: "Bike";
+    in property <[string]> max-ride-choices;
+    in-out property <int> max-ride-index;
+    in-out property <int> avoid-hills-index;
+    in-out property <int> bike-profile-index;
     in property <[string]> line-style-choices;
     in-out property <int> line-style-index;
     in property <string> line-style-note;
@@ -2598,6 +2610,12 @@ export component AppWindow inherits Window {
                         text: "Step-free";
                         active: root.step-free;
                         clicked => { root.setting-choose(30, root.step-free ? 0 : 1); }
+                    }
+                    // By bike: bike routes, and bike and train trips.
+                    Chip {
+                        text: root.bike-chip;
+                        active: root.bike;
+                        clicked => { root.setting-choose(32, root.bike ? 0 : 1); }
                     }
                 }
 
@@ -3263,6 +3281,36 @@ export component AppWindow inherits Window {
                     choices: ["Any way", "Step-free: avoid steps, and stops and services marked not step-free"];
                     index <=> root.step-free-index;
                     chosen(i) => { root.setting-choose(30, i); }
+                }
+                SettingChoice {
+                    title: "Plan by bike or scooter (the Bike chip)";
+                    choices: ["Off", "On: routes riding all the way, and with a train"];
+                    index <=> root.bike-index;
+                    chosen(i) => { root.setting-choose(32, i); }
+                }
+                SettingChoice {
+                    title: "What you ride";
+                    choices: ["Bike", "E-bike", "E-scooter (follows the state's scooter rules)"];
+                    index <=> root.vehicle-index;
+                    chosen(i) => { root.setting-choose(33, i); }
+                }
+                SettingChoice {
+                    title: "Longest ride in one trip";
+                    choices: root.max-ride-choices;
+                    index <=> root.max-ride-index;
+                    chosen(i) => { root.setting-choose(36, i); }
+                }
+                SettingChoice {
+                    title: "Hills on bike routes";
+                    choices: ["Any way", "Avoid hills where another way isn't much longer"];
+                    index <=> root.avoid-hills-index;
+                    chosen(i) => { root.setting-choose(34, i); }
+                }
+                SettingChoice {
+                    title: "Riding to and from stations";
+                    choices: ["Low stress: off busy roads wherever another way exists", "Quieter: bike paths and quiet streets first", "Fastest"];
+                    index <=> root.bike-profile-index;
+                    chosen(i) => { root.setting-choose(35, i); }
                 }
                 Text {
                     text: "Tap a setting to see all its choices. Changes apply the next time you plan.";

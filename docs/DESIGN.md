@@ -247,6 +247,39 @@ the map the way you would walk.
 - OpenStreetMap's licence (ODbL) asks for credit, which Settings > Map gives, and for the
   street map files themselves to be offered under the ODbL, which the release says.
 
+### Bike and scooter routes
+
+ATP's own take on the bike planners people use (Arevo's faster and quieter routes, AusBUG's
+low-stress routing and climbing, Komoot's way and surface breakdown), built on the same
+offline street map as walking:
+
+- **The layer** (`core/src/bikes.rs`, made by `rust/streets`): a second zip entry,
+  `bikes.bin`, beside `streets.bin`, so builds before it read the walking map as before. Per
+  edge one byte: stress 1-4 (a level of traffic stress from maxspeed, lanes, `cycleway=lane`
+  and `track`; roads on `route=bicycle` relations a step calmer), kind (bike path, footpath,
+  road, walk, steps), rough, one-way for bikes (`oneway`, `oneway:bicycle`, contraflow).
+  Per node its height in decimetres (Copernicus DEM GLO-30, bilinear; nodes only on bridges
+  and tunnels filled from their neighbours) and traffic lights within 25 m. Ways a bike may
+  use but a person may not walk join the graph flagged `NO_FOOT`, which walks skip. Junctions
+  are kept at the top and bottom of hills (Douglas-Peucker on each way's height profile, 3
+  m) so merging stretches doesn't hide a climb.
+- **The search**: A* over junctions, cost = seconds x a factor per profile and part (Low
+  stress counts a second on a main road as 12, Quieter 3.5, Fastest 1.15), plus a penalty
+  for crossing a busy road where there are no lights (60 s, 20 s, none). Speed falls with
+  the grade (less with a motor) and rises downhill to a cap. Where riding isn't allowed the
+  edge is walked at 1.1 m/s. E-scooters follow each state's rules: footpaths or not, a
+  speed per kind of way, and the busiest road allowed. Routes take 1 to 50 ms on a
+  computer for 3 to 15 km.
+- **Bike and train** (`core/src/bikeplan.rs`): one search from the start to the 30 nearest
+  stations within 8 km; ride to the quickest six, park, and plan on from each with the
+  ordinary router. On board: a copy of the day's timetable with only what the city lets a
+  bike (or scooter) on (`bikes::on_board_at`), the five quickest stations to ride to, the
+  ten nearest the end, one scan from each to all of those, then the ride from there. The
+  longest ride setting is in range (metres ridden, plus 18 per metre climbed with a motor).
+- Bike options are [OptionView]s like any trip, with "bike" legs, so the list, the map
+  (coloured by part, walking dashed) and sharing need nothing new. They aren't laid over
+  live times or pinned yet.
+
 ### Step-free trips
 
 The Step-free chip on the Trip tab, or Settings > Trips > Step-free trips, plans with a

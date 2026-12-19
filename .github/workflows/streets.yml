@@ -136,7 +136,7 @@ jobs:
           fi
           cd "$RUNNER_TEMP/osm"
           for country in australia new-zealand; do
-            osmium tags-filter -O "$country.osm.pbf" w/highway w/railway=platform w/public_transport=platform -o "$country-walk.osm.pbf"
+            osmium tags-filter -O "$country.osm.pbf" w/highway w/railway=platform w/public_transport=platform r/route=bicycle,mtb -o "$country-walk.osm.pbf"
           done
           echo "$BOXES" | while read -r city box country; do
             [ -n "$city" ] || continue
