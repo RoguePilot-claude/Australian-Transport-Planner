@@ -712,12 +712,17 @@ mod big_text {
                 }
             }
         }
-        let open = ElementQuery::from_root(&app)
-            .match_descendants()
-            .match_accessible_role(i_slint_backend_testing::AccessibleRole::Combobox)
-            .match_accessible_label("Show change options up to")
-            .find_first()
-            .expect("the setting");
+        // Picking, in the default look at the usual size, with the setting on screen.
+        app.set_look(0);
+        app.global::<Type>().set_scale(1.0);
+        app.set_tab(3);
+        tick();
+        let boxes = ElementQuery::from_root(&app).match_descendants().match_accessible_role(i_slint_backend_testing::AccessibleRole::Combobox).find_all();
+        let labels: Vec<String> = boxes.iter().map(|e| e.accessible_label().unwrap_or_default().to_string()).collect();
+        let open = boxes
+            .into_iter()
+            .find(|e| e.accessible_label().is_some_and(|l| l == "Show change options up to"))
+            .unwrap_or_else(|| panic!("the setting, among {labels:?}"));
         open.invoke_accessible_default_action();
         tick();
         let choice = ElementQuery::from_root(&app)
