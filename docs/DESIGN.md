@@ -257,7 +257,7 @@ app.slint, which handles Back, and a 400 ms timer hands the focus back to it whe
 nothing has it (after a box lets go, or a tab changes). The timer must leave a text box
 alone, or the keyboard closes as soon as it opens: it asks Slint's own
 `TextInputInterface.text-input-focused` (exposed as AppWindow's `typing`), which Slint keeps
-for every TextInput, so a new box needs nothing added. Builds before 68 kept a list of
+for every TextInput, so a new box needs nothing added. Builds up to 68 kept a list of
 flags, one per box, and each box left off the list lost the keyboard (the ATP server's
 address in build 67). `rust/ui-test` taps every box in every look to keep it that way.
 
