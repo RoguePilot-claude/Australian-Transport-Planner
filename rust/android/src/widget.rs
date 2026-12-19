@@ -97,7 +97,7 @@ pub fn alerts_text(base: &Path) -> String {
     let mut empty = Session::default();
     let session = loaded.as_mut().map(|l| &mut l.1).unwrap_or(&mut empty);
     session.set_settings(settings);
-    if !live_on(&key) {
+    if !live_on() {
         // No live news without a key: only the get-off alerts, on timetable times, and a look
         // once the trip is over to take the pin off.
         let refresh_in = till_unpin(&trip, date, now);
@@ -165,7 +165,7 @@ pub fn saved_alerts_text(base: &Path) -> String {
             trips.push(f);
         }
     }
-    if settings.saved_watch == SavedWatch::Off || trips.is_empty() || !live_on(&key) {
+    if settings.saved_watch == SavedWatch::Off || trips.is_empty() || !live_on() {
         return PinNews::default().encode();
     }
     let (date, now) = local_now();
@@ -232,7 +232,7 @@ pub fn widget_text(base: &Path, reverse: bool, rows: usize) -> String {
         Some(c) => (0..=1).contains(&(date.0 - c.date.0)),
         None => !favs.is_empty(),
     };
-    let live = if !live_on(&key) || !live_wanted || !session.has_feed() { None } else { Some(live_info(&key)) };
+    let live = if !live_on() || !live_wanted || !session.has_feed() { None } else { Some(live_info(&key)) };
     let state = match &live {
         None => LiveState::Off,
         Some(Err(())) => LiveState::Failed,
@@ -365,7 +365,6 @@ pub fn call_static(class: &str, method: &str, flag: Option<bool>) -> Result<(), 
     result.map_err(|e| e.to_string())
 }
 
-/// Opens `url` in the phone's browser. Does nothing off Android.
 /// Calls `class.method(Context, String)` on the app's own class with `text`.
 pub fn call_static_text(class: &str, method: &str, text: &str) -> Result<(), String> {
     let (vm, activity) = (VM.load(Ordering::Relaxed), ACTIVITY.load(Ordering::Relaxed));
@@ -391,6 +390,7 @@ pub fn call_static_text(class: &str, method: &str, text: &str) -> Result<(), Str
     result.map_err(|e| e.to_string())
 }
 
+/// Opens `url` in the phone's browser. Does nothing off Android.
 pub fn open_url(url: &str) -> Result<(), String> {
     let (vm, activity) = (VM.load(Ordering::Relaxed), ACTIVITY.load(Ordering::Relaxed));
     if vm.is_null() || activity.is_null() {

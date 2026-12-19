@@ -182,7 +182,7 @@ fn server() -> &'static str {
 
 /// Whether live info can be fetched: the city has live feeds (through the ATP server, or
 /// with the person's own key).
-fn live_on(_key: &str) -> bool {
+fn live_on() -> bool {
     city().has_live()
 }
 
@@ -449,9 +449,9 @@ pub fn run(base_dir: PathBuf, external_dir: Option<PathBuf>) -> Result<(), slint
         ui.set_to_text(t.into());
     }
     ui.set_live_key_set(!live_key.is_empty());
-    ui.set_live_ready(live_on(&live_key));
+    ui.set_live_ready(live_on());
     ui.set_live_status(
-        if !live_on(&live_key) {
+        if !live_on() {
             live_off_text(city())
         } else {
             "On. Live info shows on today's trips.".into()
@@ -1157,10 +1157,10 @@ fn wire_settings(ui: &AppWindow, app: &Shared) {
             g.live = None;
         }
         ui.set_live_key_set(false);
-        ui.set_live_ready(live_on(""));
+        ui.set_live_ready(live_on());
         show_server(&ui, "");
         ui.set_live_status(
-            if live_on("") { "The key was removed from this phone. Live info still comes in.".to_string() } else { format!("The key was removed. {}", live_off_text(city())) }.into(),
+            if live_on() { "The key was removed from this phone. Live info still comes in.".to_string() } else { format!("The key was removed. {}", live_off_text(city())) }.into(),
         );
         apply_live(&ui, &a);
     });
@@ -1169,7 +1169,7 @@ fn wire_settings(ui: &AppWindow, app: &Shared) {
 /// What Settings says about where live info comes from now.
 fn show_server(ui: &AppWindow, key: &str) {
     let c = city();
-    ui.set_live_ready(live_on(key));
+    ui.set_live_ready(live_on());
     ui.set_server_note(
         if !c.has_live() || !c.live_needs_key() {
             // No live feeds, or open ones that take no key: nothing to choose.
@@ -1219,7 +1219,11 @@ fn wire_settings_choices(ui: &AppWindow, app: &Shared) {
                 11 => s.line_style = LineStyle::CHOICES.get(index.max(0) as usize).copied().unwrap_or_default(),
                 13 => s.get_off_minutes = pick(&GET_OFF_CHOICES, index, s.get_off_minutes),
                 14 => s.saved_watch = SavedWatch::CHOICES.get(index.max(0) as usize).copied().unwrap_or_default(),
-                _ => s.auto_update = index == 0,
+                6 => s.auto_update = index == 0,
+                _ => {
+                    log::warn!("unknown setting {which}");
+                    return;
+                }
             }
             g.session.set_settings(s);
             let _ = std::fs::write(g.base_dir.join(SETTINGS_FILE), s.encode());
@@ -1861,7 +1865,7 @@ fn half_minute_tick(ui: &AppWindow, a: &Shared) {
         let planned = g.plan_date == Some(today) && g.planned_at.is_some_and(|t| t.elapsed() < LIVE_FOR);
         // A trip that runs past midnight is still under way the next day.
         let riding = g.current.as_ref().is_some_and(|c| c.is_current(today, now));
-        live_on(&g.live_key)
+        live_on()
             && g.session.settings().live_auto
             && !g.live_busy
             && (planned || riding)
@@ -2115,7 +2119,7 @@ fn pin(ui: &AppWindow, app: &Shared, i: i32) {
             let _ = std::fs::write(g.data_dir.join(CURRENT_FILE), trip.encode());
             widget::refresh();
             // Ask for notifications when there's live news to give, or a get-off alert.
-            widget::pin_alerts(true, live_on(&g.live_key) || g.session.settings().get_off_minutes > 0);
+            widget::pin_alerts(true, live_on() || g.session.settings().get_off_minutes > 0);
             g.current = Some(trip);
             g.open_legs.retain(|(k, _)| k != PIN);
             g.pinned = Some(v);
@@ -2510,7 +2514,7 @@ fn show_plan(
             }
             let stale = {
                 let g = app.lock().unwrap();
-                live_on(&g.live_key) && date == local_now().0 && g.live_at.is_none_or(|t| t.elapsed() >= Duration::from_secs(60))
+                live_on() && date == local_now().0 && g.live_at.is_none_or(|t| t.elapsed() >= Duration::from_secs(60))
             };
             if stale {
                 fetch_live(ui, app);
@@ -3689,7 +3693,7 @@ fn location_tick(ui: &AppWindow, app: &Shared) {
     // metro trains, shared with delays and alerts, so every 3 s leaves room for those.
     let fast = g.picked_train.is_some() && g.positions_slow_until.is_none_or(|t| Instant::now() >= t);
     let every = Duration::from_secs(city().positions_every_secs(fast));
-    let positions_due = live_on(&g.live_key)
+    let positions_due = live_on()
         && !g.live_busy
         && !g.positions_busy
         && !g.drawn_trains.is_empty()
@@ -4012,7 +4016,7 @@ fn depart_in(depart_at: i32, now: i32) -> String {
 fn show_lines(ui: &AppWindow, app: &Shared) {
     let (rows, note) = {
         let mut g = app.lock().unwrap();
-        if !live_on(&g.live_key) {
+        if !live_on() {
             (Vec::new(), format!("{} publishes no open live data, so there's no word on how each line is running.", city().name()))
         } else if let Some(feed) = g.live.clone() {
             let today = local_now().0;
@@ -4052,7 +4056,7 @@ fn show_lines(ui: &AppWindow, app: &Shared) {
 fn fetch_live(ui: &AppWindow, app: &Shared) {
     let key = {
         let mut g = app.lock().unwrap();
-        if !live_on(&g.live_key) || g.live_busy {
+        if !live_on() || g.live_busy {
             return;
         }
         g.live_busy = true;

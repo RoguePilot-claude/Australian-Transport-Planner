@@ -37,13 +37,6 @@ pub enum Access<'a> {
 /// address in feed_server.txt; it's no longer read.
 pub const DEFAULT_SERVER: &str = "https://atp-feeds.rogue-api.workers.dev";
 
-/// Whether `text` is a usable server address: https, or http to a phone-local test server.
-pub fn server_address(text: &str) -> Option<String> {
-    let t = text.trim().trim_end_matches('/');
-    let ok = (t.starts_with("https://") && t.len() > 8) || (t.starts_with("http://") && t.len() > 7);
-    (ok && !t.contains(char::is_whitespace)).then(|| t.to_string())
-}
-
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum City {
     #[default]
@@ -406,11 +399,6 @@ impl City {
         }
     }
 
-    /// Whether the person needs a key of their own for live info (and Sydney's timetable).
-    pub fn needs_own_key(access: Access) -> bool {
-        access == Access::Direct
-    }
-
     /// The headers for a request under `access`: with a server, none (it holds the keys).
     pub fn headers(self, key: &str, access: Access) -> Vec<(&'static str, String)> {
         match access {
@@ -521,20 +509,6 @@ impl City {
     pub fn place_search_url(self, query: &str) -> String {
         crate::places::search_url_in(query, self.country(), self.viewbox())
     }
-
-    /// A sample trip for the empty Trip tab.
-    pub fn example_trip(self) -> (&'static str, &'static str) {
-        match self {
-            City::Melbourne => ("Westall", "Upfield"),
-            City::Sydney => ("Parramatta", "Manly Wharf"),
-            City::Auckland => ("Britomart", "Devonport"),
-            City::Brisbane => ("Central", "Fortitude Valley"),
-            City::Adelaide => ("Adelaide", "Glenelg"),
-            City::Perth => ("Perth", "Fremantle"),
-            City::Canberra => ("Gungahlin Place", "Alinga Street"),
-            City::Hobart => ("Hobart", "Glenorchy"),
-        }
-    }
 }
 
 /// Standard base64, for HTTP Basic sign-ins.
@@ -610,9 +584,5 @@ mod tests {
         assert_eq!(City::Sydney.fetch_url("https://a.b/c", Access::Direct), "https://a.b/c");
         assert!(City::Sydney.headers("k", via).is_empty());
         assert_eq!(City::Auckland.headers("k", via), vec![("Accept", "application/x-protobuf".to_string())]);
-        assert!(!City::needs_own_key(via) && City::needs_own_key(Access::Direct));
-        assert_eq!(server_address(" https://atp.example.net/ "), Some("https://atp.example.net".to_string()));
-        assert_eq!(server_address("atp.example.net"), None);
-        assert_eq!(server_address(DEFAULT_SERVER).as_deref(), Some(DEFAULT_SERVER));
     }
 }
