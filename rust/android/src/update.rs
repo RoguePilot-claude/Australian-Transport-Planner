@@ -30,8 +30,17 @@ fn writing() -> Result<std::sync::MutexGuard<'static, ()>, String> {
     match WRITING.try_lock() {
         Ok(g) => Ok(g),
         Err(std::sync::TryLockError::Poisoned(p)) => Ok(p.into_inner()),
-        Err(std::sync::TryLockError::WouldBlock) => Err("The timetable is already being updated. Try again in a few minutes.".to_string()),
+        Err(std::sync::TryLockError::WouldBlock) => Err(ALREADY_UPDATING.to_string()),
     }
+}
+
+/// What a download or import says when the timetable is already being written (by the
+/// background job, usually). The app takes it off the screen once that's over.
+pub const ALREADY_UPDATING: &str = "The timetable is already being updated in the background. It shows here when it's done.";
+
+/// Whether the timetable is being written just now, by the app or the job.
+pub fn is_writing() -> bool {
+    matches!(WRITING.try_lock(), Err(std::sync::TryLockError::WouldBlock))
 }
 
 /// Seconds since 1970, as the live feed and the timetable note count time.

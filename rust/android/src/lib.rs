@@ -354,6 +354,9 @@ struct App {
     cache_stamp: Option<std::time::SystemTime>,
     /// Set while a timetable is being loaded, downloaded or imported.
     loading: bool,
+    /// The last failed load, download or import's message, while it's on screen, so it
+    /// can be taken off when it no longer holds (see [timetable_error_done]).
+    load_error: Option<String>,
     /// Every stop, for the map, and the one tapped there.
     stops: Option<Arc<StopIndex>>,
     /// Bus, tram and train routes' lines for the map (in that order, trains drawn on top),
@@ -530,6 +533,7 @@ pub fn run(base_dir: PathBuf, external_dir: Option<PathBuf>) -> Result<(), slint
         timetable: None,
         cache_stamp: None,
         loading: false,
+        load_error: None,
         stops: None,
         route_maps: None,
         picked: None,
@@ -1894,6 +1898,15 @@ fn wire_map_picks(ui: &AppWindow, app: &Shared) {
 /// options and a pinned trip under way.
 fn half_minute_tick(ui: &AppWindow, a: &Shared) {
     keep_day_after_midnight(ui);
+    {
+        // The background job has finished: "already being updated" no longer holds, whether
+        // or not it saved a new timetable (reload_if_saved loads one if it did).
+        let mut g = a.lock().unwrap();
+        if timetable_error_done(&ui.get_error(), g.load_error.as_deref(), false, update::is_writing()) {
+            ui.set_error("".into());
+            g.load_error = None;
+        }
+    }
     refresh_rows(ui, a);
     reload_if_saved(ui, a);
     show_timetable(ui, a);
@@ -2667,6 +2680,39 @@ fn route_on_map(map_pinned: bool, route_hidden: bool) -> RouteOnMap {
 /// the option it falls back to is that same trip. Otherwise it keeps showing the option.
 fn hides_after_unpin(map_was_pinned: bool, selected_was_pinned: bool) -> bool {
     map_was_pinned || selected_was_pinned
+}
+
+/// Whether the timetable message `shown` on screen should go: it's the last failed load's
+/// (`load_error`) and a load has worked since (`loaded`), or it said the timetable was
+/// already being updated and nothing is writing it any more. Other messages (a plan's)
+/// stay.
+fn timetable_error_done(shown: &str, load_error: Option<&str>, loaded: bool, writing: bool) -> bool {
+    let Some(e) = load_error.filter(|e| !shown.is_empty() && *e == shown) else { return false };
+    loaded || (e == update::ALREADY_UPDATING && !writing)
+}
+
+#[cfg(test)]
+mod timetable_error_tests {
+    use super::*;
+
+    #[test]
+    fn already_being_updated_goes_once_the_update_is_over() {
+        let busy = update::ALREADY_UPDATING;
+        // Still being written: it stays.
+        assert!(!timetable_error_done(busy, Some(busy), false, true));
+        // The job finished and the new timetable loaded: it goes.
+        assert!(timetable_error_done(busy, Some(busy), true, false));
+        // The job finished without a new timetable (it failed): it goes too.
+        assert!(timetable_error_done(busy, Some(busy), false, false));
+        // Another failed download stays until a load works.
+        let other = "Download failed: no network";
+        assert!(!timetable_error_done(other, Some(other), false, false));
+        assert!(timetable_error_done(other, Some(other), true, false));
+        // A plan's message is never the timetable's to clear.
+        assert!(!timetable_error_done("No later trains that day.", Some(busy), true, false));
+        assert!(!timetable_error_done("", Some(busy), true, false));
+        assert!(!timetable_error_done(busy, None, true, false));
+    }
 }
 
 #[cfg(test)]
@@ -4539,6 +4585,16 @@ fn spawn_load(
         }
         let _ = weak.upgrade_in_event_loop(move |ui| {
             ui.set_busy("".into());
+            // A message from an earlier load that failed no longer holds once one works
+            // (such as "already being updated" while the background job was at it).
+            let shown = ui.get_error().to_string();
+            {
+                let mut g = app.lock().unwrap();
+                if timetable_error_done(&shown, g.load_error.as_deref(), feed.is_ok(), update::is_writing()) {
+                    ui.set_error("".into());
+                }
+                g.load_error = feed.as_ref().err().cloned();
+            }
             match feed {
                 Ok(f) => {
                     // A timetable saved before bus lines were kept has none until it's updated.
