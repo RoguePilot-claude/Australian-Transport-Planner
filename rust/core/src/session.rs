@@ -1175,6 +1175,8 @@ pub(crate) mod tests {
             tram_lines: Default::default(),
             train_lines: Default::default(),
             ferry_lines: Default::default(),
+            stop_access: Vec::new(),
+            trip_access: Vec::new(),
         }
     }
 
@@ -1586,6 +1588,8 @@ pub(crate) mod tests {
             tram_lines: Default::default(),
             train_lines: Default::default(),
             ferry_lines: Default::default(),
+            stop_access: Vec::new(),
+            trip_access: Vec::new(),
         }
     }
 
@@ -1648,6 +1652,8 @@ pub(crate) mod tests {
             tram_lines: Default::default(),
             train_lines: Default::default(),
             ferry_lines: Default::default(),
+            stop_access: Vec::new(),
+            trip_access: Vec::new(),
         }
     }
 

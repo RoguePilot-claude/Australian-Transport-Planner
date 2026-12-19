@@ -1,0 +1,125 @@
+# Makes each city's street map for walking (core/src/streets.rs) from OpenStreetMap and,
+# when asked, publishes them on the `streets` release, where the app downloads them.
+# Runs by itself on the 3rd of each month (published), from the Actions tab, or on a push to
+# a streets/* branch (made and measured, not published).
+#
+# Map data © OpenStreetMap contributors. The street maps are a database made from it, so
+# they are published under the Open Database Licence (ODbL), and the app credits
+# OpenStreetMap wherever it uses them.
+name: Street maps
+
+on:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: "Publish on the streets release"
+        type: boolean
+        default: true
+  schedule:
+    - cron: "30 17 3 * *"
+  push:
+    branches: ["streets/**"]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: streets
+  cancel-in-progress: false
+
+env:
+  # Each city's area: west, south, east, north (City::viewbox in core/src/city.rs, reordered).
+  BOXES: |
+    melbourne 144.3,-38.6,145.7,-37.3 australia
+    sydney 150.5,-34.2,151.4,-33.4 australia
+    brisbane 152.6,-28.2,153.6,-26.3 australia
+    adelaide 138.3,-35.4,139.0,-34.5 australia
+    perth 115.5,-32.6,116.3,-31.4 australia
+    canberra 148.9,-35.6,149.3,-35.1 australia
+    hobart 146.9,-43.2,147.7,-42.6 australia
+    auckland 174.4,-37.3,175.3,-36.4 new-zealand
+  VIC_GTFS_URL: "https://opendata.transport.vic.gov.au/dataset/3f4e292e-7f8a-4ffe-831f-1953be0fe448/resource/8af7737c-5c9e-4022-aa98-911aa04370a7/download/gtfs.zip"
+
+jobs:
+  make:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v5
+      - name: Download OpenStreetMap (Geofabrik) and the timetables to measure with
+        run: |
+          mkdir -p "$RUNNER_TEMP/osm" "$RUNNER_TEMP/gtfs"
+          cd "$RUNNER_TEMP/osm"
+          curl -sSfL --retry 3 -o australia.osm.pbf https://download.geofabrik.de/australia-oceania/australia-latest.osm.pbf &
+          curl -sSfL --retry 3 -o new-zealand.osm.pbf https://download.geofabrik.de/australia-oceania/new-zealand-latest.osm.pbf &
+          cd "$RUNNER_TEMP/gtfs"
+          curl -sSfL --retry 3 -o melbourne.zip "$VIC_GTFS_URL" &
+          curl -sSfL --retry 3 -o brisbane.zip https://gtfsrt.api.translink.com.au/GTFS/SEQ_GTFS.zip || true &
+          curl -sSfL --retry 3 -o adelaide.zip https://gtfs.adelaidemetro.com.au/v1/static/latest/google_transit.zip || true &
+          curl -sSfL --retry 3 -o auckland.zip https://gtfs.at.govt.nz/gtfs.zip || true &
+          curl -sSfL --retry 3 -o perth.zip https://www.transperth.wa.gov.au/TimetablePDFs/GoogleTransit/Production/google_transit.zip || true &
+          curl -sSfL --retry 3 -o hobart.zip https://www.transport.tas.gov.au/__data/assets/file/0011/557615/tas_gtfs.zip || true &
+          curl -sSfL --retry 3 -o canberra.zip https://www.transport.act.gov.au/googletransit/google_transit_lr.zip || true &
+          wait
+          ls -l "$RUNNER_TEMP/osm" "$RUNNER_TEMP/gtfs"
+      - name: Install osmium
+        run: sudo apt-get install -y -q osmium-tool > /dev/null
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust
+      - name: Build
+        run: |
+          cd rust
+          cargo test -q -p trainplanner-streets
+          cargo build -q --release -p trainplanner-streets -p trainplanner-core --example streetwalks
+      - name: Cut out each city's walkable ways
+        run: |
+          cd "$RUNNER_TEMP/osm"
+          for country in australia new-zealand; do
+            osmium tags-filter -O "$country.osm.pbf" w/highway w/railway=platform w/public_transport=platform -o "$country-walk.osm.pbf"
+          done
+          echo "$BOXES" | while read -r city box country; do
+            [ -n "$city" ] || continue
+            osmium extract -O --strategy complete_ways -b "$box" "$country-walk.osm.pbf" -o "$city.osm.pbf"
+          done
+          # The day of the data, from the file's header.
+          date=$(osmium fileinfo -g header.option.osmosis_replication_timestamp australia.osm.pbf | cut -c1-10)
+          [ -n "$date" ] || date=$(date -u +%F)
+          echo "OSM_DATE=$date" >> "$GITHUB_ENV"
+          ls -l
+      - name: Make the street maps
+        run: |
+          mkdir -p out
+          echo "$BOXES" | while read -r city box country; do
+            [ -n "$city" ] || continue
+            ./rust/target/release/make-streets "$city" "$RUNNER_TEMP/osm/$city.osm.pbf" "$OSM_DATE" "out/$city.streets.zip" --bench 20000 | tee -a bench.txt
+          done
+          grep bench: bench.txt >> "$GITHUB_STEP_SUMMARY"
+      - name: Measure against the timetables
+        continue-on-error: true
+        run: |
+          for city in melbourne brisbane adelaide auckland perth hobart canberra; do
+            f="$RUNNER_TEMP/gtfs/$city.zip"
+            [ -s "$f" ] || continue
+            echo "### $city" >> "$GITHUB_STEP_SUMMARY"
+            ./rust/target/release/examples/streetwalks "$f" "out/$city.streets.zip" 2>&1 | tee walks.txt || true
+            grep bench: walks.txt >> "$GITHUB_STEP_SUMMARY" || true
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: street-maps
+          path: out/*.streets.zip
+          retention-days: 14
+      - name: Publish on the streets release
+        if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.publish)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          notes="Street maps for walking, one per city, made from OpenStreetMap data of $OSM_DATE. The app downloads its city's map by itself (Settings > Map). Map data © OpenStreetMap contributors; these files are available under the Open Database Licence (ODbL) 1.0: https://opendatacommons.org/licenses/odbl/1-0/"
+          if gh release view streets > /dev/null 2>&1; then
+            gh release edit streets --prerelease --title "Street maps for walking ($OSM_DATE)" --notes "$notes"
+          else
+            gh release create streets --prerelease --target "$GITHUB_SHA" --title "Street maps for walking ($OSM_DATE)" --notes "$notes"
+          fi
+          gh release upload streets out/*.streets.zip --clobber
