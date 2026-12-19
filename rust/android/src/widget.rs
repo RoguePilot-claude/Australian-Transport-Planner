@@ -90,7 +90,7 @@ fn live_info(key: &str, buses: bool) -> Result<LiveFeed, ()> {
             return Ok(feed.clone());
         }
     }
-    let feed = download_live(key, buses).map_err(|e| log::warn!("widget: live info: {e}"))?;
+    let feed = download_live(key, buses, true).map_err(|e| log::warn!("widget: live info: {e}"))?;
     *kept = Some((Instant::now(), city(), buses, feed.clone()));
     Ok(feed)
 }

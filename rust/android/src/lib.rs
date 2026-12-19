@@ -94,6 +94,8 @@ const TRAINS_SHOWN: usize = 3;
 const LIVE_EVERY: Duration = Duration::from_secs(120);
 /// ...for this long after planning, to save data when the app is left open.
 const LIVE_FOR: Duration = Duration::from_secs(60 * 60);
+/// How long a widget or notification spends on live feeds before it goes with what it has.
+const BACKGROUND_LIVE_FOR: Duration = Duration::from_secs(30);
 /// Live delays older than this aren't used to plan.
 const LIVE_PLAN_FOR: Duration = Duration::from_secs(10 * 60);
 
@@ -4182,7 +4184,7 @@ fn fetch_live(ui: &AppWindow, app: &Shared) {
     let weak = ui.as_weak();
     let app = app.clone();
     std::thread::spawn(move || {
-        let result = download_live(&key, buses);
+        let result = download_live(&key, buses, false);
         let _ = weak.upgrade_in_event_loop(move |ui| {
             let today = {
                 let mut g = app.lock().unwrap();
@@ -4281,8 +4283,11 @@ fn live_get(key: &str, url: &str) -> Result<Vec<u8>, String> {
 /// Delays, cancellations and alerts from the city's live feeds, and where its trains, trams,
 /// buses and ferries are. The first trip updates feed (the main trains) must load; another
 /// part's feed that fails is left out, unless it turned the key down. `buses`: the city's
-/// big bus feeds too, when a trip on screen rides a bus (see [uses_bus]).
-pub(crate) fn download_live(key: &str, buses: bool) -> Result<LiveFeed, String> {
+/// big bus feeds too, when a trip on screen rides a bus (see [uses_bus]). `background`: for
+/// a widget or a notification, which Android gives about a minute: no positions (nothing
+/// draws them there), and no more of the other feeds once [BACKGROUND_LIVE_FOR] has gone.
+pub(crate) fn download_live(key: &str, buses: bool, background: bool) -> Result<LiveFeed, String> {
+    let started = Instant::now();
     let c = city();
     let mut feed = LiveFeed { fetched_at: update::now_unix(), ..Default::default() };
     let needed = c.trip_updates().first().map(|f| f.url);
@@ -4290,6 +4295,10 @@ pub(crate) fn download_live(key: &str, buses: bool) -> Result<LiveFeed, String> 
     let (bus_trips, bus_alerts, bus_positions) = if buses { (c.bus_trip_updates(), c.bus_alerts(), c.bus_positions()) } else { (none, none, none) };
     for (asked, f) in c.trip_updates().iter().chain(bus_trips).chain(c.alerts()).chain(bus_alerts).enumerate() {
         if asked > 0 {
+            if background && started.elapsed() >= BACKGROUND_LIVE_FOR {
+                log::warn!("live: out of time in the background, {} left out", f.url);
+                continue;
+            }
             std::thread::sleep(Duration::from_millis(c.live_gap_ms()));
         }
         let got = live_get(key, f.url)
@@ -4299,6 +4308,9 @@ pub(crate) fn download_live(key: &str, buses: bool) -> Result<LiveFeed, String> 
             Err(e) if Some(f.url) == needed || e.contains("API key") => return Err(e),
             Err(e) => log::warn!("live {}: {e}", f.url),
         }
+    }
+    if background {
+        return Ok(feed);
     }
     // Positions are only for the map, so delays still show if these fail.
     for f in c.positions().iter().chain(bus_positions) {
