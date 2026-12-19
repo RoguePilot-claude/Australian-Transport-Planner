@@ -1416,6 +1416,8 @@ export component AppWindow inherits Window {
     in property <string> pin-next;
     // The Map tab shows the pinned trip rather than the selected option.
     in property <bool> map-pinned;
+    // The selected option is off the map (it was the trip just unpinned).
+    in property <bool> map-route-hidden;
     // The same warning worded for the Settings tab.
     in property <string> timetable-note;
     in property <string> busy;
@@ -1703,7 +1705,7 @@ export component AppWindow inherits Window {
     property <bool> problems-open;
     property <bool> pin-problems-open;
     // A route is on the Map tab: an option from the plan, or the pinned trip.
-    property <bool> route-shown: root.results.length > 0 || root.map-pinned;
+    property <bool> route-shown: (root.results.length > 0 && !root.map-route-hidden) || root.map-pinned;
     // How far the Trip tab is scrolled, kept while other tabs are open.
     property <length> trip-scroll: 0;
 

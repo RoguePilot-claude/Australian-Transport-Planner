@@ -181,6 +181,9 @@ struct App {
     /// how often it really changes.
     picked_stamps: (u64, u64),
     map_pinned: bool,
+    /// The selected option is kept off the map: it was the trip just unpinned, so the map
+    /// shouldn't go on showing it. Choosing an option or planning again brings it back.
+    route_hidden: bool,
     /// The legs whose stops are opened: (option name, or PIN for the pinned trip; leg).
     open_legs: HashSet<(String, usize)>,
     /// The trains whose other ways to change are open under their quickest way.
@@ -350,6 +353,7 @@ pub fn run(data_dir: PathBuf, external_dir: Option<PathBuf>) -> Result<(), slint
         current,
         pinned: None,
         map_pinned: false,
+        route_hidden: false,
         open_legs: HashSet::new(),
         open_trains: HashSet::new(),
         keep_pin: false,
@@ -1036,10 +1040,12 @@ fn wire_options(ui: &AppWindow, app: &Shared) {
             }
             g.selected = i as usize;
             g.map_pinned = false;
+            g.route_hidden = false;
             g.fit_pending = true;
         }
         ui.set_selected(i);
         ui.set_map_pinned(false);
+        ui.set_map_route_hidden(false);
         show_selected_map(&ui, &a);
     });
 
@@ -1056,17 +1062,21 @@ fn wire_options(ui: &AppWindow, app: &Shared) {
         log::info!("unpin");
         let was_on_map = {
             let mut g = a.lock().unwrap();
+            let selected_was_pinned = g.views.get(g.selected).is_some_and(|v| is_pinned(&g, v));
+            let map_was_pinned = g.map_pinned;
+            g.route_hidden = hides_after_unpin(map_was_pinned, selected_was_pinned);
             g.current = None;
             g.pinned = None;
             g.keep_pin = false;
             g.pin_auto_open = None;
             g.open_legs.retain(|(k, _)| k != PIN);
             let _ = std::fs::remove_file(g.data_dir.join(CURRENT_FILE));
-            std::mem::take(&mut g.map_pinned)
+            std::mem::take(&mut g.map_pinned) || g.route_hidden
         };
         widget::refresh();
         widget::pin_alerts(false, false);
         ui.set_map_pinned(false);
+        ui.set_map_route_hidden(a.lock().unwrap().route_hidden);
         if was_on_map {
             a.lock().unwrap().fit_pending = true;
             show_selected_map(&ui, &a);
@@ -1084,9 +1094,11 @@ fn wire_options(ui: &AppWindow, app: &Shared) {
                 return;
             }
             g.map_pinned = true;
+            g.route_hidden = false;
             g.fit_pending = true;
         }
         ui.set_map_pinned(true);
+        ui.set_map_route_hidden(false);
         show_selected_map(&ui, &a);
         ui.set_tab(1);
     });
@@ -1827,18 +1839,21 @@ fn show_pin(ui: &AppWindow, app: &Shared) {
         let mut g = app.lock().unwrap();
         let over = !g.keep_pin && g.current.as_ref().is_some_and(|c| !c.is_current(today, now));
         if over {
+            let selected_was_pinned = g.views.get(g.selected).is_some_and(|v| is_pinned(&g, v));
+            g.route_hidden = hides_after_unpin(g.map_pinned, selected_was_pinned);
             g.current = None;
             g.pinned = None;
             g.open_legs.retain(|(k, _)| k != PIN);
             let _ = std::fs::remove_file(g.data_dir.join(CURRENT_FILE));
         }
-        over.then(|| std::mem::take(&mut g.map_pinned))
+        over.then(|| std::mem::take(&mut g.map_pinned) || g.route_hidden)
     };
     // The trip is over: take the pin off the options too, and off the map.
     if let Some(was_on_map) = dropped {
         widget::refresh();
         widget::pin_alerts(false, false);
         ui.set_map_pinned(false);
+        ui.set_map_route_hidden(app.lock().unwrap().route_hidden);
         if was_on_map {
             app.lock().unwrap().fit_pending = true;
             show_selected_map(ui, app);
@@ -2101,6 +2116,7 @@ fn show_plan(
                 if !keep {
                     g.selected = 0;
                     g.map_pinned = false;
+                    g.route_hidden = false;
                     g.fit_pending = true;
                 }
                 if !quiet {
@@ -2119,6 +2135,7 @@ fn show_plan(
                 // Every result starts folded; a tap opens one.
                 ui.set_expanded(-1);
                 ui.set_map_pinned(false);
+                ui.set_map_route_hidden(false);
                 ui.set_results(ModelRc::new(VecModel::from(Vec::<OptionRow>::new())));
             }
             apply_live(ui, app);
@@ -2161,7 +2178,8 @@ fn show_selected_map(ui: &AppWindow, app: &Shared) {
             }),
             _ => None,
         };
-        match pinned.as_ref().or(g.maps.get(g.selected)) {
+        let selected = if g.route_hidden { None } else { g.maps.get(g.selected) };
+        match pinned.as_ref().or(selected) {
             Some(e) => match &e.map {
                 Some(m) => (e.title.clone(), e.subtitle.clone(), legend_rows(m), m.is_empty()),
                 None => (e.title.clone(), e.subtitle.clone(), Vec::new(), true),
@@ -2196,10 +2214,54 @@ fn legend_rows(m: &JourneyMap) -> Vec<LegendRow> {
 
 /// The route on the Map tab: the pinned trip's, or the selected option's.
 fn shown_map(g: &App) -> Option<JourneyMap> {
-    if g.map_pinned {
-        g.pinned.as_ref().and_then(|v| v.map.clone())
+    match route_on_map(g.map_pinned, g.route_hidden) {
+        RouteOnMap::Pinned => g.pinned.as_ref().and_then(|v| v.map.clone()),
+        RouteOnMap::Selected => g.maps.get(g.selected).and_then(|e| e.map.clone()),
+        RouteOnMap::Nothing => None,
+    }
+}
+
+#[derive(Debug, PartialEq)]
+enum RouteOnMap {
+    Pinned,
+    Selected,
+    Nothing,
+}
+
+/// Which trip the map shows: the pinned one when it was opened on the map, else the
+/// selected option, unless that was just unpinned.
+fn route_on_map(map_pinned: bool, route_hidden: bool) -> RouteOnMap {
+    if map_pinned {
+        RouteOnMap::Pinned
+    } else if route_hidden {
+        RouteOnMap::Nothing
     } else {
-        g.maps.get(g.selected).and_then(|e| e.map.clone())
+        RouteOnMap::Selected
+    }
+}
+
+/// Whether unpinning leaves the map without a trip: when the map showed the pinned trip, or
+/// the option it falls back to is that same trip. Otherwise it keeps showing the option.
+fn hides_after_unpin(map_was_pinned: bool, selected_was_pinned: bool) -> bool {
+    map_was_pinned || selected_was_pinned
+}
+
+#[cfg(test)]
+mod unpin_tests {
+    use super::*;
+
+    #[test]
+    fn an_unpinned_trip_leaves_the_map() {
+        // Pinned trip open on the map, then unpinned: nothing, not the same trip as an option.
+        assert!(hides_after_unpin(true, false));
+        assert!(hides_after_unpin(true, true));
+        // The map showed the option that was pinned: it goes too.
+        assert!(hides_after_unpin(false, true));
+        // Another option on the map stays.
+        assert!(!hides_after_unpin(false, false));
+        assert_eq!(route_on_map(false, true), RouteOnMap::Nothing);
+        assert_eq!(route_on_map(false, false), RouteOnMap::Selected);
+        assert_eq!(route_on_map(true, true), RouteOnMap::Pinned);
     }
 }
 
