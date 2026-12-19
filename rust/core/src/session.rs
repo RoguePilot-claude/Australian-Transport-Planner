@@ -5,7 +5,7 @@
 use crate::links::WalkingLink;
 use crate::live::{realtime_trip_ids, with_live, LiveFeed, LiveLevel, TrainPick};
 use crate::map::{journey_map, JourneyMap, TrackShapes};
-use crate::names::{Labels, StopRef};
+use crate::names::{search_key, Labels, SearchQuery, StopRef};
 use crate::planner::Planner;
 use crate::settings::SortBy;
 use crate::settings::{self, Settings};
@@ -172,9 +172,9 @@ const NO_TIMETABLE: &str = "Load a timetable first";
 /// What the app calls each stop, made once per timetable.
 struct StopNames {
     labels: Labels,
-    /// Every served station's label once: (not a train station, label, label in lower case),
-    /// train stations first. Search runs on each key typed.
-    search: Vec<(bool, String, String)>,
+    /// Every served station's label once: (not a train station, label, label in lower case,
+    /// label as search compares it), train stations first. Search runs on each key typed.
+    search: Vec<(bool, String, String, String)>,
 }
 
 impl Default for Session {
@@ -458,8 +458,11 @@ impl Session {
         self.built.as_ref().map(|b| &b.2[..])
     }
 
-    /// Stations whose name matches `query`: names starting with it first, then names
-    /// containing it. Empty when the query is blank or already names a station exactly.
+    /// Stations whose name matches `query`: the one named exactly first, then names starting
+    /// with it, then names with a later word starting with it, then names containing it.
+    /// Punctuation and short words don't matter ("Perth Stat" finds "Perth Stn", "Manly
+    /// Wharf" finds "Manly, Wharf 1"; see [crate::names::search_key]). Empty when the query
+    /// is blank, or when the only match is the station it already names exactly.
     pub fn search(&mut self, date: Date, query: &str, max: usize) -> Vec<String> {
         let q = query.trim().to_lowercase();
         if q.is_empty() {
@@ -468,13 +471,32 @@ impl Session {
         let Some(names) = self.names(date) else {
             return Vec::new();
         };
-        let names = &names.search;
-        if names.iter().any(|n| n.2 == q) {
+        let words = SearchQuery::new(&q);
+        let mut found: Vec<(u8, usize)> = names
+            .search
+            .iter()
+            .enumerate()
+            .filter_map(|(k, n)| {
+                let rank = if n.2 == q {
+                    0
+                } else if n.2.starts_with(&q) {
+                    1
+                } else {
+                    match words.rank(&n.3) {
+                        Some(r) => 1 + r,
+                        None if n.2.contains(&q) => 3,
+                        None => return None,
+                    }
+                };
+                Some((rank, k))
+            })
+            .collect();
+        // Stable: train stations first among equals, as the list is kept.
+        found.sort_by_key(|f| f.0);
+        if found.len() == 1 && found[0].0 == 0 {
             return Vec::new();
         }
-        let starts = names.iter().filter(|n| n.2.starts_with(&q));
-        let contains = names.iter().filter(|n| !n.2.starts_with(&q) && n.2.contains(&q));
-        starts.chain(contains).take(max).map(|n| n.1.clone()).collect()
+        found.into_iter().take(max).map(|(_, k)| names.search[k].1.clone()).collect()
     }
 
     /// Makes the names [Session::search] looks through, from the timetable already built, so
@@ -499,11 +521,12 @@ impl Session {
             }
         }
         let labels = Labels::new(tt);
-        let mut search: Vec<(bool, String, String)> = (0..tt.stations.len() as u32)
+        let mut search: Vec<(bool, String, String, String)> = (0..tt.stations.len() as u32)
             .filter(|&i| tt.is_served(i))
             .map(|i| {
                 let label = labels.of(i).to_string();
-                (!tt.is_train_station(i), label.clone(), label.to_lowercase())
+                let key = search_key(&label);
+                (!tt.is_train_station(i), label.clone(), label.to_lowercase(), key)
             })
             .collect();
         search.sort_unstable();
@@ -528,7 +551,7 @@ impl Session {
 
     /// The station or stop `text` names, as planning finds it, for Settings' home and work.
     /// [Session::search] can't be used to check a name: it lists nothing for a name that's
-    /// already exact, which is what picking from the list gives.
+    /// exact and like no other, which is what picking from the list often gives.
     pub fn station_named(&mut self, date: Date, text: &str) -> Option<String> {
         self.stop(date, text).map(|r| r.name)
     }
@@ -1688,6 +1711,11 @@ pub(crate) mod tests {
         let d = Date::from_ymd(2026, 12, 14);
         // Train stations come first in the search, then stops.
         assert_eq!(s.search(d, "upf", 6), vec!["Upfield", "Upfield Station/Railway Pde"]);
+        // A name typed in full still lists the others that start with it, itself first.
+        assert_eq!(s.search(d, "Upfield", 6), vec!["Upfield", "Upfield Station/Railway Pde"]);
+        // Punctuation and short words: "Pde" is Parade, "/" a break between words.
+        assert_eq!(s.search(d, "upfield station railway parade", 6), vec!["Upfield Station/Railway Pde"]);
+        assert_eq!(s.search(d, "bell street sydney", 6), vec!["Bell St/Sydney Rd"]);
         let rows = s.plan(d, "Westall", "Bell St/Sydney Rd", 7 * 3600 + 55 * 60).unwrap();
         let legs = &rows[0].legs;
         assert_eq!(rows[0].arrive, "10:00", "{rows:?}");

@@ -263,6 +263,8 @@ impl StopIndex {
         if q.is_empty() {
             return Vec::new();
         }
+        // Punctuation and short words don't matter: "Perth Stat" finds "Perth Stn".
+        let words = crate::names::SearchQuery::new(query);
         let mut found: Vec<(u8, u8, &str, &str, u32)> = Vec::new();
         for (i, s) in self.stops.iter().enumerate() {
             let n = normalise_name(&s.name);
@@ -272,6 +274,8 @@ impl StopIndex {
                 1
             } else if n.contains(&q) {
                 2
+            } else if let Some(r) = words.rank(&crate::names::search_key(&s.name)) {
+                r
             } else {
                 continue;
             };
@@ -390,6 +394,8 @@ mod tests {
         let names: Vec<&str> = ix.search("westall", 10).iter().map(|&i| ix.get(i).name.as_str()).collect();
         assert_eq!(names, vec!["Westall", "Westall Station/Westall Rd"]);
         let names: Vec<&str> = ix.search("swanston", 10).iter().map(|&i| ix.get(i).name.as_str()).collect();
+        assert_eq!(names, vec!["13-Federation Square/Swanston St"]);
+        let names: Vec<&str> = ix.search("Swanston Street", 10).iter().map(|&i| ix.get(i).name.as_str()).collect();
         assert_eq!(names, vec!["13-Federation Square/Swanston St"]);
         assert!(ix.search("  ", 10).is_empty());
     }

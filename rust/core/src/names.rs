@@ -90,6 +90,113 @@ impl StopRef {
     }
 }
 
+/// Words written short in stop names, and the whole word each stands for. Both sides of a
+/// search are put in the long form, so "Perth Stat" finds "Perth Stn" and "Smith Street"
+/// finds "Smith St". ("St" is also Saint: "St Kilda" becomes "street kilda" on both sides,
+/// so it still matches.)
+const SHORT_WORDS: &[(&str, &str)] = &[
+    ("stn", "station"),
+    ("st", "street"),
+    ("rd", "road"),
+    ("ave", "avenue"),
+    ("av", "avenue"),
+    ("hwy", "highway"),
+    ("pde", "parade"),
+    ("cres", "crescent"),
+    ("cr", "crescent"),
+    ("dr", "drive"),
+    ("pl", "place"),
+    ("ct", "court"),
+    ("sq", "square"),
+    ("tce", "terrace"),
+    ("blvd", "boulevard"),
+    ("esp", "esplanade"),
+    ("gr", "grove"),
+    ("ln", "lane"),
+    ("hts", "heights"),
+    ("mt", "mount"),
+    ("nth", "north"),
+    ("sth", "south"),
+    ("ctr", "centre"),
+];
+
+/// The short form of a whole word, if it has one ("station" -> "stn").
+fn short_of(word: &str) -> Option<&'static str> {
+    SHORT_WORDS.iter().find(|(_, long)| *long == word).map(|(short, _)| *short)
+}
+
+/// The long form of a word ("stn" -> "station"), or the word itself.
+fn long_of(word: &str) -> &str {
+    SHORT_WORDS.iter().find(|(short, _)| *short == word).map_or(word, |(_, long)| long)
+}
+
+/// A name as station search compares it: lower case, accents off, apostrophes dropped, any
+/// other punctuation a break between words, and short words written out ("Manly, Wharf 1"
+/// -> "manly wharf 1", "Perth Stn" -> "perth station").
+pub fn search_key(name: &str) -> String {
+    search_words(name).iter().map(|w| long_of(w)).collect::<Vec<_>>().join(" ")
+}
+
+fn search_words(text: &str) -> Vec<String> {
+    let mut plain = String::with_capacity(text.len());
+    for ch in text.chars().flat_map(char::to_lowercase) {
+        match ch {
+            '\'' | '’' | '‘' => {}
+            'à' | 'á' | 'â' | 'ä' | 'ā' | 'ã' | 'å' => plain.push('a'),
+            'è' | 'é' | 'ê' | 'ë' | 'ē' => plain.push('e'),
+            'ì' | 'í' | 'î' | 'ï' | 'ī' => plain.push('i'),
+            'ò' | 'ó' | 'ô' | 'ö' | 'ō' | 'õ' => plain.push('o'),
+            'ù' | 'ú' | 'û' | 'ü' | 'ū' => plain.push('u'),
+            'ç' => plain.push('c'),
+            'ñ' => plain.push('n'),
+            c if c.is_alphanumeric() => plain.push(c),
+            _ => plain.push(' '),
+        }
+    }
+    plain.split_whitespace().map(str::to_string).collect()
+}
+
+/// What was typed into a station box, ready to compare with [search_key]s. Every word but
+/// the last is whole; the last may be half typed.
+pub struct SearchQuery {
+    whole: Vec<String>,
+    last: String,
+}
+
+impl SearchQuery {
+    pub fn new(text: &str) -> SearchQuery {
+        let mut words = search_words(text);
+        let last = words.pop().unwrap_or_default();
+        SearchQuery { whole: words.iter().map(|w| long_of(w).to_string()).collect(), last }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.last.is_empty()
+    }
+
+    /// Where in a name (its [search_key]) the words typed are found, in order and side by
+    /// side: 0 when the name starts with them, 1 when a later word does, None when they
+    /// aren't there.
+    pub fn rank(&self, key: &str) -> Option<u8> {
+        if self.is_empty() {
+            return None;
+        }
+        let words: Vec<&str> = key.split(' ').collect();
+        let n = self.whole.len();
+        (0..words.len().saturating_sub(n))
+            .find(|&i| {
+                self.whole.iter().zip(&words[i..]).all(|(q, w)| q == w) && self.last_matches(words[i + n])
+            })
+            .map(|i| if i == 0 { 0 } else { 1 })
+    }
+
+    /// The half-typed last word: the start of a name's word, of that word written short
+    /// ("stn" for "station"), or the short form of the word ("rd" typed, "road" in the name).
+    fn last_matches(&self, word: &str) -> bool {
+        word.starts_with(&self.last) || short_of(word).is_some_and(|s| s.starts_with(&self.last)) || long_of(&self.last) == word
+    }
+}
+
 /// One line, no tabs: names and ids are kept in tab-separated lines.
 fn clean(s: &str) -> String {
     s.replace(['\t', '\n', '\r'], " ").trim().to_string()
@@ -128,6 +235,26 @@ mod tests {
         assert_eq!(l.find(" Raglan St/Albert St (Ballarat) "), Some(2));
         assert_eq!(l.find("Raglan St"), None);
         assert_eq!(tt.station_by_id("c"), Some(2));
+    }
+
+    #[test]
+    fn search_skips_punctuation_and_short_words() {
+        let rank = |typed: &str, name: &str| SearchQuery::new(typed).rank(&search_key(name));
+        assert_eq!(search_key("Manly, Wharf 1"), "manly wharf 1");
+        assert_eq!(search_key("Perth Stn"), "perth station");
+        assert_eq!(rank("Perth Stat", "Perth Stn"), Some(0));
+        assert_eq!(rank("perth stn", "Perth Station"), Some(0));
+        assert_eq!(rank("Manly Wharf", "Manly, Wharf 1"), Some(0));
+        assert_eq!(rank("smith street", "Smith St/Gertrude St"), Some(0));
+        assert_eq!(rank("gertrude st", "Smith St/Gertrude St"), Some(1));
+        assert_eq!(rank("dandenong rd", "Dandenong Road/Chapel St"), Some(0));
+        assert_eq!(rank("st kil", "St Kilda Rd/Toorak Rd"), Some(0));
+        assert_eq!(rank("o'connor", "OConnor St"), Some(0));
+        assert_eq!(rank("mangere", "Māngere Bridge"), Some(0));
+        // Words must come in order and side by side.
+        assert_eq!(rank("wharf manly", "Manly, Wharf 1"), None);
+        assert_eq!(rank("perth x", "Perth Stn"), None);
+        assert_eq!(rank("  ", "Perth Stn"), None);
     }
 
     #[test]
