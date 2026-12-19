@@ -25,13 +25,13 @@ rm -rf "$OUT"
 mkdir -p "$APP"
 
 # The app as a static library (Cargo.toml makes it a cdylib, for Android).
-cargo rustc --release --lib --crate-type staticlib --target "$TARGET" -p trainplanner-android \
+cargo --color never rustc --release --lib --crate-type staticlib --target "$TARGET" -p trainplanner-android \
   -- --print native-static-libs 2> "$OUT/cargo.log" || { cat "$OUT/cargo.log"; exit 1; }
 grep -E "^(warning|error)" "$OUT/cargo.log" || true
 LIB="$ROOT/target/$TARGET/release/libtrainplanner_android.a"
 # The system libraries it needs, as rustc lists them, plus the frameworks src/ios.rs and
 # Slint use (rustc only lists them when it built the library just now).
-NATIVE=$(sed -n 's/.*native-static-libs: //p' "$OUT/cargo.log" | tail -1)
+NATIVE=$(sed -n 's/.*native-static-libs: //p' "$OUT/cargo.log" | tail -1 | perl -pe 's/\e\[[0-9;]*m//g')
 FRAMEWORKS="-framework Foundation -framework UIKit -framework CoreFoundation -framework CoreGraphics -framework CoreText \
   -framework QuartzCore -framework Metal -framework CoreLocation -framework UserNotifications -framework EventKit \
   -framework EventKitUI -framework Network -framework Security -framework SystemConfiguration -lobjc -lc++ -liconv"
