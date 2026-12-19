@@ -4,7 +4,7 @@
 
 use crate::links::WalkingLink;
 use crate::live::{realtime_trip_ids, with_live, LiveFeed, LiveLevel, TrainPick};
-use crate::map::{journey_map, JourneyMap, TrackShapes};
+use crate::map::{journey_map, JourneyMap, LatLon, TrackShapes};
 use crate::names::{search_key, Labels, SearchQuery, StopRef};
 use crate::planner::Planner;
 use crate::settings::SortBy;
@@ -65,6 +65,23 @@ pub struct LegView {
     pub color: u32,
 }
 
+/// One end of a trip by bike: a stop, by the name in its box, or a spot on the map (an
+/// address, a tapped spot, or where you are) with the name to show for it.
+#[derive(Clone, Debug, PartialEq)]
+pub enum PlanEnd {
+    Stop(String),
+    Spot(String, LatLon),
+}
+
+impl PlanEnd {
+    /// What its box shows.
+    pub fn text(&self) -> &str {
+        match self {
+            PlanEnd::Stop(t) | PlanEnd::Spot(t, _) => t,
+        }
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct OptionView {
     pub label: String,
@@ -98,6 +115,9 @@ pub struct OptionView {
     pub map: Option<JourneyMap>,
     /// The timetable's id for each train ridden, in order.
     pub trip_ids: Vec<String>,
+    /// A ride and train trip's train part, as a trip of its own to pin: the station got on
+    /// at, the one got off at, and when the train leaves and gets in.
+    pub train_part: Option<(String, String, Seconds, Seconds)>,
     /// From [Session::plan_trains]: which of the trains this option leaves on (0 for the
     /// first), whether it's that train's quickest way (shown first, the rest nested under
     /// it), and on that quickest way, how many other ways there are on the same train.
@@ -722,14 +742,25 @@ impl Session {
 
     /// Bike routes, and bike and train trips, from `from` to `to` (the Bike chip; see
     /// [crate::bikeplan]). They aren't laid over live times or kept for live news.
-    pub fn plan_bikes(&mut self, date: Date, from: &str, to: &str, time: Seconds, arrive_by: bool, city: crate::city::City) -> Result<Vec<OptionView>, String> {
+    pub fn plan_bikes(&mut self, date: Date, from: &PlanEnd, to: &PlanEnd, time: Seconds, arrive_by: bool, city: crate::city::City) -> Result<Vec<OptionView>, String> {
         let streets = self.streets.clone().ok_or(crate::bikeplan::NO_STREET_MAP)?;
         self.ensure(date).ok_or(NO_TIMETABLE)?;
-        let ids = (self.stop_id(date, from), self.stop_id(date, to));
+        let ids = [from, to].map(|e| match e {
+            PlanEnd::Stop(text) => self.stop_id(date, text),
+            PlanEnd::Spot(..) => None,
+        });
         let (tt, _) = self.plan_tt(date).ok_or(NO_TIMETABLE)?;
-        let find = |id: Option<String>, text: &str| id.and_then(|id| tt.station_by_id(&id)).ok_or_else(|| format!("No station called \"{text}\""));
-        let (a, b) = (find(ids.0, from)?, find(ids.1, to)?);
-        if a == b {
+        let end = |e: &PlanEnd, id: &Option<String>| -> Result<crate::bikeplan::End, String> {
+            match e {
+                PlanEnd::Spot(name, at) => Ok(crate::bikeplan::End::spot(name, *at)),
+                PlanEnd::Stop(text) => {
+                    let s = id.as_ref().and_then(|id| tt.station_by_id(id)).ok_or_else(|| format!("No station called \"{text}\""))?;
+                    crate::bikeplan::End::station(tt, s).ok_or_else(|| format!("The timetable doesn't say where {text} is, so there's no bike route."))
+                }
+            }
+        };
+        let (a, b) = (end(from, &ids[0])?, end(to, &ids[1])?);
+        if a.station.is_some() && a.station == b.station {
             return Err("From and To are the same station".into());
         }
         let input = crate::bikeplan::Input {

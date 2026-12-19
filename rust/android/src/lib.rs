@@ -37,9 +37,9 @@ use trainplanner_core::look::LOOKS;
 use trainplanner_core::names::StopRef;
 use trainplanner_core::recent;
 use trainplanner_core::savedwatch::SavedWatch;
-use trainplanner_core::settings::{DarkMode, Modes, Settings, SortBy, BIKE_PROFILE_KEYS, CUTOFF_CHOICES, MAX_RIDE_CHOICES, EXTRA_CHANGE_CHOICES, GET_OFF_CHOICES, WALK_CHOICES, WAY_BACK_CHOICES};
+use trainplanner_core::settings::{DarkMode, Modes, Sections, Settings, SortBy, BIKE_PROFILE_KEYS, CUTOFF_CHOICES, MAX_RIDE_CHOICES, EXTRA_CHANGE_CHOICES, GET_OFF_CHOICES, WALK_CHOICES, WAY_BACK_CHOICES};
 use trainplanner_core::motion::Motion;
-use trainplanner_core::session::{OptionView, Session, TrainInfo};
+use trainplanner_core::session::{OptionView, PlanEnd, Session, TrainInfo};
 use trainplanner_core::{clock, entered_time, parse_clock, time_entry, Date as Day, Feed};
 use std::collections::HashSet;
 
@@ -390,8 +390,17 @@ struct App {
     /// A second stop tapped on the first one's lines: (the first, the second). It counts only
     /// while the first is still `picked`.
     pair: Option<(u32, u32)>,
-    /// A place found by the map's search, marked on the map.
+    /// A place found by the map's search, or a spot tapped on the map, marked on the map.
     place: Option<(LatLon, String)>,
+    /// A spot (an address, a tapped spot, where you are) in the From box (0) or To box (1),
+    /// with the name the box shows: it counts while the box still says that.
+    box_spot: [Option<(LatLon, String)>; 2],
+    /// Whether the plan on screen is a ride (Ride tab, or the Bike chip), and so on Ride.
+    plan_ride: bool,
+    /// Navigate here was tapped before the phone knew where it was: go once it does.
+    navigate_pending: bool,
+    /// Ride's Where I am was tapped by From (1) or To (2) before the phone knew where it was.
+    here_pending: Option<i32>,
     /// Where the phone was when last asked, and whether it's being asked now (and the map
     /// should move there when it answers).
     me: Option<LatLon>,
@@ -589,6 +598,10 @@ pub fn run(base_dir: PathBuf, external_dir: Option<PathBuf>) -> Result<(), slint
         picked: None,
         pair: None,
         place: None,
+        box_spot: [None, None],
+        plan_ride: false,
+        navigate_pending: false,
+        here_pending: None,
         me: None,
         me_acc: 0.0,
         following: false,
@@ -910,6 +923,7 @@ fn wire_trip_boxes(ui: &AppWindow, app: &Shared) {
         let (f, t) = (ui.get_from_text(), ui.get_to_text());
         ui.set_from_text(t);
         ui.set_to_text(f);
+        a.lock().unwrap().box_spot.swap(0, 1);
         show_favourites(&ui, &a);
     });
 }
@@ -1256,7 +1270,7 @@ fn wire_plans(ui: &AppWindow, app: &Shared) {
         let (from, to) = if reverse { (f.to, f.from) } else { (f.from, f.to) };
         ui.set_from_text(from.into());
         ui.set_to_text(to.into());
-        ui.set_tab(0);
+        ui.set_tab(plan_tab(&ui));
         ui.set_arrive_by(false);
         plan(&ui, &a);
         show_favourites(&ui, &a);
@@ -1287,7 +1301,7 @@ fn wire_plans(ui: &AppWindow, app: &Shared) {
         ui.set_day_offset(c.date.0 - local_now().0 .0);
         refresh_date_label(&ui);
         ui.set_arrive_by(false);
-        ui.set_tab(0);
+        ui.set_tab(plan_tab(&ui));
         let then: Option<AfterPlan> = pin_best.then(|| -> AfterPlan {
             Box::new(|ui: &AppWindow, app: &Shared| {
                 // The one suggested on the card: the soonest in, whatever order the list is in.
@@ -1312,7 +1326,7 @@ fn wire_plans(ui: &AppWindow, app: &Shared) {
         let Some(c) = a.lock().unwrap().current.clone() else { return };
         ui.set_from_text(c.to.into());
         ui.set_to_text(c.from.into());
-        ui.set_tab(0);
+        ui.set_tab(plan_tab(&ui));
         ui.set_arrive_by(false);
         plan(&ui, &a);
         show_favourites(&ui, &a);
@@ -1489,6 +1503,8 @@ fn wire_settings_choices(ui: &AppWindow, app: &Shared) {
                 31 => s.dark_mode = DarkMode::CHOICES.get(index.max(0) as usize).copied().unwrap_or_default(),
                 // By bike: the Bike chip on the Trip tab, and the bike choices in Settings > Trips.
                 32 => s.bike = index == 1,
+                // Which sections show: Plan and Ride, public transport only, bikes only.
+                37 => s.sections = Sections::ALL.get(index.max(0) as usize).copied().unwrap_or_default(),
                 33 => s.vehicle = trainplanner_core::bikes::Vehicle::ALL.get(index.max(0) as usize).copied().unwrap_or_default(),
                 36 => s.max_ride_km = MAX_RIDE_CHOICES.get(index.max(0) as usize).copied().unwrap_or(0),
                 34 => s.avoid_hills = index == 1,
@@ -1839,6 +1855,9 @@ fn wire_map_view(ui: &AppWindow, app: &Shared) {
         let ui = weak.unwrap();
         {
             let mut g = a.lock().unwrap();
+            // Something open (a stop, a train, a spot) closes on a tap beside it; with nothing
+            // open, a tap on an empty spot marks it, to go from or to.
+            let was_open = g.picked.is_some() || g.picked_train.is_some() || g.place.is_some();
             // A train first: it sits over the stops.
             let train = train_at(&g, x as f64, y as f64, 26.0);
             if train != g.picked_train {
@@ -1862,12 +1881,26 @@ fn wire_map_view(ui: &AppWindow, app: &Shared) {
                 g.pair = None;
                 g.picked = if train.is_some() { None } else { g.stops.as_ref().and_then(|ix| ix.at_point(&g.view, x as f64, y as f64, 26.0)) };
             }
+            if g.picked.is_some() || train.is_some() || (was_open && ui.get_pick_target() == 0) {
+                g.place = None;
+            } else {
+                let at = g.view.unproject(x as f64, y as f64);
+                g.place = Some((at, spot_name(&g, at)));
+            }
             keep_followed_in_middle(&mut g);
         }
+        // Planning trains: the stops near a spot tapped, to pick from.
+        let spot = {
+            let g = a.lock().unwrap();
+            g.place.clone().filter(|_| g.picked.is_none() && !rides(&g.session.settings(), plan_tab(&ui)))
+        };
         show_finds(&ui, &a, Vec::new());
         show_stop(&ui, &a);
         show_train(&ui, &a);
         draw_map(&ui, &a);
+        if let Some((at, name)) = spot {
+            suggest_stops_near(&ui, &a, at, &name, false);
+        }
     });
 }
 
@@ -2018,6 +2051,16 @@ fn wire_location(ui: &AppWindow, app: &Shared) {
     ui.on_tab_shown(move |tab| {
         let ui = weak.unwrap();
         location_tick(&ui, &a);
+        // Plan shows trains and Ride shows rides: a plan of the other kind goes.
+        if tab == 0 || tab == 6 {
+            let other = {
+                let g = a.lock().unwrap();
+                !g.views.is_empty() && g.plan_ride != rides(&g.session.settings(), tab)
+            };
+            if other {
+                clear_plan(&ui, &a);
+            }
+        }
         // The Now tab and the home screen list how each line is running: fresh live info
         // for it when what's kept is more than two minutes old.
         if tab == 0 || tab == 5 {
@@ -2033,8 +2076,105 @@ fn wire_location(ui: &AppWindow, app: &Shared) {
     });
 }
 
+/// The name a box shows for where you are.
+const WHERE_I_AM: &str = "Where I am";
+
+/// Navigate here on a spot's card: from where you are to the spot, planned the way you
+/// travel (a ride when Ride is on), and with a ride, its voice directions started.
+fn navigate_here(ui: &AppWindow, app: &Shared) {
+    let (me, place, ride) = {
+        let g = app.lock().unwrap();
+        let s = g.session.settings();
+        // Directions to follow are a ride's: a ride whenever Ride is on.
+        let ride = s.sections.ride();
+        (g.me, g.place.clone(), ride)
+    };
+    let Some((at, name)) = place else { return };
+    let Some(me) = me else {
+        {
+            let mut g = app.lock().unwrap();
+            g.navigate_pending = true;
+            g.loc_asked = true;
+            g.loc_later = false;
+            save_location(&g);
+        }
+        ui.set_map_note("Finding where you are…".into());
+        locate(ui, app, false);
+        return;
+    };
+    if trainplanner_core::geo::metres(me, at) < 30.0 {
+        ui.set_map_note("You're already there.".into());
+        return;
+    }
+    {
+        let mut g = app.lock().unwrap();
+        g.place = None;
+        g.picked = None;
+    }
+    ui.set_plan_tab(if ride { 6 } else { 0 });
+    set_box_spot(ui, app, 1, me, WHERE_I_AM);
+    set_box_spot(ui, app, 2, at, &name);
+    show_stop(ui, app);
+    // Now, today.
+    let (date, now) = local_now();
+    ui.set_day_offset(0);
+    refresh_date_label(ui);
+    ui.set_arrive_by(false);
+    ui.set_time_text(clock(now).into());
+    {
+        let mut g = app.lock().unwrap();
+        g.time_text = clock(now);
+        g.time_by_hand = false;
+    }
+    let then: AfterPlan = Box::new(move |ui, a| {
+        let ok = a.lock().unwrap().views.iter().any(|v| v.has_journey);
+        if !ok {
+            ui.set_tab(plan_tab(ui));
+            return;
+        }
+        if ride {
+            // The first ride that fits: on the map, with its directions spoken.
+            let first = a.lock().unwrap().views.iter().position(|v| v.has_journey && !v.rides.is_empty());
+            if let Some(i) = first {
+                ui.invoke_select(i as i32);
+                ui.set_tab(1);
+                ui.invoke_ride_start();
+                return;
+            }
+        }
+        ui.set_tab(plan_tab(ui));
+    });
+    run_plan_then(ui, app, (WHERE_I_AM.to_string(), name, now, date), false, false, Some(then));
+}
+
 /// Picking a stop or a train on the map to plan with.
 fn wire_map_picks(ui: &AppWindow, app: &Shared) {
+    let weak = ui.as_weak();
+    let a = app.clone();
+    ui.on_navigate_here(move || navigate_here(&weak.unwrap(), &a));
+    let weak = ui.as_weak();
+    let a = app.clone();
+    ui.on_here_pick(move |which| {
+        let ui = weak.unwrap();
+        hide_box_matches(&ui);
+        let me = a.lock().unwrap().me;
+        // A fix from the last few minutes is good enough; otherwise ask the phone.
+        let fresh = matches!(location::fix(), Fix::At(_, _, age) if age < 180);
+        match me {
+            Some(p) if fresh => set_box_spot(&ui, &a, which, p, WHERE_I_AM),
+            _ => {
+                {
+                    let mut g = a.lock().unwrap();
+                    g.here_pending = Some(which);
+                    g.loc_asked = true;
+                    g.loc_later = false;
+                    save_location(&g);
+                }
+                ui.set_error("Finding where you are…".into());
+                locate(&ui, &a, false);
+            }
+        }
+    });
     let weak = ui.as_weak();
     let a = app.clone();
     ui.on_pick_on_map(move |target| {
@@ -2109,7 +2249,7 @@ fn wire_map_picks(ui: &AppWindow, app: &Shared) {
         ui.set_pick_target(0);
         ui.set_map_note("".into());
         show_stop(&ui, &a);
-        ui.set_tab(0);
+        ui.set_tab(plan_tab(&ui));
         ui.set_arrive_by(false);
         plan(&ui, &a);
         show_favourites(&ui, &a);
@@ -2156,32 +2296,38 @@ fn wire_map_picks(ui: &AppWindow, app: &Shared) {
         hide_box_matches(&ui);
         ui.set_pick_target(0);
         show_train(&ui, &a);
-        ui.set_tab(0);
+        ui.set_tab(plan_tab(&ui));
         plan(&ui, &a);
     });
     let weak = ui.as_weak();
     let a = app.clone();
     ui.on_use_stop(move |which| {
         let ui = weak.unwrap();
-        let name = {
+        let (name, spot) = {
             let mut g = a.lock().unwrap();
             let name = g.picked.and_then(|i| stop_label(&mut g, i));
+            // No stop open: the spot or address on the map.
+            let spot = if name.is_none() { g.place.take() } else { None };
             g.picked = None;
             g.pair = None;
-            name
+            (name, spot)
         };
-        let Some(name) = name else { return };
-        if which == 2 {
-            ui.set_to_text(name.into());
+        if let Some((at, name)) = spot {
+            set_box_spot(&ui, &a, which, at, &name);
         } else {
-            ui.set_from_text(name.into());
+            let Some(name) = name else { return };
+            if which == 2 {
+                ui.set_to_text(name.into());
+            } else {
+                ui.set_from_text(name.into());
+            }
         }
         hide_box_matches(&ui);
         ui.set_pick_target(0);
         ui.set_map_note("".into());
         show_stop(&ui, &a);
         show_favourites(&ui, &a);
-        ui.set_tab(0);
+        ui.set_tab(plan_tab(&ui));
     });
 }
 
@@ -2354,8 +2500,23 @@ fn show_settings(ui: &AppWindow, s: &Settings) {
     ui.set_saved_watch_index(SavedWatch::CHOICES.iter().position(|&w| w == s.saved_watch).unwrap_or(0) as i32);
     ui.set_step_free(s.step_free);
     ui.set_step_free_index(if s.step_free { 1 } else { 0 });
-    ui.set_bike(s.bike);
+    ui.set_bike(false);
     ui.set_bike_index(if s.bike { 1 } else { 0 });
+    ui.set_sections(Sections::ALL.iter().position(|&x| x == s.sections).unwrap_or(0) as i32);
+    ui.set_sections_index(Sections::ALL.iter().position(|&x| x == s.sections).unwrap_or(0) as i32);
+    // Off a tab that the sections no longer show.
+    if !s.sections.plan() {
+        ui.set_plan_tab(6);
+        if matches!(ui.get_tab(), 0 | 4) {
+            ui.set_tab(6);
+        }
+    }
+    if !s.sections.ride() {
+        ui.set_plan_tab(0);
+        if ui.get_tab() == 6 {
+            ui.set_tab(0);
+        }
+    }
     ui.set_vehicle_index(trainplanner_core::bikes::Vehicle::ALL.iter().position(|&v| v == s.vehicle).unwrap_or(0) as i32);
     ui.set_bike_chip(if s.vehicle == trainplanner_core::bikes::Vehicle::EScooter { "Scooter" } else { "Bike" }.into());
     ui.set_max_ride_choices(strings(MAX_RIDE_CHOICES.iter().map(|&k| if k == 0 { "No limit".to_string() } else { format!("{k} km (hills count against it with a motor)") }).collect()));
@@ -2475,10 +2636,10 @@ fn step_trains(ui: &AppWindow, app: &Shared, earlier: bool) {
         None,
     }
     let (step, arrive_by) = {
-        let g = app.lock().unwrap();
+        let mut g = app.lock().unwrap();
         let Some((from, to, asked, date)) = g.last_request.clone() else { return };
         let arrive_by = g.arrive_by;
-        if g.session.settings().bike {
+        if g.plan_ride {
             // By bike: a quarter of an hour either way.
             let t = asked + if earlier { -900 } else { 900 };
             drop(g);
@@ -2491,9 +2652,9 @@ fn step_trains(ui: &AppWindow, app: &Shared, earlier: bool) {
         // A step moves past all the trains on screen.
         let step = match (arrive_by, earlier, first_arrival, last_departure) {
             (false, false, _, Some(d)) => Step::At(d + 60),
-            (false, true, Some(a), _) => Step::LeaveForEarlier(g.session.clone(), date, from, to, a),
+            (false, true, Some(a), _) => Step::LeaveForEarlier(g.session.clone(), date, stop_for(&mut g, 0, &from), stop_for(&mut g, 1, &to), a),
             (true, true, Some(a), _) if a >= 60 => Step::At(a - 60),
-            (true, false, _, Some(d)) => Step::ArriveForLater(g.session.clone(), date, from, to, d + 60),
+            (true, false, _, Some(d)) => Step::ArriveForLater(g.session.clone(), date, stop_for(&mut g, 0, &from), stop_for(&mut g, 1, &to), d + 60),
             _ => Step::None,
         };
         (step, arrive_by)
@@ -2576,12 +2737,18 @@ fn pin(ui: &AppWindow, app: &Shared, i: i32) {
         if !v.has_journey {
             return;
         }
-        if v.legs.iter().any(|l| l.kind == "bike") {
+        let trip = if let Some((on, off, leaves, gets_in)) = v.train_part.clone() {
+            // A ride and a train (or Ride's train from a stop): its train part is pinned, with
+            // alerts and live news like any trip.
+            CurrentTrip { from: on, to: off, time: leaves, date, label: v.label.clone(), depart_at: leaves, arrive_at: gets_in, trips: v.trip_ids.clone() }
+        } else if v.legs.iter().any(|l| l.kind == "bike") {
+            // A ride on its own is followed with Voice directions instead.
             drop(g);
-            ui.set_error("Bike and scooter trips can't be pinned yet. Open one on the map to follow it.".into());
+            ui.set_error("A ride on its own can't be pinned. Open it on the map and tap Voice directions to follow it.".into());
             return;
-        }
-        let trip = CurrentTrip { from, to, time, date, label: v.label.clone(), depart_at: v.depart_at, arrive_at: v.arrive_at, trips: v.trip_ids.clone() };
+        } else {
+            CurrentTrip { from, to, time, date, label: v.label.clone(), depart_at: v.depart_at, arrive_at: v.arrive_at, trips: v.trip_ids.clone() }
+        };
         log::info!("pin: {} {} at {}, same as pinned: {}", trip.date, trip.label, clock(trip.depart_at), g.current.as_ref() == Some(&trip));
         let (today, now) = local_now();
         g.keep_pin = !trip.is_current(today, now);
@@ -2861,10 +3028,14 @@ fn run_plan(ui: &AppWindow, app: &Shared, request: (String, String, i32, Day), a
 fn run_plan_then(ui: &AppWindow, app: &Shared, request: (String, String, i32, Day), arrive_by: bool, quiet: bool, then: Option<AfterPlan>) {
     let (from, to, time, date) = request.clone();
     let started = std::time::Instant::now();
-    let (mut session, live, generation) = {
+    let (mut session, live, generation, ride, ends, stops) = {
         let mut g = app.lock().unwrap();
         g.plan_generation += 1;
-        (g.session.clone(), live_for(&g, date), g.plan_generation)
+        let ride = rides(&g.session.settings(), plan_tab(ui));
+        // A ride goes from and to the spots themselves; trains from the stops nearest them.
+        let ends = [box_end(&g, 0, &from), box_end(&g, 1, &to)];
+        let stops = (stop_for(&mut g, 0, &from), stop_for(&mut g, 1, &to));
+        (g.session.clone(), live_for(&g, date), g.plan_generation, ride, ends, stops)
     };
     if !quiet {
         ui.set_error("".into());
@@ -2875,10 +3046,10 @@ fn run_plan_then(ui: &AppWindow, app: &Shared, request: (String, String, i32, Da
     std::thread::spawn(move || {
         // Laying the live times over the day's timetable makes a copy of it: done here too.
         session.set_live(date, live.as_ref());
-        let result = if session.settings().bike {
-            session.plan_bikes(date, &from, &to, time, arrive_by, city())
+        let result = if ride {
+            session.plan_bikes(date, &ends[0], &ends[1], time, arrive_by, city())
         } else {
-            session.plan_trains(date, &from, &to, time, arrive_by, TRAINS_SHOWN)
+            session.plan_trains(date, &stops.0, &stops.1, time, arrive_by, TRAINS_SHOWN)
         };
         let _ = weak.upgrade_in_event_loop(move |ui| {
             {
@@ -2888,6 +3059,7 @@ fn run_plan_then(ui: &AppWindow, app: &Shared, request: (String, String, i32, Da
                 }
                 if result.is_ok() {
                     g.session.adopt_plan(session);
+                    g.plan_ride = ride;
                 }
             }
             show_plan(&ui, &a, request, arrive_by, quiet, started, result);
@@ -2988,8 +3160,12 @@ fn show_plan(
                     g.open_trains.clear();
                     g.open_legs.retain(|(k, _)| k == PIN);
                     g.planned_at = Some(Instant::now());
-                    let _ = std::fs::write(g.data_dir.join(LAST_TRIP_FILE), format!("{from}\t{to}"));
-                    let stops = [stop_of(&mut g, date, &from), stop_of(&mut g, date, &to)];
+                    // Spots aren't stops: they're not kept as the last trip or as recent stops.
+                    let spot = [box_end(&g, 0, &from), box_end(&g, 1, &to)].map(|e| matches!(e, PlanEnd::Spot(..)));
+                    if !spot[0] && !spot[1] {
+                        let _ = std::fs::write(g.data_dir.join(LAST_TRIP_FILE), format!("{from}\t{to}"));
+                    }
+                    let stops: Vec<StopRef> = [(&from, spot[0]), (&to, spot[1])].into_iter().filter(|x| !x.1).map(|x| stop_of(&mut g, date, x.0)).collect();
                     g.recent = recent::push(&g.recent, &stops);
                     let _ = std::fs::write(g.data_dir.join(RECENT_FILE), recent::encode(&g.recent));
                 }
@@ -3917,7 +4093,28 @@ fn show_stop(ui: &AppWindow, app: &Shared) {
     let mut g = app.lock().unwrap();
     let stop = g.picked.zip(g.stops.as_ref()).filter(|(i, s)| (*i as usize) < s.len()).map(|(i, s)| s.get(i).clone());
     g.walk_to_stop = None;
+    ui.set_stop_spot(false);
     let Some(stop) = stop else {
+        // A spot or an address found: go from it, to it, or there from where you are.
+        if let Some((at, name)) = g.place.clone() {
+            let s = g.session.settings();
+            let ends = rides(&s, plan_tab(ui));
+            let mut detail = match (ends, s.sections.ride()) {
+                (true, _) => "Ride from or to here, or tap Navigate here to go from where you are.".to_string(),
+                (false, true) => "Pick a stop near it, below or on the map, or tap Navigate here to ride there.".to_string(),
+                (false, false) => "Pick a stop near it, below or on the map.".to_string(),
+            };
+            ui.set_spot_ends(ends);
+            ui.set_spot_navigate(s.sections.ride());
+            if let Some(me) = g.me {
+                detail = format!("{} from you. {detail}", stops::distance_label(trainplanner_core::geo::metres(me, at)));
+            }
+            ui.set_stop_name(name.into());
+            ui.set_stop_detail(detail.into());
+            ui.set_stop_pair(false);
+            ui.set_stop_spot(true);
+            return;
+        }
         ui.set_stop_name("".into());
         ui.set_stop_detail("".into());
         return;
@@ -4177,15 +4374,33 @@ fn find_picked(ui: &AppWindow, app: &Shared, i: usize) {
         // The address stays on the map; the stop opens with From here and To here.
         Find::NearStop(s, _) => open_found_stop(ui, app, s, false),
         Find::Place(p) => {
+            let ride = rides(&app.lock().unwrap().session.settings(), plan_tab(ui));
+            let target = ui.get_pick_target();
+            ui.invoke_release_search();
+            if ride && (target == 1 || target == 2) {
+                // Searched from Ride's From or To box: the address itself goes in the box.
+                show_finds(ui, app, Vec::new());
+                ui.set_pick_target(0);
+                ui.set_map_note("".into());
+                set_box_spot(ui, app, target, p.at, &p.name);
+                show_favourites(ui, app);
+                ui.set_tab(plan_tab(ui));
+                return;
+            }
             {
                 let mut g = app.lock().unwrap();
                 g.place = Some((p.at, p.name.clone()));
                 g.picked = None;
                 g.pair = None;
             }
-            ui.invoke_release_search();
             show_stop(ui, app);
-            suggest_stops_near(ui, app, p.at, &p.name, false);
+            if ride {
+                show_finds(ui, app, Vec::new());
+                ui.set_map_note("".into());
+                draw_map(ui, app);
+            } else {
+                suggest_stops_near(ui, app, p.at, &p.name, false);
+            }
             centre_map(ui, app, p.at, 2.0);
         }
         Find::SearchPlaces(q) => {
@@ -4286,11 +4501,24 @@ fn locate(ui: &AppWindow, app: &Shared, centre: bool) {
                     if let Some(target) = near_list {
                         list_stops_near(&ui, &a, p, target);
                     }
+                    let here = a.lock().unwrap().here_pending.take();
+                    if let Some(which) = here {
+                        ui.set_error("".into());
+                        set_box_spot(&ui, &a, which, p, WHERE_I_AM);
+                    }
+                    if std::mem::take(&mut a.lock().unwrap().navigate_pending) {
+                        navigate_here(&ui, &a);
+                    }
                 }
                 Fix::Denied => {
                     // The card under the search box says how to allow it.
                     ui.set_map_note("".into());
                     let mut g = a.lock().unwrap();
+                    if g.here_pending.take().is_some() | std::mem::take(&mut g.navigate_pending) {
+                        let text = "Location is off for ATP. Allow it in Android's settings to ride from where you are.";
+                        ui.set_error(text.into());
+                        talkback_say(text);
+                    }
                     if g.near_list.take().is_some() {
                         let text = "Location is off for ATP. Allow it in Android's settings to find the stops nearest to you.";
                         ui.set_error(text.into());
@@ -4303,6 +4531,17 @@ fn locate(ui: &AppWindow, app: &Shared, centre: bool) {
                     location_tick(&ui, &a);
                 }
                 Fix::Waiting => {
+                    let ride_wait = {
+                        let mut g = a.lock().unwrap();
+                        g.here_pending.take().is_some() | std::mem::take(&mut g.navigate_pending)
+                    };
+                    if ride_wait {
+                        let text = "Couldn't find where you are. Check that location is on, then try again.";
+                        ui.set_error(text.into());
+                        ui.set_map_note(text.into());
+                        talkback_say(text);
+                        return;
+                    }
                     if a.lock().unwrap().near_list.take().is_some() {
                         let text = "Couldn't find where you are. Check that location is on, then tap Nearest again.";
                         ui.set_error(text.into());
@@ -4502,6 +4741,52 @@ fn save_favourites(g: &App) {
 }
 
 /// The stop `text` names, with its id when the timetable knows it.
+/// The tab plans and map picks go to: Ride (6) or Plan (0).
+fn plan_tab(ui: &AppWindow) -> i32 {
+    match ui.get_sections() {
+        1 => 0,
+        2 => 6,
+        _ if ui.get_plan_tab() == 6 => 6,
+        _ => 0,
+    }
+}
+
+/// Whether a plan from `tab` is a ride: on Ride. Plan always plans public transport (the
+/// old Bike chip's setting is kept but no longer used).
+fn rides(s: &Settings, tab: i32) -> bool {
+    s.sections.ride() && (tab == 6 || !s.sections.plan())
+}
+
+/// What's in box `which` (0 From, 1 To) saying `text`: a spot put there, or a stop's name.
+fn box_end(g: &App, which: usize, text: &str) -> PlanEnd {
+    match &g.box_spot[which] {
+        Some((at, name)) if name.trim() == text.trim() => PlanEnd::Spot(name.clone(), *at),
+        _ => PlanEnd::Stop(text.to_string()),
+    }
+}
+
+/// The stop to plan trains from (or to) for box `which` saying `text`: for a spot, the stop
+/// planning uses nearest it.
+fn stop_for(g: &mut App, which: usize, text: &str) -> String {
+    let PlanEnd::Spot(_, at) = box_end(g, which, text) else { return text.to_string() };
+    let modes = g.session.settings().modes.list();
+    let near = g.stops.as_ref().and_then(|ix| ix.suggest_near(at, modes, 1).first().map(|f| f.0));
+    near.and_then(|s| stop_label(g, s)).unwrap_or_else(|| text.to_string())
+}
+
+/// What a spot tapped on the map is called: the street it's on, as near as can be told.
+fn spot_name(g: &App, at: LatLon) -> String {
+    g.session.streets().and_then(|m| m.name_near(at, 80.0)).map(|n| format!("Near {n}")).unwrap_or_else(|| "Spot on the map".to_string())
+}
+
+/// Puts a spot in box `which` (1 From, 2 To), under `name`.
+fn set_box_spot(ui: &AppWindow, app: &Shared, which: i32, at: LatLon, name: &str) {
+    app.lock().unwrap().box_spot[(which.clamp(1, 2) - 1) as usize] = Some((at, name.to_string()));
+    set_box_text(ui, which, name.into());
+    set_box_matches(ui, which, Vec::new());
+    talkback_say(&format!("{} is {name}", if which == 2 { "To" } else { "From" }));
+}
+
 fn stop_of(g: &mut App, date: Day, text: &str) -> StopRef {
     if !g.session.has_feed() {
         return StopRef::named(text);

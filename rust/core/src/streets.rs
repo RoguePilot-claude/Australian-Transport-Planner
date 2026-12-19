@@ -442,6 +442,14 @@ impl Streets {
     }
 
     /// The nearest edge of any kind within `max_m`, bike-only ones too.
+    /// The name of the nearest named street or path within `max_m` of `p`, for a spot tapped
+    /// on the map ("Near Smith Street").
+    pub fn name_near(&self, p: LatLon, max_m: f64) -> Option<String> {
+        let info = self.bikes.as_ref()?;
+        let snap = self.snap_any(p, max_m, |e| info.name(e).is_some())?;
+        info.name(snap.edge).map(str::to_string)
+    }
+
     pub(crate) fn snap_any(&self, p: LatLon, max_m: f64, keep: impl Fn(u32) -> bool) -> Option<Snap> {
         self.snap_edge_where(p, max_m, keep)
     }

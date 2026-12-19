@@ -1,4 +1,5 @@
-//! Planning by bike (the Bike chip on the Trip tab): bike routes from From to To of each
+//! Planning by bike (the Ride tab, or the Bike chip on the Trip tab): bike routes from From
+//! to To, each a stop or a spot on the map (an address, a tapped spot, where you are), of each
 //! kind (Low stress, Quieter, Fastest), and bike and train trips: riding to a station and
 //! parking there, or taking the bike on board where the city allows (see
 //! [crate::bikes::on_board_modes]) and riding the rest of the way. Each comes as an
@@ -7,7 +8,7 @@
 use crate::bikes::{self, BikeMap, BikeRoute, Part, Profile, Rider, Vehicle};
 use crate::city::City;
 use crate::geo;
-use crate::map::{JourneyMap, LatLon, MapStop, MapStopRole, TrackShapes};
+use crate::map::{JourneyMap, LatLon, MapLeg, MapLegKind, MapStop, MapStopRole, TrackShapes, WALK_COLOR};
 use crate::router::{Ends, Router};
 use crate::session::{leg_view, map_with_walks, LegView, OptionView};
 use crate::settings::Settings;
@@ -27,13 +28,41 @@ const STATION_RIDE_S: f64 = 40.0 * 60.0;
 const PARK_S: Seconds = 120;
 const BOARD_S: Seconds = 60;
 
+/// A spot this close to a station is walked from there when the train ends nearer it.
+const WALK_ON_M: f64 = 1200.0;
+
+/// Where a ride starts or ends: a stop, or a spot on the map.
+#[derive(Clone, Debug, PartialEq)]
+pub struct End {
+    /// The stop's station in the timetable, or None for a spot.
+    pub station: Option<u32>,
+    pub name: String,
+    pub at: LatLon,
+}
+
+impl End {
+    /// Station `s`, where the timetable says it is.
+    pub fn station(tt: &Timetable, s: u32) -> Option<End> {
+        Some(End { station: Some(s), name: tt.station(s).name.clone(), at: position(tt, s)? })
+    }
+
+    pub fn spot(name: &str, at: LatLon) -> End {
+        End { station: None, name: name.to_string(), at }
+    }
+
+    /// The station for the map's markers (none for a spot).
+    fn id(&self) -> u32 {
+        self.station.unwrap_or(u32::MAX)
+    }
+}
+
 /// What to plan from.
 pub struct Input<'a> {
     pub tt: &'a Timetable,
     pub shapes: Option<&'a TrackShapes>,
     pub streets: &'a Streets,
-    pub from: u32,
-    pub to: u32,
+    pub from: End,
+    pub to: End,
     pub time: Seconds,
     pub arrive_by: bool,
     pub date: Date,
@@ -69,12 +98,12 @@ pub fn plan(inp: &Input) -> Result<Vec<OptionView>, String> {
     if inp.settings.vehicle == Vehicle::EScooter && !bikes::scooters_allowed(inp.city) {
         return Err("Private e-scooters may only be ridden on private property in New South Wales, so there are no scooter routes here.".into());
     }
-    let tt = inp.tt;
     let limit = max_ride_m(inp);
-    let (Some(pa), Some(pb)) = (position(tt, inp.from), position(tt, inp.to)) else {
-        return Err("The timetable doesn't say where these stops are, so there's no bike route.".into());
-    };
+    let (pa, pb) = (inp.from.at, inp.to.at);
     let straight = geo::metres(pa, pb);
+    if straight < 20.0 {
+        return Err("From and To are the same place.".into());
+    }
     let mut out: Vec<OptionView> = Vec::new();
     let mut lengths: Vec<f64> = Vec::new();
     for p in Profile::ALL {
@@ -92,14 +121,19 @@ pub fn plan(inp: &Input) -> Result<Vec<OptionView>, String> {
         out.push(bike_only(inp, &r, start, pa, pb));
     }
     if !inp.arrive_by {
+        out.extend(transit_only(inp));
         out.extend(park_and_ride(inp, &bm, pa));
         out.extend(on_board(inp, &bm, pa, pb));
     }
+    // A route over the longest ride is no trip: said only when nothing else fits.
+    let over: Vec<OptionView> = out.iter().filter(|v| !v.has_journey).cloned().collect();
+    out.retain(|v| v.has_journey);
     if out.is_empty() {
-        return Err("No bike route was found between these stops on the street map.".into());
+        if let Some(v) = over.first() {
+            return Err(format!("{}, and no trip with a train fits.", v.label));
+        }
+        return Err("No bike route was found between these places on the street map.".into());
     }
-    // Those over the limit last.
-    out.sort_by_key(|v| !v.has_journey);
     let quickest = out.iter().enumerate().filter(|(_, v)| v.has_journey).min_by_key(|(_, v)| (v.arrive_at - v.depart_at, v.arrive_at)).map(|(i, _)| i);
     for (i, v) in out.iter_mut().enumerate() {
         v.fastest = Some(i) == quickest;
@@ -162,8 +196,7 @@ fn label_of(inp: &Input, r: &BikeRoute) -> String {
 }
 
 fn bike_only(inp: &Input, r: &BikeRoute, start: Seconds, pa: LatLon, pb: LatLon) -> OptionView {
-    let tt = inp.tt;
-    let (from, to) = (tt.station(inp.from).name.clone(), tt.station(inp.to).name.clone());
+    let (from, to) = (inp.from.name.clone(), inp.to.name.clone());
     let leg = bike_leg(inp, r, start, &from, &to, "");
     let end = leg.end;
     OptionView {
@@ -181,8 +214,8 @@ fn bike_only(inp: &Input, r: &BikeRoute, start: Seconds, pa: LatLon, pb: LatLon)
         map: Some(JourneyMap {
             legs: r.map_legs(),
             stops: vec![
-                MapStop { station: inp.from, name: from, at: pa, role: MapStopRole::Start },
-                MapStop { station: inp.to, name: to, at: pb, role: MapStopRole::End },
+                MapStop { station: inp.from.id(), name: from, at: pa, role: MapStopRole::Start },
+                MapStop { station: inp.to.id(), name: to, at: pb, role: MapStopRole::End },
             ],
         }),
         ..Default::default()
@@ -231,7 +264,7 @@ fn with_train(
     pb: Option<LatLon>,
     note: &str,
 ) -> OptionView {
-    let from_name = tt.station(inp.from).name.clone();
+    let from_name = inp.from.name.clone();
     let first = j.legs[0].from();
     let first_name = tt.station(first).name.clone();
     let (r0, start0, ending) = before;
@@ -245,7 +278,7 @@ fn with_train(
             s.role = MapStopRole::Change;
         }
     }
-    map.stops.insert(0, MapStop { station: inp.from, name: from_name.clone(), at: pa, role: MapStopRole::Start });
+    map.stops.insert(0, MapStop { station: inp.from.id(), name: from_name.clone(), at: pa, role: MapStopRole::Start });
     let mut walk_mins = r0.walk_minutes();
     let thing = noun(inp).to_lowercase();
     let at_first = if after.is_some() {
@@ -256,7 +289,7 @@ fn with_train(
     let mut rides = vec![(r0.clone(), at_first)];
     if let (Some((r1, start1)), Some(pb)) = (after, pb) {
         let last = j.legs.last().unwrap().to();
-        let to_name = tt.station(inp.to).name.clone();
+        let to_name = inp.to.name.clone();
         legs.push(bike_leg(inp, r1, start1, &tt.station(last).name, &to_name, ""));
         if let Some(first) = legs.first_mut() {
             first.note.push_str(&format!(". Riding {:.1} km in all", (r0.ridden_m() + r1.ridden_m()) / 1000.0));
@@ -267,14 +300,26 @@ fn with_train(
                 s.role = MapStopRole::Change;
             }
         }
-        map.stops.push(MapStop { station: inp.to, name: to_name, at: pb, role: MapStopRole::End });
+        map.stops.push(MapStop { station: inp.to.id(), name: to_name, at: pb, role: MapStopRole::End });
         walk_mins += r1.walk_minutes();
-        rides.push((r1.clone(), format!("You've arrived at {}.", tt.station(inp.to).name)));
+        rides.push((r1.clone(), format!("You've arrived at {}.", inp.to.name)));
         map.legs.extend(r1.map_legs());
     }
     bike_legs.extend(std::mem::take(&mut map.legs));
     map.legs = bike_legs;
+    let trip_ids: Vec<String> = j
+        .legs
+        .iter()
+        .filter_map(|l| match *l {
+            crate::timetable::Leg::Ride { trip, .. } => Some(tt.trips[trip as usize].gtfs_id.clone()),
+            _ => None,
+        })
+        .collect();
+    let off = tt.station(j.legs.last().unwrap().to()).name.clone();
+    let train_part = Some((first_name.clone(), off, j.departure(), j.arrival()));
     OptionView {
+        trip_ids,
+        train_part,
         label,
         arrive: clock(end),
         minutes: ((end - start0) / 60).max(1).to_string(),
@@ -299,7 +344,7 @@ fn park_and_ride(inp: &Input, bm: &BikeMap, pa: LatLon) -> Vec<OptionView> {
     use crate::gtfs::Mode::*;
     let tt = inp.tt;
     let modes: &[crate::gtfs::Mode] = &[Train, Ferry];
-    let near = stations_near(tt, pa, modes, inp.from, 30);
+    let near = stations_near(tt, pa, modes, inp.from.id(), 30);
     if near.is_empty() {
         return Vec::new();
     }
@@ -310,21 +355,158 @@ fn park_and_ride(inp: &Input, bm: &BikeMap, pa: LatLon) -> Vec<OptionView> {
     tried.sort_by(|a, b| a.1.seconds.total_cmp(&b.1.seconds));
     tried.truncate(6);
     let router = Router::new(tt);
+    let ends = train_ends(inp);
+    if ends.is_empty() {
+        return Vec::new();
+    }
+    let walk_s = |w: &Option<crate::streets::Walk>| w.as_ref().map_or(0, |w| w.minutes() * 60);
     let mut found: Vec<(Seconds, OptionView)> = Vec::new();
     for (s, route) in &tried {
-        if *s == inp.to {
+        if ends.iter().any(|e| e.0 == *s) && inp.to.station.is_some() {
             continue;
         }
         let ready = inp.time + route.seconds.round() as Seconds + PARK_S;
-        let Some(j) = router.earliest_arrival(*s, inp.to, ready, None) else { continue };
+        let targets: Vec<(u32, Seconds)> = ends.iter().filter(|e| e.0 != *s).map(|e| (e.0, Seconds::MAX)).collect();
+        if targets.is_empty() {
+            continue;
+        }
+        let journeys = router.earliest_arrivals_by(*s, &targets, ready, None, None, Ends::ANY);
+        let best = journeys
+            .into_iter()
+            .zip(&ends)
+            .filter_map(|(j, e)| j.map(|j| (j.arrival() + walk_s(&e.1), j, e)))
+            .min_by_key(|x| x.0);
+        let Some((done, j, (_, walk))) = best else { continue };
+        if backtracks(tt, &j, pa) {
+            continue;
+        }
         let label = format!("Ride to {} and park", tt.station(*s).name);
         let ending = format!(", park the {}", noun(inp).to_lowercase());
-        let v = with_train(inp, tt, &j, label, (route, inp.time, &ending), None, pa, None, "");
-        found.push((j.arrival(), v));
+        let mut v = with_train(inp, tt, &j, label, (route, inp.time, &ending), None, pa, None, "");
+        if let Some(w) = walk {
+            walk_on(inp, &mut v, tt.station(j.legs.last().unwrap().to()).name.clone(), w, j.arrival());
+        }
+        found.push((done, v));
     }
     found.sort_by_key(|f| f.0);
     found.truncate(2);
     found.into_iter().map(|f| f.1).collect()
+}
+
+/// The walk from the last stop to a spot, at the end of a trip.
+/// Where trains can take you for `inp.to`: to a stop, that stop; to a spot, the stops near
+/// it, each with the walk from it.
+fn train_ends(inp: &Input) -> Vec<(u32, Option<crate::streets::Walk>)> {
+    match inp.to.station {
+        Some(t) => vec![(t, None)],
+        None => stations_near(inp.tt, inp.to.at, &crate::gtfs::Mode::ALL, u32::MAX, 8)
+            .into_iter()
+            .filter(|(_, p)| geo::metres(*p, inp.to.at) <= WALK_ON_M)
+            .filter_map(|(t, p)| Some((t, Some(crate::streets::walk_between(inp.streets, p, inp.to.at, 2.0 * WALK_ON_M, inp.settings.step_free)?))))
+            .collect(),
+    }
+}
+
+/// Whether journey `j` rides back past where the trip starts (`start`): ridden away from it
+/// to get on, then carried back through a stop near it. Not when it got on near the start.
+fn backtracks(tt: &Timetable, j: &Journey, start: LatLon) -> bool {
+    const NEAR_M: f64 = 600.0;
+    let Some(on) = j.legs.first().and_then(|l| position(tt, l.from())) else { return false };
+    if geo::metres(on, start) <= NEAR_M {
+        return false;
+    }
+    j.legs
+        .iter()
+        .filter(|l| matches!(l, crate::timetable::Leg::Ride { .. }))
+        .flat_map(|l| crate::map::ride_connections(tt, l))
+        .any(|c| position(tt, c.to).is_some_and(|p| geo::metres(p, start) <= NEAR_M))
+}
+
+/// From a stop: public transport from it, as a trip like any other (the ride isn't needed).
+fn transit_only(inp: &Input) -> Option<OptionView> {
+    let s = inp.from.station?;
+    let tt = inp.tt;
+    let ends: Vec<_> = train_ends(inp).into_iter().filter(|e| e.0 != s).collect();
+    if ends.is_empty() {
+        return None;
+    }
+    let targets: Vec<(u32, Seconds)> = ends.iter().map(|e| (e.0, Seconds::MAX)).collect();
+    let journeys = Router::new(tt).earliest_arrivals_by(s, &targets, inp.time, None, None, Ends::ANY);
+    let walk_s = |w: &Option<crate::streets::Walk>| w.as_ref().map_or(0, |w| w.minutes() * 60);
+    let (_, j, (_, walk)) = journeys.into_iter().zip(&ends).filter_map(|(j, e)| j.map(|j| (j.arrival() + walk_s(&e.1), j, e))).min_by_key(|x| x.0)?;
+    let mode = j.rides().next().map(|l| match *l {
+        crate::timetable::Leg::Ride { trip, .. } => tt.line_mode(tt.trips[trip as usize].line),
+        _ => crate::gtfs::Mode::Train,
+    });
+    let what = match mode {
+        Some(crate::gtfs::Mode::Tram) => "Tram",
+        Some(crate::gtfs::Mode::Bus) => "Bus",
+        Some(crate::gtfs::Mode::Ferry) => "Ferry",
+        _ => "Train",
+    };
+    let legs: Vec<LegView> = j.legs.iter().map(|l| leg_view(tt, l)).collect();
+    let mut map = map_with_walks(&j, tt, inp.shapes, Some(inp.streets), inp.settings.step_free);
+    let trip_ids = j
+        .rides()
+        .filter_map(|l| match *l {
+            crate::timetable::Leg::Ride { trip, .. } => Some(tt.trips[trip as usize].gtfs_id.clone()),
+            _ => None,
+        })
+        .collect();
+    if map.stops.is_empty() {
+        map.stops.push(MapStop { station: s, name: inp.from.name.clone(), at: inp.from.at, role: MapStopRole::Start });
+    }
+    let mut v = OptionView {
+        label: format!("{what} from {}", inp.from.name),
+        arrive: clock(j.arrival()),
+        minutes: ((j.arrival() - j.departure()) / 60).max(1).to_string(),
+        changes: j.changes().to_string(),
+        wait: (j.wait_seconds() / 60).to_string(),
+        walk: (j.walk_seconds() / 60).to_string(),
+        has_journey: true,
+        depart_at: j.departure(),
+        arrive_at: j.arrival(),
+        platform: legs.iter().find(|l| l.kind != "walk").map(|l| l.platform.clone()).unwrap_or_default(),
+        legs,
+        map: Some(map),
+        trip_ids,
+        train_part: Some((inp.from.name.clone(), tt.station(j.legs.last().unwrap().to()).name.clone(), j.departure(), j.arrival())),
+        ..Default::default()
+    };
+    if let Some(w) = walk {
+        let off = tt.station(j.legs.last().unwrap().to()).name.clone();
+        walk_on(inp, &mut v, off, w, j.arrival());
+    }
+    Some(v)
+}
+
+fn walk_on(inp: &Input, v: &mut OptionView, from: String, w: &crate::streets::Walk, start: Seconds) {
+    let end = start + w.minutes() * 60;
+    let to = inp.to.name.clone();
+    v.legs.push(LegView {
+        kind: "walk",
+        title: format!("{}  Walk to {to}", clock(start)),
+        detail: format!("{from} → {to}, {} min", w.minutes()),
+        what: format!("Walk {} min to {to}", w.minutes()),
+        from,
+        to: to.clone(),
+        start,
+        end,
+        ..Default::default()
+    });
+    if let Some(map) = v.map.as_mut() {
+        for st in &mut map.stops {
+            if st.role == MapStopRole::End {
+                st.role = MapStopRole::Change;
+            }
+        }
+        map.legs.push(MapLeg { kind: MapLegKind::Walk, line: None, color: WALK_COLOR, points: w.points.clone() });
+        map.stops.push(MapStop { station: u32::MAX, name: to, at: inp.to.at, role: MapStopRole::End });
+    }
+    v.arrive_at = end;
+    v.arrive = clock(end);
+    v.minutes = ((end - v.depart_at) / 60).max(1).to_string();
+    v.walk = (v.walk.parse::<i32>().unwrap_or(0) + w.minutes()).to_string();
 }
 
 /// The day's timetable with only what a bike may board (see [bikes::on_board_at]).
@@ -378,6 +560,9 @@ fn on_board(inp: &Input, bm: &BikeMap, pa: LatLon, pb: LatLon) -> Vec<OptionView
         for (j, (t, _)) in journeys.into_iter().zip(&targets) {
             let Some(j) = j else { continue };
             let Some((_, route_out)) = outs.iter().find(|o| o.0 == *t) else { continue };
+            if backtracks(&btt, &j, pa) {
+                continue;
+            }
             if route_in.range_m() + route_out.range_m() > limit {
                 continue;
             }
@@ -431,7 +616,7 @@ mod tests {
     #[test]
     fn bike_routes_and_bike_and_train_trips() {
         let (tt, s) = world();
-        let inp = Input { tt: &tt, shapes: None, streets: &s, from: 0, to: 3, time: 8 * 3600, arrive_by: false, date: Date::from_ymd(2026, 12, 21), city: City::Melbourne, settings: Settings::default() };
+        let inp = Input { tt: &tt, shapes: None, streets: &s, from: End::station(&tt, 0).unwrap(), to: End::station(&tt, 3).unwrap(), time: 8 * 3600, arrive_by: false, date: Date::from_ymd(2026, 12, 21), city: City::Melbourne, settings: Settings::default() };
         let views = plan(&inp).unwrap();
         let labels: Vec<&str> = views.iter().map(|v| v.label.as_str()).collect();
         // One bike route (the only street), riding to S and parking, and the bike on board.
@@ -449,9 +634,51 @@ mod tests {
     }
 
     #[test]
+    fn from_a_stop_the_train_from_it_and_no_riding_back_past_it() {
+        let (tt0, s) = world();
+        // A second train starts at A, west of S (away from B), and runs back through S.
+        let mut conns = tt0.connections.clone();
+        conns.push(Connection { from: 0, to: 1, departure: 8 * 3600 + 300, arrival: 8 * 3600 + 480, trip: 1, line: 0, platforms: [0, 0] });
+        conns.push(Connection { from: 1, to: 2, departure: 8 * 3600 + 480, arrival: 8 * 3600 + 780, trip: 1, line: 0, platforms: [0, 0] });
+        let mut trips = tt0.trips.clone();
+        trips.push(TripInfo { gtfs_id: "t2".into(), line: 0, headsign: "T".into(), parts: vec![] });
+        let tt = Timetable::new(tt0.stations.clone(), trips, vec!["Line".into()], conns, &[(2, 3, 900)], None);
+        let inp = Input { tt: &tt, shapes: None, streets: &s, from: End::station(&tt, 1).unwrap(), to: End::station(&tt, 3).unwrap(), time: 8 * 3600, arrive_by: false, date: Date::from_ymd(2026, 12, 21), city: City::Melbourne, settings: Settings::default() };
+        let views = plan(&inp).unwrap();
+        let labels: Vec<&str> = views.iter().map(|v| v.label.as_str()).collect();
+        let train = views.iter().find(|v| v.label == "Train from S").unwrap_or_else(|| panic!("{labels:?}"));
+        assert!(train.legs.iter().all(|l| l.kind != "bike"));
+        assert_eq!(train.train_part.as_ref().map(|t| t.0.as_str()), Some("S"));
+        // Riding back to A to get on a train through S isn't offered.
+        assert!(!labels.iter().any(|l| l.contains("from A") || l.starts_with("Ride to A")), "{labels:?}");
+    }
+
+    #[test]
+    fn to_a_spot_on_the_map() {
+        let (tt, s) = world();
+        // A spot 9.5 km along: a ride all the way, or ride to S, park, train to T, walk on.
+        let at = LatLon::new(-37.8, 144.9 + 9.5 * 1000.0 / geo::m_per_deg_lon(-37.8));
+        let to = End::spot("12 Smith Street", at);
+        let inp = Input { tt: &tt, shapes: None, streets: &s, from: End::station(&tt, 0).unwrap(), to, time: 8 * 3600, arrive_by: false, date: Date::from_ymd(2026, 12, 21), city: City::Hobart, settings: Settings::default() };
+        let views = plan(&inp).unwrap();
+        let only = views.iter().find(|v| v.label.starts_with("Bike, ")).unwrap();
+        assert_eq!(only.legs[0].to, "12 Smith Street");
+        assert_eq!(only.rides[0].1, "You've arrived at 12 Smith Street.");
+        let park = views.iter().find(|v| v.label.starts_with("Ride to S")).expect("ride, park and walk");
+        let last = park.legs.last().unwrap();
+        assert_eq!((last.kind, last.to.as_str()), ("walk", "12 Smith Street"));
+        assert!(park.arrive_at > last.start);
+        let map = park.map.as_ref().unwrap();
+        assert_eq!(map.stops.last().unwrap().name, "12 Smith Street");
+        // A spot right by the start isn't a trip.
+        let here = Input { to: End::spot("Here", inp.from.at), ..inp };
+        assert!(plan(&here).is_err());
+    }
+
+    #[test]
     fn no_bikes_on_board_in_hobart_or_perth_peak() {
         let (tt, s) = world();
-        let inp = Input { tt: &tt, shapes: None, streets: &s, from: 0, to: 3, time: 8 * 3600, arrive_by: false, date: Date::from_ymd(2026, 12, 21), city: City::Hobart, settings: Settings::default() };
+        let inp = Input { tt: &tt, shapes: None, streets: &s, from: End::station(&tt, 0).unwrap(), to: End::station(&tt, 3).unwrap(), time: 8 * 3600, arrive_by: false, date: Date::from_ymd(2026, 12, 21), city: City::Hobart, settings: Settings::default() };
         assert!(!plan(&inp).unwrap().iter().any(|v| v.label.starts_with("Bike on board")));
         // Monday 21 December 2026, 08:10 in Perth: the peak.
         let perth = Input { city: City::Perth, ..inp };
@@ -463,12 +690,11 @@ mod tests {
     fn a_scooter_with_20_km_of_range() {
         let (tt, s) = world();
         let mut settings = Settings { vehicle: Vehicle::EScooter, max_ride_km: 5, ..Settings::default() };
-        let inp = Input { tt: &tt, shapes: None, streets: &s, from: 0, to: 3, time: 8 * 3600, arrive_by: false, date: Date::from_ymd(2026, 12, 21), city: City::Melbourne, settings };
+        let inp = Input { tt: &tt, shapes: None, streets: &s, from: End::station(&tt, 0).unwrap(), to: End::station(&tt, 3).unwrap(), time: 8 * 3600, arrive_by: false, date: Date::from_ymd(2026, 12, 21), city: City::Melbourne, settings };
         let views = plan(&inp).unwrap();
-        // Riding all 10 km is over 5 km: listed last, saying so; riding 1 km each end and
-        // taking the scooter on the train fits.
-        let last = views.last().unwrap();
-        assert!(!last.has_journey && last.label.contains("over your 5 km limit"), "{:?}", views.iter().map(|v| &v.label).collect::<Vec<_>>());
+        // Riding all 10 km is over 5 km: not listed; riding 1 km each end and taking the
+        // scooter on the train fits.
+        assert!(views.iter().all(|v| v.has_journey && !v.label.starts_with("Scooter, ")), "{:?}", views.iter().map(|v| &v.label).collect::<Vec<_>>());
         let board = views.iter().find(|v| v.label.starts_with("Scooter on board from S")).expect("scooter on board");
         assert!(board.legs[0].note.contains("km of range"));
         assert!(board.fastest);
@@ -480,7 +706,7 @@ mod tests {
     #[test]
     fn arriving_by_a_time_leaves_in_time() {
         let (tt, s) = world();
-        let inp = Input { tt: &tt, shapes: None, streets: &s, from: 0, to: 3, time: 9 * 3600, arrive_by: true, date: Date::from_ymd(2026, 12, 21), city: City::Melbourne, settings: Settings::default() };
+        let inp = Input { tt: &tt, shapes: None, streets: &s, from: End::station(&tt, 0).unwrap(), to: End::station(&tt, 3).unwrap(), time: 9 * 3600, arrive_by: true, date: Date::from_ymd(2026, 12, 21), city: City::Melbourne, settings: Settings::default() };
         let views = plan(&inp).unwrap();
         assert!(views.iter().all(|v| v.arrive_at <= 9 * 3600 + 1));
     }
