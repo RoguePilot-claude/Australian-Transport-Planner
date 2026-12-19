@@ -2443,7 +2443,7 @@ export component AppWindow inherits Window {
                     spacing: 6px;
                     alignment: start;
                     Chip {
-                        text: root.step-free ? "Step-free: on" : "Step-free";
+                        text: "Step-free";
                         active: root.step-free;
                         clicked => { root.setting-choose(30, root.step-free ? 0 : 1); }
                     }
@@ -2592,7 +2592,7 @@ export component AppWindow inherits Window {
                                     if r.step-free-note != "": Text {
                                         text: "Step-free: " + r.step-free-note;
                                         wrap: word-wrap;
-                                        font-size: 13px;
+                                        font-size: 13px * Type.scale;
                                         color: Look.ink.with-alpha(0.85);
                                     }
                                     if r.live-summary != "" || r.alerts.length > 0: Problems { trip: r; open <=> root.problems-open; }
@@ -3199,10 +3199,10 @@ export component AppWindow inherits Window {
                     color: Look.ink.with-alpha(0.75);
                 }
                 // The walking map: walks timed and drawn along the streets.
-                Text { text: "Walking map"; font-size: 14px; font-weight: 600; color: Look.ink; }
+                Text { text: "Walking map"; font-size: 14px * Type.scale; font-weight: 600; color: Look.ink; }
                 Text {
                     text: root.walk-map-note;
-                    font-size: 12px;
+                    font-size: 12px * Type.scale;
                     wrap: word-wrap;
                     color: Look.ink.with-alpha(0.75);
                 }

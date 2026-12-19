@@ -57,7 +57,7 @@ fn main() {
     );
 
     // The places the timetable plans between: stations, and stops with no station.
-    let used: std::collections::HashSet<u32> = feed.stop_times.iter().flatten().map(|st| feed.station_of(st.stop)).collect();
+    let used: std::collections::HashSet<u32> = (0..feed.stop_times.len()).flat_map(|t| feed.stop_times.iter(t)).map(|st| feed.station_of(st.stop)).collect();
     let mut places: Vec<(u32, LatLon)> = used
         .iter()
         .map(|&s| (s, LatLon::new(feed.stops[s as usize].lat, feed.stops[s as usize].lon)))
