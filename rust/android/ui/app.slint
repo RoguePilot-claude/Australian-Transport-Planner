@@ -81,6 +81,17 @@ export struct OptionRow {
     open: bool,
 }
 
+// One line on the line status list (Now tab): its name in its colours, how it's running
+// (level as Tone.level takes it) and the alerts on it.
+export struct LineRow {
+    name: string,
+    tone: color,
+    ink: color,
+    level: int,
+    summary: string,
+    alerts: [string],
+}
+
 export struct FavRow {
     title: string,
 }
@@ -542,6 +553,46 @@ component Card inherits Rectangle {
     border-width: root.flat || Look.legacy || Look.system ? 0px : 1px;
     border-color: Look.border;
 }
+
+// How each line is running now, as AT Mobile and the PTV app show it: every train line
+// with good service, delays, alerts or cancellations, and other lines only with news.
+component LineStatus inherits Card {
+    in property <[LineRow]> lines;
+    in property <string> note;
+    VerticalLayout {
+        padding: 12px;
+        spacing: 8px;
+        SectionTitle { text: "Line status"; }
+        if root.note != "": Text { text: root.note; wrap: word-wrap; font-size: 13px; color: Look.ink.with-alpha(0.75); }
+        for l in root.lines: VerticalLayout {
+            spacing: 2px;
+            HorizontalLayout {
+                spacing: 8px;
+                Rectangle {
+                    width: max(64px, n.preferred-width + 12px);
+                    height: 22px;
+                    border-radius: Look.pill-radius;
+                    background: l.tone;
+                    n := Text { text: l.name; font-size: 12px; font-weight: 700; color: l.ink; }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    Rectangle { width: 8px; height: 8px; border-radius: 4px; background: l.level <= 1 ? Tone.good : Tone.level(l.level); }
+                }
+                Text {
+                    horizontal-stretch: 1;
+                    text: l.summary;
+                    wrap: word-wrap;
+                    vertical-alignment: center;
+                    font-size: 13px;
+                    color: l.level >= 2 ? Tone.level(l.level) : Look.ink.with-alpha(0.8);
+                }
+            }
+            for a in l.alerts: Text { text: "• " + a; wrap: word-wrap; font-size: 12px; color: Look.ink.with-alpha(0.8); }
+        }
+    }
+}
+
 
 // A leg's line as a small coloured label: "Cranbourne", "Tram 19", or "Walk 4" in grey.
 component LinePill inherits Rectangle {
@@ -1791,6 +1842,10 @@ export component AppWindow inherits Window {
     // An opened option handed to another app: as text to send, or as a calendar event.
     callback share-trip(int);
     callback calendar-trip(int);
+    // The line status list on the Now tab and the home screen, and a line about it (no key,
+    // still loading, how old it is).
+    in property <[LineRow]> line-status;
+    in property <string> line-status-note;
     in property <[string]> modes-choices;
     in-out property <int> modes-index;
     in-out property <int> auto-update-index;
@@ -3090,6 +3145,7 @@ export component AppWindow inherits Window {
                         }
                     }
                 }
+                LineStatus { lines: root.line-status; note: root.line-status-note; }
                 Rectangle { height: 40px; }
             }
         }
@@ -3187,6 +3243,7 @@ export component AppWindow inherits Window {
                     font-size: 13px;
                     color: Look.ink.with-alpha(0.8);
                 }
+                LineStatus { lines: root.line-status; note: root.line-status-note; }
                 Rectangle { height: 40px; }
             }
         }

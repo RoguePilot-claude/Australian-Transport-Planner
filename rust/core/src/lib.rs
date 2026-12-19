@@ -16,6 +16,7 @@ pub mod gtfs;
 pub mod home;
 pub mod favourites;
 pub mod links;
+pub mod linestatus;
 pub mod live;
 pub mod look;
 pub mod map;

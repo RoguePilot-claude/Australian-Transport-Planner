@@ -1602,9 +1602,18 @@ fn wire_location(ui: &AppWindow, app: &Shared) {
     });
     let weak = ui.as_weak();
     let a = app.clone();
-    ui.on_tab_shown(move |_| {
+    ui.on_tab_shown(move |tab| {
         let ui = weak.unwrap();
         location_tick(&ui, &a);
+        // The Now tab and the home screen list how each line is running: fresh live info
+        // for it when what's kept is more than two minutes old.
+        if tab == 4 || tab == 5 {
+            let stale = a.lock().unwrap().live_got.is_none_or(|t| t.elapsed() > Duration::from_secs(120));
+            show_lines(&ui, &a);
+            if stale {
+                fetch_live(&ui, &a);
+            }
+        }
     });
 }
 
@@ -3889,6 +3898,46 @@ fn depart_in(depart_at: i32, now: i32) -> String {
     }
 }
 
+/// The line status list (Now tab, home screen) from the live info kept.
+fn show_lines(ui: &AppWindow, app: &Shared) {
+    let (rows, note) = {
+        let mut g = app.lock().unwrap();
+        if !live_on(&g.live_key) {
+            (Vec::new(), "Live info is off: add your API key at the top of Settings to see how each line is running.".to_string())
+        } else if let Some(feed) = g.live.clone() {
+            let today = local_now().0;
+            let lines = g.session.line_status(today, &feed);
+            let age = g.live_got.map(|t| t.elapsed().as_secs() / 60).unwrap_or(0);
+            let rows: Vec<LineRow> = lines
+                .iter()
+                .map(|l| {
+                    let (tone, ink) = line_tones(l.color);
+                    LineRow {
+                        name: l.name.as_str().into(),
+                        tone,
+                        ink,
+                        level: level(l.level),
+                        summary: l.summary.as_str().into(),
+                        alerts: ModelRc::new(VecModel::from(l.alerts.iter().map(|(h, _)| SharedString::from(h.as_str())).collect::<Vec<_>>())),
+                    }
+                })
+                .collect();
+            let note = if rows.is_empty() {
+                "No lines in the timetable for today yet.".to_string()
+            } else if age < 1 {
+                "From the live info just now.".to_string()
+            } else {
+                format!("From the live info {age} min ago.")
+            };
+            (rows, note)
+        } else {
+            (Vec::new(), "Getting live info…".to_string())
+        }
+    };
+    ui.set_line_status(ModelRc::new(VecModel::from(rows)));
+    ui.set_line_status_note(note.into());
+}
+
 /// Gets both live feeds on a thread, then shows them on today's options.
 fn fetch_live(ui: &AppWindow, app: &Shared) {
     let key = {
@@ -3941,9 +3990,13 @@ fn fetch_live(ui: &AppWindow, app: &Shared) {
                     show_pin(&ui, &app);
                     log::info!("live info laid over the trips in {} ms", started.elapsed().as_millis());
                     show_home(&ui, &app);
+                    show_lines(&ui, &app);
                     draw_map(&ui, &app);
                 }
-                Err(e) => ui.set_live_status(e.into()),
+                Err(e) => {
+                    ui.set_line_status_note(format!("Couldn't get live info: {e}").into());
+                    ui.set_live_status(e.into());
+                }
             }
         });
     });

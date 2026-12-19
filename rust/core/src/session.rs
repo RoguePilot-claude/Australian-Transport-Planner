@@ -357,6 +357,17 @@ impl Session {
         self.feed.as_ref()?.date_range()
     }
 
+    /// The timetable for `date` (built if need be), without the live times laid over it.
+    pub fn timetable_for(&mut self, date: Date) -> Option<Arc<Timetable>> {
+        self.ensure(date)?;
+        self.built.as_ref().filter(|b| b.0 == date).map(|b| b.1.clone())
+    }
+
+    /// How each line runs on `date` by the live `feed` (see [crate::linestatus]).
+    pub fn line_status(&mut self, date: Date, feed: &LiveFeed) -> Vec<crate::linestatus::LineStatus> {
+        self.timetable_for(date).map(|tt| crate::linestatus::line_status(&tt, feed)).unwrap_or_default()
+    }
+
     /// Builds (or reuses) the timetable for `date`. Returns its warnings.
     pub fn ensure(&mut self, date: Date) -> Option<&[String]> {
         let feed = self.feed.as_ref()?;

@@ -192,6 +192,12 @@ there by that time, latest leaving first.
   today, and **Map** for its map. It's kept if the app closes, until half an hour after the
   trip arrives (a trip for a later day stays until then), or until **Unpin**, on the Current
   tab or in the pinned option's details.
+- **Line status** (under the pinned trip on the **Current** tab, also called Now, and on the
+  home screen in One home screen) lists every train line as Good service, trains running
+  5+ min late, alerts or trains cancelled, with the alerts' headlines, worst first; trams,
+  buses and ferries show only when there's news on them. It needs live info (your key or
+  the ATP server) and gets fresh info when you open it, if what's kept is over two minutes
+  old.
 - **Share** and **Calendar** (in an option's details) hand the trip to another app: Share
   opens the phone's share sheet with the trip as a message (each train, where to get off and
   when it gets in), Calendar opens your calendar app on a new event for it, in the city's
