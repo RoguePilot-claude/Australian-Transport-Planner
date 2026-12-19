@@ -171,6 +171,10 @@ pub fn call(class: &str, method: &str, arg: Arg) -> Result<String, String> {
         ("AccessBridge", "wanted") => {
             Ok(if objc2_ui_kit::UIAccessibilityIsVoiceOverRunning() { "1" } else { "0" }.to_string())
         }
+        ("AccessBridge", "announce") => {
+            let t = text().to_string();
+            on_main(move |_| voiceover::announce(&t)).map(ok)
+        }
         ("AccessBridge", "update") => {
             let t = text().to_string();
             on_main(move |mtm| voiceover::update(mtm, &t)).map(ok)
@@ -1081,11 +1085,19 @@ mod voiceover {
         }
     );
 
+    /// As AccessBridge.announce(): VoiceOver says `text` now.
+    pub fn announce(text: &str) {
+        let text: Retained<AnyObject> = NSString::from_str(text).into();
+        unsafe { objc2_ui_kit::UIAccessibilityPostNotification(objc2_ui_kit::UIAccessibilityAnnouncementNotification, Some(&text)) };
+    }
+
     /// As AccessBridge.update(): the list from access::encode, as elements on the app's view.
     pub fn update(mtm: MainThreadMarker, text: &str) {
         let Some(view) = root_controller(mtm).and_then(|vc| vc.view()) else { return };
         let mut lines = text.lines();
-        let Some(generation) = lines.next().and_then(|h| h.strip_prefix("ATP-A11Y ")).and_then(|g| g.trim().parse::<u64>().ok()) else {
+        // "ATP-A11Y <generation>", perhaps with " scrolled=<index>" after it.
+        let head = lines.next().and_then(|h| h.strip_prefix("ATP-A11Y ")).unwrap_or("");
+        let Some(generation) = head.split_whitespace().next().and_then(|g| g.parse::<u64>().ok()) else {
             return;
         };
         let scale = view.contentScaleFactor().max(1.0);
@@ -1120,7 +1132,7 @@ mod voiceover {
                     _ => objc2_ui_kit::UIAccessibilityTraitStaticText,
                 }
             };
-            if kind == "tab" && checked == "1" {
+            if (kind == "tab" && checked == "1") || r.get(10) == Some(&"1") {
                 traits |= unsafe { objc2_ui_kit::UIAccessibilityTraitSelected };
             }
             if r[8] == "0" {
