@@ -43,8 +43,9 @@ rust/core/examples/  planbench (speed), planaudit (plans that make no sense),
 rust/cli/      desktop check against the real timetable (`--bench` times it)
 rust/android/  Android app: Slint UI in Rust (ui/app.slint, src/lib.rs), plus small
                Java classes for the three home-screen widgets, pinned-trip alerts
-               and the weekly timetable update; emulator/ holds the emulator steps
-.github/workflows/  android-release (tests, APK, release), emulator-test, bench
+               and the weekly timetable update; emulator/ holds the emulator steps.
+               The iPhone app is the same crate: src/ios.rs, and ios/ (build script)
+.github/workflows/  android-release (tests, APK and iPhone .ipa, release), ios, emulator-test, bench
 docs/          data sources and design notes
 ```
 
@@ -82,6 +83,34 @@ Builds are signed with a test key kept in the repository secrets `ANDROID_KEYSTO
 (the PKCS12 keystore, base64) and `ANDROID_KEYSTORE_PASSWORD`, so each new build installs
 over the last. Without them a throwaway key is used, and you have to uninstall before
 installing the next build.
+
+### Get the app on an iPhone
+
+The iPhone app is the same Rust code and screens (`rust/android/src/ios.rs` is its iOS side,
+see [Build it yourself](#4-build-it-yourself)). Each test build from **Run workflow** also
+carries **ATP.ipa**, unsigned, for a tester to install with their own Apple ID (a free one
+works) through a sideloading tool:
+
+1. On a Windows PC or Mac, install [Sideloadly](https://sideloadly.io) (on Windows, also
+   iTunes and iCloud from Apple's website, not the Microsoft Store).
+2. Download **ATP.ipa** from the test build's release page.
+3. Plug in the iPhone, unlock it and tap **Trust**. Drag ATP.ipa into Sideloadly, type your
+   Apple ID and press **Start**.
+4. On the iPhone, turn on **Settings > Privacy & Security > Developer Mode** (it restarts),
+   then trust your Apple ID in **Settings > General > VPN & Device Management**.
+
+With a free Apple ID the app runs for 7 days and then has to be installed again (Sideloadly
+again, over the top: saved trips and the timetable stay), and an Apple ID can have 3 such
+apps at once. A paid Apple Developer account would allow TestFlight instead.
+
+What differs on the iPhone: alerts on the pinned trip come while ATP is open, and when it's
+in the background the get-off alerts are booked as notifications at their timetabled times
+(iOS doesn't let an app wake itself every couple of minutes for live delays). The weekly
+timetable update happens when you open ATP on Wi-Fi. There's no home-screen widget yet
+(WidgetKit needs an App Group, which a free Apple ID can't sign), and switching city asks
+you to close ATP and open it again. **Import zip** reads a zip put in Files > On My iPhone >
+ATP. The app's own update notice opens the release page in Safari, to download the next
+ATP.ipa.
 
 ## Cities
 
@@ -594,6 +623,20 @@ libraries with the SDK's aapt2, javac, d8, zipalign and apksigner, adding the wi
 timetable job from `rust/android/java/`. It signs with `~/.android/debug.keystore` unless
 `CARGO_APK_RELEASE_KEYSTORE` is set.
 
+iPhone app (needs a Mac with Xcode, and rustup's iOS targets):
+```
+rustup target add aarch64-apple-ios aarch64-apple-ios-sim
+rust/android/ios/build-ios.sh sim       # rust/target/ios/sim/ATP.app, for the simulator
+rust/android/ios/sim-test.sh            # opens it in an iPhone simulator and takes screenshots
+rust/android/ios/build-ios.sh device    # rust/target/ios/device/ATP.ipa, unsigned
+```
+The crate is a `cdylib` for Android, so `build-ios.sh` builds it as a static library
+(`cargo rustc --crate-type staticlib`) whose `main` (in `src/ios.rs`) clang links into the
+app, with Slint's winit backend drawing with Skia on Metal. `src/ios.rs` takes the calls the
+app makes to its Java classes (`widget::call_static` and the rest) and does them with UIKit,
+Core Location, User Notifications and EventKit. The **iOS build** workflow does all three
+after each change on main; the **Android release** workflow adds ATP.ipa to each release.
+
 Walking map for one city, from an OpenStreetMap extract of its area (`osmium extract -b
 <City::viewbox as west,south,east,north>`), and what it changes on a timetable:
 ```
@@ -638,7 +681,9 @@ starts with). To add one:
 3. Run `python3 rust/android/icons/make_icons.py` (needs Pillow). It writes the layers at
    every density into `rust/android/res/mipmap-*/ic_mtp_<id>_fg.png` and `_bg.png`, the
    adaptive icon `res/mipmap-anydpi-v26/ic_mtp_<id>.xml`, and `icons/<id>/preview.png`,
-   the picture Settings shows. Commit them all.
+   the picture Settings shows, and `rust/android/ios/icons/<id>.png` for the iPhone (where
+   `build-ios.sh` makes the first icon the app's own and the others iOS's alternate icons).
+   Commit them all.
 
 That's all: `build.rs` reads `icons.txt` for Settings > App icon, and `build-apk.sh` adds a
 launcher alias of the app named `.Icon_<id>` for each icon, the first one turned on.

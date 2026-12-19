@@ -112,3 +112,42 @@ jobs:
           and offers to download it (Settings > App > **Check now** to look straight away).
           EOF
           gh release create "$TAG" out/*.apk --target "$GITHUB_SHA" --title "$TITLE" --notes-file notes.md $PRE
+
+  # The iPhone app from the same code: ATP.ipa, unsigned, added to the same release for a
+  # tester to sideload (Sideloadly or another tool signs it with their own Apple ID). Built
+  # on a Mac after the release is out, so a problem here leaves the Android build as it is.
+  ios:
+    needs: build
+    runs-on: macos-15
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-ios
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust
+          key: ios-release
+
+      - name: Build for iPhones (unsigned)
+        env:
+          TRAINPLANNER_BUILD: ${{ github.run_number }}
+        run: rust/android/ios/build-ios.sh device
+
+      - name: Add ATP.ipa to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ "${GITHUB_REF_TYPE}" = tag ]; then TAG="$GITHUB_REF_NAME"; else TAG="build-${{ github.run_number }}"; fi
+          gh release upload "$TAG" rust/target/ios/device/ATP.ipa --clobber
+          gh release view "$TAG" --json body --jq .body > notes.md
+          cat >> notes.md <<EOF
+
+          **iPhone:** download **ATP.ipa** on a Windows PC or Mac and install it with Sideloadly,
+          signed in with your own Apple ID (a free one works; the app then runs for 7 days before
+          it needs installing again). See "Get the app on an iPhone" in the README.
+          EOF
+          gh release edit "$TAG" --notes-file notes.md
