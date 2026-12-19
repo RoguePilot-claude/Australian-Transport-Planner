@@ -657,37 +657,33 @@ impl LineMap {
         self.colours.get(route as usize).copied().unwrap_or(NETWORK_MANY)
     }
 
-    /// (south, west, north, east) to fit the network map to: where the lines are, leaving
-    /// out the few points furthest out each way, so a state's long country lines (Sydney's
-    /// reach the border) don't shrink the city's network to a dot.
+    /// (south, west, north, east) to fit the network map to: around the middle of the
+    /// network, where most routes run, wide enough for nine tenths of it. A state's long
+    /// country lines (Sydney's reach Brisbane) would otherwise shrink the city to a dot.
     pub fn bounds(&self) -> Option<(f64, f64, f64, f64)> {
-        // Every line's points, and points along its long straight stretches too, so a
-        // stretch counts for its length rather than for how few points it was simplified to.
-        let mut lat: Vec<f64> = Vec::new();
-        let mut lon: Vec<f64> = Vec::new();
-        for (pts, _) in &self.lines {
-            for w in pts.windows(2) {
-                let n = (geo::metres(w[0], w[1]) / 500.0).ceil().clamp(1.0, 400.0) as usize;
-                for k in 0..n {
-                    let t = k as f64 / n as f64;
-                    lat.push(w[0].lat + (w[1].lat - w[0].lat) * t);
-                    lon.push(w[0].lon + (w[1].lon - w[0].lon) * t);
-                }
-            }
-            if let Some(p) = pts.last() {
-                lat.push(p.lat);
-                lon.push(p.lon);
-            }
-        }
-        if lat.is_empty() {
+        // Each line's points, counted once for every route on it: busy track weighs more.
+        let pts: Vec<(LatLon, f64)> = self.lines.iter().flat_map(|(pts, r)| pts.iter().map(move |p| (*p, r.len().max(1) as f64))).collect();
+        if pts.is_empty() {
             return None;
         }
-        lat.sort_by(f64::total_cmp);
-        lon.sort_by(f64::total_cmp);
-        let at = |v: &[f64], q: f64| v[((v.len() - 1) as f64 * q).round() as usize];
-        // Small networks whole; big ones without their furthest 4% each way.
-        let q = if lat.len() < 200 { 0.0 } else { 0.04 };
-        Some((at(&lat, q), at(&lon, q), at(&lat, 1.0 - q), at(&lon, 1.0 - q)))
+        let total: f64 = pts.iter().map(|p| p.1).sum();
+        let weighted = |mut v: Vec<(f64, f64)>, q: f64| {
+            v.sort_by(|a, b| a.0.total_cmp(&b.0));
+            let mut acc = 0.0;
+            for (x, w) in &v {
+                acc += w;
+                if acc >= total * q {
+                    return *x;
+                }
+            }
+            v.last().map(|x| x.0).unwrap_or(0.0)
+        };
+        let lat = weighted(pts.iter().map(|(p, w)| (p.lat, *w)).collect(), 0.5);
+        let lon = weighted(pts.iter().map(|(p, w)| (p.lon, *w)).collect(), 0.5);
+        let mid = LatLon::new(lat, lon);
+        let r = weighted(pts.iter().map(|(p, w)| (geo::metres(mid, *p), *w)).collect(), 0.9).max(500.0);
+        let (dlat, dlon) = (r / geo::M_PER_DEG_LAT, r / geo::m_per_deg_lon(lat));
+        Some((lat - dlat, lon - dlon, lat + dlat, lon + dlon))
     }
 
     /// The network map: every route in its own colour, side by side where routes share a
