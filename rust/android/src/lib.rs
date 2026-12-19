@@ -52,6 +52,9 @@ mod tiles_store;
 mod update;
 mod walking;
 mod widget;
+// The iPhone app's entry point and its versions of the Java classes.
+#[cfg(target_os = "ios")]
+mod ios;
 
 // APP_ICONS: the app icons' ids from icons/icons.txt (build.rs).
 include!(concat!(env!("OUT_DIR"), "/app_icons.rs"));
@@ -444,6 +447,8 @@ pub fn run(base_dir: PathBuf, external_dir: Option<PathBuf>) -> Result<(), slint
     }
     let data_dir = use_city(&base_dir);
     let ui = AppWindow::new()?;
+    #[cfg(target_os = "ios")]
+    ios::dress(&ui);
     let (_, now) = local_now();
     ui.set_time_text(clock(now).into());
     ui.set_day_offset(0);
@@ -858,7 +863,11 @@ fn wire_timetable(ui: &AppWindow, app: &Shared) {
         };
         ui.set_error("".into());
         let Some(zip) = ext.as_deref().and_then(newest_zip) else {
-            let folder = ext.map(|p| p.display().to_string()).unwrap_or_else(|| "the app's files folder".into());
+            let folder = if cfg!(target_os = "ios") {
+                "Files > On My iPhone > ATP".to_string()
+            } else {
+                ext.map(|p| p.display().to_string()).unwrap_or_else(|| "the app's files folder".into())
+            };
             ui.set_error(
                 format!("No .zip found. Copy gtfs.zip into {folder}, then tap Import zip.")
                     .into(),
@@ -2253,7 +2262,12 @@ fn show_city(ui: &AppWindow, c: City) {
     // A key of your own only helps where the city's live feeds take one.
     ui.set_key_useful(c.has_live() && c.live_needs_key());
     ui.set_download_note(
-        format!("It's {}, so use Wi-Fi. Updating by itself waits for Wi-Fi and a charged battery.", c.download_size()).into(),
+        if cfg!(target_os = "ios") {
+            format!("It's {}, so use Wi-Fi. Updating by itself happens when you open ATP on Wi-Fi.", c.download_size())
+        } else {
+            format!("It's {}, so use Wi-Fi. Updating by itself waits for Wi-Fi and a charged battery.", c.download_size())
+        }
+        .into(),
     );
 }
 

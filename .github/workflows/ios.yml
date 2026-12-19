@@ -1,0 +1,95 @@
+# Builds the iPhone app (rust/android/ios/build-ios.sh) on a Mac: for the simulator, where it's
+# opened and screenshotted (rust/android/ios/sim-test.sh), and for iPhones, unsigned (ATP.ipa,
+# for a sideloading tool to sign with the tester's Apple ID). Runs after each change to the
+# app on main and on ios-* branches, and by hand from the Actions tab. The screenshots, the
+# app's log and ATP.ipa are kept as the run's artifacts. Published test builds get their
+# ATP.ipa from the Android release workflow.
+name: iOS build
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, "ios-*"]
+    paths: ["rust/android/**", "rust/core/**", "rust/Cargo.lock", "rust/Cargo.toml", ".github/workflows/ios.yml"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ios:
+    runs-on: macos-15
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-ios, aarch64-apple-ios-sim
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust
+          key: ios
+
+      - name: Build for the simulator
+        run: rust/android/ios/build-ios.sh sim
+
+      - name: Run in the simulator
+        run: rust/android/ios/sim-test.sh
+
+      - name: Build for iPhones (unsigned)
+        if: always()
+        run: rust/android/ios/build-ios.sh device
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ios-simulator-run
+          path: rust/target/ios/sim-test/
+          if-no-files-found: ignore
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ATP-ipa
+          path: rust/target/ios/device/ATP.ipa
+          if-no-files-found: ignore
+
+  # On a branch, the Android app is built too, so a change for the iPhone can't break it
+  # unseen before it reaches main (where the release workflow builds it).
+  android:
+    if: github.ref != 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      NDK_VERSION: "30.0.16248370"
+      CARGO_APK_VERSION: "0.10.0"
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "17"
+      - name: Install the Android NDK
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;$NDK_VERSION" "platforms;android-35" "build-tools;35.0.0" > /dev/null
+          echo "ANDROID_NDK_ROOT=$ANDROID_HOME/ndk/$NDK_VERSION" >> "$GITHUB_ENV"
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust
+      - name: Install cargo-apk
+        run: cargo apk --help > /dev/null 2>&1 || cargo install cargo-apk --version "$CARGO_APK_VERSION" --locked
+      - name: Test and build the APK (throwaway key)
+        run: |
+          sudo apt-get install -y -q libfontconfig1-dev > /dev/null
+          cargo test --manifest-path rust/Cargo.toml -p trainplanner-core -p trainplanner-ui-test
+          keytool -genkeypair -keystore "$RUNNER_TEMP/k.jks" -storetype PKCS12 -storepass android \
+            -alias trainplanner -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Throwaway" > /dev/null
+          CARGO_APK_RELEASE_KEYSTORE="$RUNNER_TEMP/k.jks" CARGO_APK_RELEASE_KEYSTORE_PASSWORD=android rust/android/build-apk.sh arm64

@@ -11,6 +11,8 @@ This writes, for each icon,
   ../res/mipmap-<density>/ic_mtp_<id>_fg.png and _bg.png   the layers at each density
   ../res/mipmap-anydpi-v26/ic_mtp_<id>.xml                  the adaptive icon
   <id>/preview.png                                          what Settings shows (192 px)
+  ../ios/icons/<id>.png                                     the iPhone icon (1024 px, iOS rounds
+                                                            the corners; build-ios.sh uses it)
 Run it after adding or changing an icon:  python3 rust/android/icons/make_icons.py
 Needs Python 3 with Pillow (pip install pillow).
 """
@@ -19,6 +21,7 @@ from PIL import Image
 
 HERE = Path(__file__).resolve().parent
 RES = HERE.parent / "res"
+IOS = HERE.parent / "ios" / "icons"
 DENSITIES = {"mdpi": 1, "hdpi": 1.5, "xhdpi": 2, "xxhdpi": 3, "xxxhdpi": 4}
 XML = """<?xml version="1.0" encoding="utf-8"?>
 <!-- Made by icons/make_icons.py from icons/{id}/. -->
@@ -65,6 +68,8 @@ def main():
         cut = (whole.width - whole.width * 72 // 108) // 2
         shown = whole.crop((cut, cut, whole.width - cut, whole.width - cut))
         shown.convert("RGB").resize((192, 192), Image.LANCZOS).save(folder / "preview.png", optimize=True)
+        IOS.mkdir(parents=True, exist_ok=True)
+        shown.convert("RGB").resize((1024, 1024), Image.LANCZOS).save(IOS / f"{ident}.png", optimize=True)
         print(f"{ident}: {name}")
 
 

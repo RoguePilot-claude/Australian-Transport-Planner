@@ -124,7 +124,7 @@ fn rides_bus(trip: &CurrentTrip) -> bool {
 
 /// The timetable for the widget and the pinned trip's alerts, loaded when `wanted` and the
 /// saved timetable is newer than the one kept. None when there's no timetable.
-fn loaded_session(dir: &Path, wanted: bool) -> std::sync::MutexGuard<'static, Option<(SystemTime, Session)>> {
+pub(crate) fn loaded_session(dir: &Path, wanted: bool) -> std::sync::MutexGuard<'static, Option<(SystemTime, Session)>> {
     let mut loaded = LOADED.lock().unwrap_or_else(|e| e.into_inner());
     let cache = dir.join(CACHE_FILE);
     let stamp = std::fs::metadata(&cache).and_then(|m| m.modified()).ok();
@@ -405,7 +405,10 @@ pub fn pin_alerts(on: bool, ask: bool) {
 
 /// Calls `class.method(Context)`, or `class.method(Context, boolean)` when `flag` is given,
 /// on one of the app's own Java classes. Does nothing off Android.
+#[cfg_attr(target_os = "ios", allow(unreachable_code, unused_variables))]
 pub fn call_static(class: &str, method: &str, flag: Option<bool>) -> Result<(), String> {
+    #[cfg(target_os = "ios")]
+    return super::ios::call(class, method, flag.map_or(super::ios::Arg::None, super::ios::Arg::Flag)).map(|_| ());
     let (vm, activity) = (VM.load(Ordering::Relaxed), ACTIVITY.load(Ordering::Relaxed));
     if vm.is_null() || activity.is_null() {
         return Ok(());
@@ -438,7 +441,10 @@ pub fn call_static(class: &str, method: &str, flag: Option<bool>) -> Result<(), 
 }
 
 /// Calls `class.method(Context, String)` on the app's own class with `text`.
+#[cfg_attr(target_os = "ios", allow(unreachable_code, unused_variables))]
 pub fn call_static_text(class: &str, method: &str, text: &str) -> Result<(), String> {
+    #[cfg(target_os = "ios")]
+    return super::ios::call(class, method, super::ios::Arg::Text(text)).map(|_| ());
     let (vm, activity) = (VM.load(Ordering::Relaxed), ACTIVITY.load(Ordering::Relaxed));
     if vm.is_null() || activity.is_null() {
         return Ok(());
@@ -463,7 +469,10 @@ pub fn call_static_text(class: &str, method: &str, text: &str) -> Result<(), Str
 }
 
 /// Opens `url` in the phone's browser. Does nothing off Android.
+#[cfg_attr(target_os = "ios", allow(unreachable_code, unused_variables))]
 pub fn open_url(url: &str) -> Result<(), String> {
+    #[cfg(target_os = "ios")]
+    return super::ios::open_url(url);
     let (vm, activity) = (VM.load(Ordering::Relaxed), ACTIVITY.load(Ordering::Relaxed));
     if vm.is_null() || activity.is_null() {
         return Ok(());
@@ -496,7 +505,10 @@ pub fn open_url(url: &str) -> Result<(), String> {
 
 /// Calls `class.method(Context)` that returns a String, on one of the app's own Java
 /// classes. Empty off Android.
+#[cfg_attr(target_os = "ios", allow(unreachable_code, unused_variables))]
 pub fn call_static_string(class: &str, method: &str) -> Result<String, String> {
+    #[cfg(target_os = "ios")]
+    return super::ios::call(class, method, super::ios::Arg::None);
     let (vm, activity) = (VM.load(Ordering::Relaxed), ACTIVITY.load(Ordering::Relaxed));
     if vm.is_null() || activity.is_null() {
         return Ok(String::new());
@@ -525,7 +537,10 @@ pub fn call_static_string(class: &str, method: &str) -> Result<String, String> {
 
 /// Calls `class.method(Context, String)` that returns a String, on one of the app's own
 /// Java classes. Empty off Android.
+#[cfg_attr(target_os = "ios", allow(unreachable_code, unused_variables))]
 pub fn call_static_string_arg(class: &str, method: &str, arg: &str) -> Result<String, String> {
+    #[cfg(target_os = "ios")]
+    return super::ios::call(class, method, super::ios::Arg::Text(arg));
     let (vm, activity) = (VM.load(Ordering::Relaxed), ACTIVITY.load(Ordering::Relaxed));
     if vm.is_null() || activity.is_null() {
         return Ok(String::new());

@@ -10,7 +10,7 @@ crate-type = ["cdylib"]
 
 [dependencies]
 trainplanner-core = { path = "../core" }
-slint = { version = "1.19.1", default-features = false, features = ["std", "compat-1-2", "backend-android-activity-06", "renderer-femtovg", "renderer-software"] }
+slint = { version = "1.19.1", default-features = false, features = ["std", "compat-1-2", "renderer-software"] }
 ureq = { version = "2", default-features = false, features = ["tls"] }
 libc = "0.2"
 log = "0.4"
@@ -20,6 +20,22 @@ jni = "0.21"
 # Slint's element search, from its testing crate: how src/access.rs finds what's on screen for
 # TalkBack. Slint's internal crate, so it's pinned to the same version as slint.
 i-slint-backend-testing = "=1.19.1"
+
+# Android: Slint's Android backend, drawing with FemtoVG (OpenGL ES).
+[target.'cfg(target_os = "android")'.dependencies]
+slint = { version = "1.19.1", default-features = false, features = ["backend-android-activity-06", "renderer-femtovg"] }
+
+# iPhone (src/ios.rs): Slint's winit backend drawing with Skia on Metal, and Apple's own
+# frameworks for location, notifications, sharing and the app icon.
+[target.'cfg(target_os = "ios")'.dependencies]
+slint = { version = "1.19.1", default-features = false, features = ["backend-winit", "renderer-skia", "raw-window-handle-06"] }
+objc2 = "0.6"
+block2 = "0.6"
+objc2-foundation = { version = "0.3", features = ["std", "NSString", "NSURL", "NSArray", "NSDictionary", "NSDate", "NSNotification", "NSObject", "NSOperation", "NSError", "NSFileManager", "NSPathUtilities", "NSUserDefaults", "NSValue", "NSGeometry", "block2"] }
+objc2-ui-kit = { version = "0.3", features = ["std", "UIApplication", "UIResponder", "UIView", "UIWindow", "UIScene", "UIWindowScene", "UIViewController", "UIActivityViewController", "UIAccessibility", "UIAccessibilityElement", "UIAccessibilityConstants", "UIAccessibilityContainer", "UIAccessibilityIdentification", "UIContentSizeCategory", "UITraitCollection", "UIInterface", "UIScreen", "UIColor", "UIDevice", "UIPopoverPresentationController", "UIPresentationController", "UIGeometry", "block2", "objc2-core-foundation"] }
+objc2-core-location = "0.3"
+objc2-user-notifications = "0.3"
+objc2-core-foundation = { version = "0.3", features = ["std", "CFCGTypes"] }
 
 [build-dependencies]
 slint-build = "1.19.1"

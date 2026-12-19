@@ -1082,6 +1082,8 @@ component ModeToggle inherits Rectangle {
 // Settings > App icon: a picture of each icon in icons/icons.txt (AppIcons is made from it by
 // build.rs), the chosen one ringed. Tapping one swaps the icon on the home screen.
 component IconChoice inherits Rectangle {
+    // On the iPhone the note under the icons says what iOS does.
+    in property <bool> ios;
     in-out property <int> index;
     callback chosen(int);
     background: Look.surface;
@@ -1141,7 +1143,9 @@ component IconChoice inherits Rectangle {
             }
         }
         Text {
-            text: "The app closes while your phone swaps the icon, and Android takes the old icon off your home screen and dock. Add the new one back from the app list.";
+            text: root.ios
+                ? "iOS asks you to confirm the new icon, and your home screen shows it straight away."
+                : "The app closes while your phone swaps the icon, and Android takes the old icon off your home screen and dock. Add the new one back from the app list.";
             font-size: 12px * Type.scale;
             wrap: word-wrap;
             color: Look.ink.with-alpha(0.75);
@@ -1895,6 +1899,8 @@ component AppUpdateNotice inherits Rectangle {
 }
 
 export component AppWindow inherits Window {
+    // The iPhone app (src/ios.rs): a few notes say what iOS does instead of Android.
+    in property <bool> ios;
     title: "ATP";
     preferred-width: 420px;
     preferred-height: 860px;
@@ -3447,6 +3453,7 @@ export component AppWindow inherits Window {
                 }
 
                 IconChoice {
+                    ios: root.ios;
                     index <=> root.app-icon;
                     chosen(i) => { root.app-icon-chosen(i); }
                 }
@@ -3483,7 +3490,7 @@ export component AppWindow inherits Window {
                 }
                 SettingChoice {
                     title: "Update the timetable";
-                    choices: ["Weekly, by itself on Wi-Fi", "Only when I tap Update now"];
+                    choices: root.ios ? ["Weekly, when you open ATP on Wi-Fi", "Only when I tap Update now"] : ["Weekly, by itself on Wi-Fi", "Only when I tap Update now"];
                     index <=> root.auto-update-index;
                     chosen(i) => { root.setting-choose(6, i); }
                 }

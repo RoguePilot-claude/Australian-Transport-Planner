@@ -62,6 +62,14 @@ pub fn show(ui: &AppWindow, dir: &Path) {
     ui.set_app_update_notice(s.to_show(own).map(|r| appupdate::notice(own, r)).unwrap_or_default().into());
     ui.set_app_update_newer(s.newer(own).is_some());
     ui.set_app_update_ready(s.newer(own).is_some_and(|r| apk_path(dir, r.build).is_file()));
+    // On the iPhone there's no installer to hand an APK to: "Download" opens the release
+    // page, where the build's ATP.ipa is, to install with a sideloading tool.
+    if cfg!(target_os = "ios") {
+        ui.set_app_update_ready(false);
+        if s.newer(own).is_some() {
+            ui.set_app_update_note("Opens the release page in Safari: download ATP.ipa there and install it with Sideloadly, as before.".into());
+        }
+    }
     ui.set_app_update_status(appupdate::status(own, &s, &appupdate::ago(now - s.checked)).into());
 }
 
@@ -133,6 +141,12 @@ pub fn start(ui: &AppWindow, app: &Shared) {
     ui.on_app_update_get(move || {
         let ui = weak.unwrap();
         let Some(r) = load(&d).newer(own()).cloned() else { return };
+        if cfg!(target_os = "ios") {
+            if let Err(e) = super::widget::open_url(&r.page_url) {
+                log::warn!("app update: {e}");
+            }
+            return;
+        }
         if apk_path(&d, r.build).is_file() {
             install(&ui, &d, r.build);
         } else {
