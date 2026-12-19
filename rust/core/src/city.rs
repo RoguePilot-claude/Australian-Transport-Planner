@@ -211,9 +211,11 @@ const TAS_PARTS: [Part; 1] =
     [Part { mode: None, prefix: "", file: "tasmania", url: "https://www.transport.tas.gov.au/__data/assets/file/0011/557615/tas_gtfs.zip" }];
 
 impl City {
-    /// In the order Settings lists them.
-    pub const ALL: [City; 8] =
-        [City::Melbourne, City::Sydney, City::Brisbane, City::Adelaide, City::Perth, City::Canberra, City::Hobart, City::Auckland];
+    /// In the order Settings lists them. Canberra is left out for now: its current
+    /// timetable needs developer access that Transport Canberra gives to businesses, and the
+    /// open zips it still publishes are an old bus timetable (it ran to July 2025) and the
+    /// light rail alone. A Canberra saved from build 67 opens as Melbourne.
+    pub const ALL: [City; 7] = [City::Melbourne, City::Sydney, City::Brisbane, City::Adelaide, City::Perth, City::Hobart, City::Auckland];
 
     /// The id saved in [CITY_FILE] and used for its folder.
     pub fn id(self) -> &'static str {
@@ -594,6 +596,7 @@ mod tests {
         assert_eq!(base64(b"ab"), "YWI=");
         assert_eq!(City::Canberra.live_headers("id:secret"), vec![("Authorization", "Basic aWQ6c2VjcmV0".to_string())]);
         assert!(City::Brisbane.has_live() && !City::Perth.has_live() && !City::Brisbane.live_needs_key());
+        assert!(!City::ALL.contains(&City::Canberra) && City::from_id("canberra").is_none());
         assert!(City::Sydney.links().is_empty() && !City::Melbourne.links().is_empty());
         // Through a server of our own: same paths, no key.
         let via = Access::Proxy("https://feeds.example.com/");

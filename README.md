@@ -81,7 +81,8 @@ installing the next build.
 ## Cities
 
 Settings > **City** picks Melbourne (the default), Sydney, Brisbane and South East
-Queensland, Adelaide, Perth, Canberra, Hobart and Tasmania, or Auckland. Each city keeps its
+Queensland, Adelaide, Perth, Hobart and Tasmania, or Auckland. Perth and Hobart are
+**timetable only, not live**, and Settings says so. Each city keeps its
 own timetable, saved trips, home and work, pinned trip and API key, so switching back finds
 everything as it was; the look, the other settings and the street map are shared. Switching
 starts the app again. Times are always the city's own (Perth, Adelaide, Brisbane and
@@ -94,7 +95,6 @@ Auckland keep their own clocks), whatever zone the phone is in.
 | Brisbane and SEQ | Translink, one zip (trains, Gold Coast light rail, buses, ferries), no key | trains, light rail, ferries (not buses) | none: open feeds |
 | Adelaide | Adelaide Metro, one zip, no key | everything | none: open feeds |
 | Perth | the Public Transport Authority of WA (free from www.transperth.wa.gov.au), one zip, no key | none published | none |
-| Canberra | Transport Canberra, one zip (buses, light rail) | none yet (the feed addresses weren't published) | Transport Canberra developer portal client id and secret, typed as id:secret, **needed for the timetable** |
 | Hobart and Tasmania | Tasmanian Government, one zip for all of Tasmania, no key | none published | none |
 | Auckland | Auckland Transport, one zip (trains, buses, ferries), no key | trains, buses, ferries | Auckland Transport developer portal, for live info only |
 
@@ -111,6 +111,10 @@ timetable, so it can't be planned yet; see `docs/DATA_SOURCES.md` for how it cou
 Not yet tried on real feeds: every city but Melbourne (this build machine can't reach the
 agencies). The code is tested on small made-up timetables in
 both layouts.
+
+Canberra is left out for now: Transport Canberra's current timetable needs developer
+access that it gives to businesses, and its open downloads are an old bus timetable (it
+ran to July 2025) and the light rail alone. See `docs/DATA_SOURCES.md`.
 
 ## 2. The timetable
 

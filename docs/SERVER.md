@@ -353,11 +353,12 @@ When `city.rs` gains or changes a feed, redo the Worker's list
 | `MELBOURNE_KEY` | Transport Victoria API key | opendata.transport.vic.gov.au: sign in, My Account, Profile, API tokens |
 | `SYDNEY_KEY` | Transport for NSW API key | opendata.transport.nsw.gov.au: sign in, add an application, copy its API key |
 | `AUCKLAND_KEY` | Auckland Transport subscription key | dev-portal.at.govt.nz: sign up, subscribe to the realtime product, copy the key |
-| `CANBERRA_KEY` | Transport Canberra client id and secret, as `id:secret` | Transport Canberra's Anypoint developer portal: ask for access to the GTFS API (approved by hand in a business day or two), then My applications. Needed for Canberra's timetable (mirrored); Canberra has no live feeds in the app yet |
 
 Brisbane (Translink) and Adelaide (Adelaide Metro) feeds are open, so they need no secret;
 their routes have `"key": false` and the server fetches them without one. Perth and Hobart
-are timetables only (open zips, redirected).
+are timetables only (open zips, redirected). Canberra is left out of the app for now (its
+current timetable needs developer access Transport Canberra gives to businesses), so no
+`CANBERRA_KEY` is needed.
 | `STATUS_TOKEN` | Any long random text, for `/status` | make one: `openssl rand -hex 24` |
 
 The bare key goes in, with nothing in front of it: no `apikey` (the server adds that for

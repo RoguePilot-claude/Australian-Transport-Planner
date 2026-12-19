@@ -141,7 +141,7 @@ fn live_on(key: &str) -> bool {
 /// What Settings says about live info when it isn't on.
 fn live_off_text(c: City) -> String {
     if !c.has_live() {
-        format!("{} has no open live data yet, so plans use the timetable.", c.name())
+        format!("Timetable only, not live: {} publishes no open live data, so times are as timetabled.", c.name())
     } else {
         format!("Off. Add a free {} API key to see delays, cancellations and disruptions on today's trips.", c.agency())
     }
@@ -1799,9 +1799,10 @@ fn show_city(ui: &AppWindow, c: City) {
     ui.set_city_index(City::ALL.iter().position(|&x| x == c).unwrap_or(0) as i32);
     ui.set_city_note(
         format!(
-            "Each city keeps its own timetable, trips, home and work and API key. {} comes from {}.",
+            "Each city keeps its own timetable, trips, home and work and API key. {} comes from {}.{}",
             c.name(),
-            c.agency()
+            c.agency(),
+            if c.has_live() { "" } else { " Timetable only: no live delays or cancellations, so check for disruptions before you go." }
         )
         .into(),
     );

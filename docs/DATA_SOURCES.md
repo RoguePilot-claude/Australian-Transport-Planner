@@ -180,15 +180,20 @@ wins changes through the day with the loop direction and how the trains line up.
   www.transperth.wa.gov.au, and bars using PTA marks (such as the Transperth name) with it.
 - Live: none published.
 
-## Canberra: Transport Canberra
+## Canberra: Transport Canberra (left out of the app for now)
 
-- Timetable: `https://transport.api.act.gov.au/gtfs/data/gtfs/v2/google_transit.zip`, which
-  needs HTTP Basic sign-in with a client id and secret (MyWay+ GTFS developer access guide
-  v1.2). Get them by asking for access to the API on Transport Canberra's Anypoint portal;
-  approval is by hand, in one or two business days. The app takes them as `id:secret` in
-  the key box. Licence CC BY 4.0.
-- Live: the guide names only the host, not the GTFS-R paths, so Canberra has no live info
-  in the app yet.
+- Current timetable: `https://transport.api.act.gov.au/gtfs/data/gtfs/v2/google_transit.zip`,
+  HTTP Basic sign-in with a client id and secret from Transport Canberra's Anypoint portal
+  (MyWay+ GTFS developer access guide v1.2). Rogue found that access asks for a business
+  with employees, so we can't use it. Licence CC BY 4.0.
+- Open downloads still on transport.act.gov.au, checked 19 Dec 2026 on Mobility Database:
+  - buses and light rail, `/googletransit/google_transit.zip` (mdb-936): last fetched
+    10 Apr 2025, services 27 Mar to 4 Jul 2025, so out of date;
+  - light rail only, `/googletransit/google_transit_lr.zip` (mdb-935, Canberra Metro,
+    CC BY 4.0): fetched 10 Feb 2026, services to 31 Dec 2026.
+  Neither covers Canberra's buses today, so the app leaves Canberra out (`City::ALL` in
+  `city.rs`; the rest of its code stays). Light rail alone would be possible.
+- Live: the guide names only the host, not the GTFS-R paths.
 
 ## Hobart and Tasmania
 

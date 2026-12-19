@@ -57,8 +57,7 @@ alerts_secs = 120
 per_minute = 30
 timetable = "redirect"
 
-# Perth and Hobart: timetables only (open). Canberra: the timetable needs our client id and
-# secret (CANBERRA_KEY = "id:secret"), so it's mirrored; no live feeds yet.
+# Perth and Hobart: timetables only (open). Canberra is left out of the app for now.
 [city.perth]
 trips_secs = 60
 positions_secs = 60
@@ -72,10 +71,3 @@ positions_secs = 60
 alerts_secs = 300
 per_minute = 10
 timetable = "redirect"
-
-[city.canberra]
-trips_secs = 60
-positions_secs = 60
-alerts_secs = 300
-per_minute = 10
-timetable = "mirror"
