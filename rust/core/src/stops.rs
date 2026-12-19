@@ -33,6 +33,9 @@ const CELL_M: f64 = 500.0;
 
 /// How far the nearest tram stop can be and still be suggested near a spot.
 const TRAM_REACH_M: f64 = 2000.0;
+/// How far from you a stop's departures are listed under "Leaving near you": about a 20
+/// minute walk.
+pub const NEARBY_REACH_M: f64 = 1500.0;
 
 pub struct StopIndex {
     stops: Vec<StopPoint>,
@@ -244,6 +247,15 @@ impl StopIndex {
         found
     }
 
+    /// The stops to list departures from near you ("Leaving near you"): as [StopIndex::suggest_near]
+    /// but only those within [NEARBY_REACH_M], so a far station never shows (nor a whole
+    /// city when the phone's position is wrong). Empty when no stop is that close.
+    pub fn nearby(&self, at: LatLon, modes: &[Mode], max: usize) -> Vec<(u32, f64)> {
+        let mut found = self.suggest_near(at, modes, max);
+        found.retain(|f| f.1 <= NEARBY_REACH_M);
+        found
+    }
+
     /// The nearest stop of one kind, and how far it is, however far.
     fn nearest_of(&self, at: LatLon, mode: Mode) -> Option<(u32, f64)> {
         self.stops
@@ -386,6 +398,20 @@ mod tests {
         let hit = ix.at_point(&view, x + 5.0, y - 4.0, 24.0).unwrap();
         assert_eq!(ix.get(hit).name, "13-Federation Square/Swanston St");
         assert_eq!(ix.at_point(&view, 5.0, 5.0, 24.0), None);
+    }
+
+    #[test]
+    fn nearby_lists_only_stops_close_by() {
+        let ix = index();
+        let modes = [Mode::Train, Mode::Tram, Mode::Bus];
+        let near = ix.nearby(LatLon::new(-37.8180, 144.9665), &modes, 6);
+        assert!(!near.is_empty() && near.iter().all(|n| n.1 <= NEARBY_REACH_M), "{near:?}");
+        assert!(near.iter().all(|n| ix.get(n.0).name != "Westall"));
+        // Far from every stop (an emulator's default position, say): nothing, although
+        // suggest_near still offers the nearest station.
+        let far = LatLon::new(37.422, -122.084);
+        assert!(ix.nearby(far, &modes, 6).is_empty());
+        assert!(!ix.suggest_near(far, &modes, 6).is_empty());
     }
 
     #[test]

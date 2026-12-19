@@ -47,9 +47,19 @@ public final class Locator {
         if (better(loc, fresh)) fresh = loc;
     }
 
+    /** Kept once the app has asked Android for location, so "never asked" and "won't ask
+     *  again" can be told apart: Android answers the same for both. */
+    private static final String PREFS = "locator";
+    private static final String ASKED = "asked";
+
+    private static boolean askedBefore(Context c) {
+        return c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(ASKED, false);
+    }
+
     /**
      * "granted"; "asking" while something covers the app, such as Android's permission
-     * question; "rationale" (Android will ask again); or "no".
+     * question; "rationale" (Android will ask again); "never" (the app hasn't asked yet, so
+     * Android will); or "no" (Android won't ask again).
      */
     public static String state(Context c) {
         if (allowed(c)) return "granted";
@@ -58,7 +68,7 @@ public final class Locator {
                 && ((Activity) c).shouldShowRequestPermissionRationale(Manifest.permission.ACCESS_FINE_LOCATION)) {
             return "rationale";
         }
-        return "no";
+        return askedBefore(c) ? "no" : "never";
     }
 
     /** Opens this app's page in Android's settings, where location can be allowed. */
@@ -106,6 +116,7 @@ public final class Locator {
                 final Activity a = (Activity) c;
                 a.runOnUiThread(new Runnable() {
                     @Override public void run() {
+                        a.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean(ASKED, true).apply();
                         a.requestPermissions(new String[] {
                             Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION }, 7);
                     }

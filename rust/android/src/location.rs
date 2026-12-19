@@ -29,20 +29,44 @@ pub enum Permission {
     Granted,
     /// Something covers the app, such as Android's question about it.
     Asking,
+    /// Android was asked before and was told no, but will ask again.
     Rationale,
+    /// The app has never asked: Android will ask the first time.
+    Never,
+    /// Asked before, and Android won't ask again (turned off, or "Don't ask again").
     No,
 }
 
 pub fn permission() -> Permission {
-    match super::widget::call_static_string("au.trainplanner.rust.Locator", "state").as_deref() {
-        Ok("granted") => Permission::Granted,
-        Ok("asking") => Permission::Asking,
-        Ok("rationale") => Permission::Rationale,
-        Ok(_) => Permission::No,
+    match super::widget::call_static_string("au.trainplanner.rust.Locator", "state") {
+        Ok(s) => permission_from(&s),
         Err(e) => {
             log::warn!("location: {e}");
             Permission::No
         }
+    }
+}
+
+/// Reads Locator.state()'s answer.
+fn permission_from(s: &str) -> Permission {
+    match s {
+        "granted" => Permission::Granted,
+        "asking" => Permission::Asking,
+        "rationale" => Permission::Rationale,
+        "never" => Permission::Never,
+        _ => Permission::No,
+    }
+}
+
+/// The card over the map about location: 0 none, 1 "Allow location" (Android will ask),
+/// 2 "Location is off" with a button to the app's settings. None while Android's question
+/// is up, for a few seconds after a tap that asks (`quiet`), or after "Not now" (`later`).
+pub fn card(p: Permission, quiet: bool, later: bool) -> i32 {
+    match p {
+        Permission::Granted | Permission::Asking => 0,
+        _ if quiet || later => 0,
+        Permission::No => 2,
+        Permission::Never | Permission::Rationale => 1,
     }
 }
 
@@ -77,7 +101,11 @@ fn parse(s: &str) -> Fix {
     }
     let p: Vec<f64> = s.split(',').filter_map(|v| v.trim().parse().ok()).collect();
     match p[..] {
-        [lat, lon, acc, age] if lat.is_finite() && lon.is_finite() => Fix::At(LatLon::new(lat, lon), acc, age as u64),
+        // Exactly 0, 0 (in the sea off Africa) is a phone with no real position yet.
+        [lat, lon, _, _] if lat == 0.0 && lon == 0.0 => Fix::Waiting,
+        [lat, lon, acc, age] if lat.is_finite() && lon.is_finite() && lat.abs() <= 90.0 && lon.abs() <= 180.0 => {
+            Fix::At(LatLon::new(lat, lon), acc, age as u64)
+        }
         _ => Fix::Waiting,
     }
 }
@@ -91,5 +119,25 @@ mod tests {
         assert_eq!(parse("-37.9,145.1,12.5,30"), Fix::At(LatLon::new(-37.9, 145.1), 12.5, 30));
         assert_eq!(parse("denied"), Fix::Denied);
         assert_eq!(parse(""), Fix::Waiting);
+        // No real position: 0, 0 or out of range.
+        assert_eq!(parse("0.0,0.0,20,1"), Fix::Waiting);
+        assert_eq!(parse("-137.9,145.1,12.5,30"), Fix::Waiting);
+    }
+
+    #[test]
+    fn the_card_asks_until_android_wont() {
+        assert_eq!(permission_from("never"), Permission::Never);
+        assert_eq!(permission_from("no"), Permission::No);
+        assert_eq!(permission_from("granted"), Permission::Granted);
+        // Never asked: offer to allow it, whatever the app tapped before.
+        assert_eq!(card(Permission::Never, false, false), 1);
+        assert_eq!(card(Permission::Rationale, false, false), 1);
+        // Android won't ask: the app's settings.
+        assert_eq!(card(Permission::No, false, false), 2);
+        // Nothing while Android's question is up, just after a tap, or after "Not now".
+        assert_eq!(card(Permission::Asking, false, false), 0);
+        assert_eq!(card(Permission::No, true, false), 0);
+        assert_eq!(card(Permission::Never, false, true), 0);
+        assert_eq!(card(Permission::Granted, false, false), 0);
     }
 }

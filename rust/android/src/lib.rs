@@ -1727,8 +1727,19 @@ fn wire_location(ui: &AppWindow, app: &Shared) {
     ui.on_location_allow(move || {
         let ui = weak.unwrap();
         if ui.get_location_ask() == 2 {
-            location::open_settings();
-            return;
+            // Android may still ask (its question was closed without an answer, say): ask,
+            // and open the app's settings only when no question comes up.
+            std::thread::spawn(|| {
+                location::start();
+                let began = Instant::now();
+                while began.elapsed() < Duration::from_millis(1500) {
+                    std::thread::sleep(Duration::from_millis(150));
+                    if matches!(location::permission(), Permission::Asking | Permission::Granted) {
+                        return;
+                    }
+                }
+                location::open_settings();
+            });
         }
         {
             let mut g = a.lock().unwrap();
@@ -3696,6 +3707,8 @@ fn locate(ui: &AppWindow, app: &Shared, centre: bool) {
             return;
         }
         g.locating = true;
+        // No "Location is off" card in the moment before Android's question comes up.
+        g.loc_quiet_until = Some(Instant::now() + Duration::from_secs(3));
     }
     if centre {
         ui.set_map_note("Finding where you are…".into());
@@ -3889,7 +3902,7 @@ fn location_tick(ui: &AppWindow, app: &Shared) {
         });
     }
     let quiet = g.loc_quiet_until.is_some_and(|t| Instant::now() < t);
-    let (following, later, asked) = (g.following, g.loc_later, g.loc_asked);
+    let (following, later) = (g.following, g.loc_later);
     drop(g);
     match location::permission() {
         Permission::Granted => {
@@ -3922,12 +3935,7 @@ fn location_tick(ui: &AppWindow, app: &Shared) {
                 app.lock().unwrap().following = false;
                 location::follow(false);
             }
-            let ask = match perm {
-                Permission::Asking => 0,
-                _ if quiet || later => 0,
-                Permission::No if asked => 2,
-                _ => 1,
-            };
+            let ask = location::card(perm, quiet, later);
             if ui.get_location_ask() != ask {
                 ui.set_location_ask(ask);
             }
@@ -4210,7 +4218,9 @@ fn show_nearby(ui: &AppWindow, app: &Shared) {
     let live = g.live.clone();
     let mut stops = Vec::new();
     let mut seen = std::collections::HashSet::new();
-    for (i, metres) in ix.suggest_near(me, &modes, 6) {
+    let near = ix.nearby(me, &modes, 6);
+    let none_near = near.is_empty();
+    for (i, metres) in near {
         if stops.len() == 3 {
             break;
         }
@@ -4248,7 +4258,13 @@ fn show_nearby(ui: &AppWindow, app: &Shared) {
         stops.push(NearbyStop { name: name.into(), away: away.into(), deps: ModelRc::new(VecModel::from(rows)) });
     }
     drop(g);
-    let note = if stops.is_empty() { "Nothing leaving the stops near you in the next while." } else { "" };
+    let note = if none_near {
+        format!("No stops within {} of you.", trainplanner_core::stops::distance_label(trainplanner_core::stops::NEARBY_REACH_M))
+    } else if stops.is_empty() {
+        "Nothing leaving the stops near you in the next while.".to_string()
+    } else {
+        String::new()
+    };
     ui.set_nearby(ModelRc::new(VecModel::from(stops)));
     ui.set_nearby_note(note.into());
     ui.set_nearby_can_ask(false);
@@ -4881,7 +4897,7 @@ fn start_walking(ui: &AppWindow, app: &Shared, feed: Arc<Feed>, fetch: bool, for
         }
         let ready = if have_map {
             walking::prepare(&dir, c, &feed, &|pct: u32| {
-                if pct % 10 == 0 {
+                if pct.is_multiple_of(10) {
                     say(format!("Working out the walks between stops along the streets… {pct}%"));
                 }
             })
