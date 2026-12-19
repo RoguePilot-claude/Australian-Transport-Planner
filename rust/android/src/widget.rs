@@ -90,9 +90,29 @@ fn live_info(key: &str, buses: bool) -> Result<LiveFeed, ()> {
             return Ok(feed.clone());
         }
     }
-    let feed = download_live(key, buses, true).map_err(|e| log::warn!("widget: live info: {e}"))?;
-    *kept = Some((Instant::now(), city(), buses, feed.clone()));
-    Ok(feed)
+    match download_live(key, buses, true) {
+        Ok(feed) => {
+            *kept = Some((Instant::now(), city(), buses, feed.clone()));
+            Ok(feed)
+        }
+        Err(e) => {
+            log::warn!("widget: live info: {e}");
+            // In the background Android can keep the network from the app for a while; the
+            // last live info, from here or from the app, is better than none for a few minutes.
+            match kept.as_ref() {
+                Some((at, c, _, feed)) if at.elapsed().as_secs() < LIVE_FALLBACK_SECS && *c == city() => Ok(feed.clone()),
+                _ => Err(()),
+            }
+        }
+    }
+}
+
+/// How old the kept live info may be and still stand in when a download fails.
+const LIVE_FALLBACK_SECS: u64 = 10 * 60;
+
+/// Live info the app has just downloaded, kept for the widgets and alerts in this process.
+pub fn offer_live(feed: &LiveFeed, buses: bool) {
+    *LIVE.lock().unwrap_or_else(|e| e.into_inner()) = Some((Instant::now(), city(), buses, feed.clone()));
 }
 
 /// Whether a pinned trip rides a bus, by its trips' ids ("bus:" in Melbourne and Sydney;

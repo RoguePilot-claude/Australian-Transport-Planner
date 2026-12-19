@@ -312,6 +312,8 @@ struct App {
     live_key: String,
     live: Option<LiveFeed>,
     live_busy: bool,
+    /// Why the last try at live info failed, until one works.
+    live_error: Option<String>,
     live_at: Option<Instant>,
     /// When the live info on hand was received.
     live_got: Option<Instant>,
@@ -539,6 +541,7 @@ pub fn run(base_dir: PathBuf, external_dir: Option<PathBuf>) -> Result<(), slint
         live_key,
         live: None,
         live_busy: false,
+        live_error: None,
         live_at: None,
         live_got: None,
         positions_got: None,
@@ -4487,8 +4490,12 @@ fn show_lines(ui: &AppWindow, app: &Shared) {
                 format!("From the live info {age} min ago.")
             };
             (rows, note)
-        } else {
+        } else if g.live_busy {
             (Vec::new(), "Getting live info…".to_string())
+        } else if let Some(e) = &g.live_error {
+            (Vec::new(), format!("Couldn't get live info: {e}"))
+        } else {
+            (Vec::new(), "Tap Refresh for how each line is running.".to_string())
         }
     };
     ui.set_line_status(ModelRc::new(VecModel::from(rows)));
@@ -4524,11 +4531,14 @@ fn fetch_live(ui: &AppWindow, app: &Shared) {
                     let car_parks = app.lock().unwrap().session.settings().car_park_alerts;
                     let alerts = feed.alerts.iter().filter(|a| a.active_at(feed.fetched_at) && (car_parks || !a.about_car_parks())).count();
                     let stale = feed.stale_parts > 0;
+                    // The widgets and alerts, in this same process, can use it too.
+                    widget::offer_live(&feed, buses);
                     {
                         let mut g = app.lock().unwrap();
                         g.live = Some(feed);
                         g.live_got = Some(Instant::now());
                         g.positions_got = None;
+                        g.live_error = None;
                     }
                     let mut status = format!("Live info from {}", clock(local_now().1));
                     status += &match alerts {
@@ -4555,6 +4565,13 @@ fn fetch_live(ui: &AppWindow, app: &Shared) {
                     draw_map(&ui, &app);
                 }
                 Err(e) => {
+                    {
+                        // Try again in about 30 s rather than a whole round later, so live
+                        // info comes back soon after the connection does.
+                        let mut g = app.lock().unwrap();
+                        g.live_error = Some(e.clone());
+                        g.live_at = Instant::now().checked_sub(LIVE_EVERY.saturating_sub(Duration::from_secs(30)));
+                    }
                     ui.set_line_status_note(format!("Couldn't get live info: {e}").into());
                     ui.set_live_status(e.into());
                 }
@@ -4600,7 +4617,11 @@ fn live_get(key: &str, url: &str) -> Result<Vec<u8>, String> {
         ureq::Error::Status(c @ (401 | 403), _) => format!("The live feed isn't answering just now (HTTP {c}). Try Refresh later."),
         ureq::Error::Status(429, _) => "Too many live requests just now. Try Refresh in a minute.".to_string(),
         ureq::Error::Status(c, _) => format!("The live feed had a problem (HTTP {c}). Try Refresh later."),
-        ureq::Error::Transport(t) => format!("Couldn't reach the live feed: {t}"),
+        // No connection (airplane mode, no signal): plain words on screen, the details in the log.
+        ureq::Error::Transport(t) => {
+            log::warn!("live feed {url}: {t}");
+            "Couldn't reach the live feed. Check the connection; it tries again by itself.".to_string()
+        }
     })?;
     let mut bytes = Vec::new();
     resp.into_reader().take(32 << 20).read_to_end(&mut bytes).map_err(|e| format!("Live feed download failed: {e}"))?;

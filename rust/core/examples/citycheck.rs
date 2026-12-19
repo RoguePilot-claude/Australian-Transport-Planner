@@ -158,6 +158,27 @@ fn plan(c: City, a: &[String]) {
         v.sort();
         println!("check:   {id}: next {:?}, by stop {:?}", d.next, v.iter().take(30).collect::<Vec<_>>());
     }
+    // The live timetable itself, against the day's: what changed, and whether the trip
+    // can still be made on it.
+    if let Some(feed) = s.feed() {
+        let base = trainplanner_core::timetable::build(&feed, date, &c.links()).timetable;
+        match trainplanner_core::live::with_live(&base, &live) {
+            None => println!("check: live timetable: none (no delays or cancellations)"),
+            Some(lt) => {
+                let moved = base.connections.len().min(lt.connections.len());
+                println!("check: live timetable: {} hops (day's {}), trips {}", lt.connections.len(), base.connections.len(), lt.trips.len());
+                let (a, b) = (base.station_by_name(from), base.station_by_name(to));
+                if let (Some(a), Some(b)) = (a, b) {
+                    let p0 = trainplanner_core::Planner::new(&base).fastest(a, b, time).map(|j| (clock(j.departure()), clock(j.arrival())));
+                    let p1 = trainplanner_core::Planner::new(&lt).fastest(a, b, time).map(|j| (clock(j.departure()), clock(j.arrival())));
+                    println!("check: fastest on the day's timetable {p0:?}, on the live one {p1:?}");
+                }
+                let zero = lt.connections.iter().filter(|c| c.arrival <= c.departure).count();
+                let back = lt.connections.iter().filter(|c| c.departure < 0).count();
+                println!("check: live hops taking no time: {zero}, leaving before midnight: {back}, compared {moved}");
+            }
+        }
+    }
     s.set_live(date, Some(&live));
     let mut rows = s.plan_trains(date, from, to, time, false, 3).unwrap_or_default();
     s.apply_live(&mut rows, Some(&live));
