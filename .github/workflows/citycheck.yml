@@ -1,0 +1,71 @@
+# Checks one city's timetable and live feeds the way the app uses them: downloads its
+# timetable parts (through the ATP server, else straight from the agency) and its trip
+# updates (through the ATP server), plans one trip on the timetable and on live times, and
+# prints every option, the first one's legs and what looks odd in the live feeds.
+# Run it by hand from the Actions tab.
+name: City check
+
+on:
+  workflow_dispatch:
+    inputs:
+      city:
+        description: "City id (melbourne, sydney, brisbane, adelaide, perth, hobart, canberra, auckland)"
+        required: true
+      from:
+        description: "From (a station or stop name)"
+        required: true
+      to:
+        description: "To"
+        required: true
+      time:
+        description: "Leave after, HH:MM (empty: now in that city)"
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust
+      - name: Build
+        run: cd rust && cargo build -q --release -p trainplanner-core --example citycheck
+      - name: Download
+        env:
+          CITY: ${{ inputs.city }}
+        run: |
+          set -u
+          D="$RUNNER_TEMP/city"; mkdir -p "$D"
+          ./rust/target/release/examples/citycheck urls "$CITY" > urls.txt
+          cat urls.txt
+          # Timetable parts: the ATP server first, as the app does without a key, then direct.
+          grep '^part ' urls.txt | while read -r _ file url; do
+            direct=$(grep "^direct $file " urls.txt | cut -d' ' -f3)
+            curl -sSfL --retry 2 -A "ATP-citycheck" -o "$D/$file.zip" "$url" || curl -sSfL --retry 2 -A "ATP-citycheck" -o "$D/$file.zip" "$direct" || rm -f "$D/$file.zip"
+            ls -l "$D/$file.zip" 2>/dev/null || echo "no $file"
+          done
+          grep '^live ' urls.txt | while read -r _ n url; do
+            curl -sSfL --retry 2 -A "ATP-citycheck" -H "Accept: application/x-protobuf" -o "$D/live_$n.pb" "$url" -w "live $n: HTTP %{http_code}, %{size_download} bytes\n" || { echo "live $n failed"; rm -f "$D/live_$n.pb"; }
+          done
+      - name: Check
+        env:
+          CITY: ${{ inputs.city }}
+          FROM: ${{ inputs.from }}
+          TO: ${{ inputs.to }}
+          AT: ${{ inputs.time }}
+        run: |
+          case "$CITY" in
+            perth) TZN=Australia/Perth ;; adelaide) TZN=Australia/Adelaide ;; brisbane) TZN=Australia/Brisbane ;;
+            sydney|canberra) TZN=Australia/Sydney ;; hobart) TZN=Australia/Hobart ;; auckland) TZN=Pacific/Auckland ;; *) TZN=Australia/Melbourne ;;
+          esac
+          DAY=$(TZ=$TZN date +%F)
+          [ -n "$AT" ] || AT=$(TZ=$TZN date +%H:%M)
+          ./rust/target/release/examples/citycheck plan "$CITY" "$RUNNER_TEMP/city" "$DAY" "$AT" "$FROM" "$TO" "$(date +%s)" 2>&1 | tee check.txt
+          { echo '```'; cat check.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"

@@ -1,0 +1,167 @@
+//! A city's timetable and live feeds, checked the way the app uses them, for the Citycheck
+//! workflow (the build machine can't reach the agencies; GitHub's can).
+//!
+//!   citycheck urls <city>
+//!       Each timetable part ("part <file> <url>") and trip-updates feed ("live <n> <url>"),
+//!       through the ATP server and directly ("direct ..."), for the workflow to download.
+//!   citycheck plan <city> <dir> <YYYY-MM-DD> <HH:MM> <from> <to> [<unix now>]
+//!       Reads the parts saved in <dir> (<file>.zip, or gtfs.zip for Victoria) and any
+//!       live_<n>.pb, plans like the app, and prints every option, the first one's legs,
+//!       and what's odd in the live feeds.
+
+use std::path::{Path, PathBuf};
+use trainplanner_core::city::{Access, City, Source, DEFAULT_SERVER};
+use trainplanner_core::gtfs::PartFile;
+use trainplanner_core::live::{read_feed_prefixed, LiveFeed};
+use trainplanner_core::session::{OptionView, Session};
+use trainplanner_core::{clock, parse_clock, Date, Feed};
+
+fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let city = args.get(1).and_then(|c| City::from_id(c)).expect("give a city id");
+    match args.first().map(String::as_str) {
+        Some("urls") => urls(city),
+        Some("plan") => plan(city, &args[2..]),
+        _ => panic!("urls or plan"),
+    }
+}
+
+fn urls(c: City) {
+    let via = Access::Proxy(DEFAULT_SERVER);
+    match c.source() {
+        Source::Victorian(url) => {
+            println!("part gtfs {}", c.fetch_url(url, via));
+            println!("direct gtfs {url}");
+        }
+        Source::Parts(parts) => {
+            for p in parts {
+                println!("part {} {}", p.file, c.fetch_url(p.url, via));
+                println!("direct {} {}", p.file, p.url);
+            }
+        }
+    }
+    for (n, f) in c.trip_updates().iter().enumerate() {
+        println!("live {n} {}", c.fetch_url(f.url, via));
+    }
+}
+
+fn show(v: &OptionView) -> String {
+    format!(
+        "{}{} {} -> {} ({} min, {} changes) live: {:?} {}",
+        if v.fastest { "[Fastest] " } else { "" },
+        v.label,
+        clock(v.depart_at),
+        clock(v.arrive_at),
+        v.minutes,
+        v.changes,
+        v.live_level,
+        v.live_summary
+    )
+}
+
+fn legs(v: &OptionView) {
+    for l in &v.legs {
+        println!(
+            "    {} {} {} -> {} {} [{}] live {:?} {:?} offset {:?} due {:?}",
+            l.kind,
+            l.from,
+            clock(l.start),
+            l.to,
+            clock(l.end),
+            l.what,
+            l.live,
+            l.live_level,
+            l.live_offset,
+            l.live_due.map(clock)
+        );
+        let stops: Vec<String> = l.stops.iter().map(|s| format!("{} {}", s.name, clock(s.at))).collect();
+        if !stops.is_empty() {
+            println!("      stops: {}", stops.join(", "));
+        }
+    }
+}
+
+fn plan(c: City, a: &[String]) {
+    let dir = PathBuf::from(&a[0]);
+    let date = Date::parse_iso(&a[1]).expect("date");
+    let time = parse_clock(&a[2]).expect("time");
+    let (from, to) = (&a[3], &a[4]);
+    let now: i64 = a.get(5).and_then(|s| s.parse().ok()).unwrap_or(0);
+    let feed = match c.source() {
+        Source::Victorian(_) => Feed::read_zip_file(&dir.join("gtfs.zip")).expect("read gtfs.zip"),
+        Source::Parts(parts) => {
+            let files: Vec<PartFile> = parts
+                .iter()
+                .map(|p| PartFile { mode: p.mode, prefix: p.prefix.to_string(), path: dir.join(format!("{}.zip", p.file)) })
+                .filter(|f| f.path.is_file())
+                .collect();
+            Feed::read_part_files(&files, |_| {}).expect("read parts")
+        }
+    };
+    println!("check: {} stops, {} trips, {} routes", feed.stops.len(), feed.trips.len(), feed.routes.len());
+    let mut s = Session::default();
+    s.set_links(c.links());
+    s.set_feed(std::sync::Arc::new(feed));
+    let rows = s.plan_trains(date, from, to, time, false, 3);
+    match &rows {
+        Ok(rows) => {
+            println!("check: timetable, {} options", rows.len());
+            for v in rows.iter().filter(|v| v.has_journey) {
+                println!("  {}", show(v));
+            }
+            if let Some(v) = rows.iter().find(|v| v.has_journey) {
+                legs(v);
+            }
+        }
+        Err(e) => println!("check: timetable: {e}"),
+    }
+    // Live, as the app reads it.
+    let local = i64::from(c.zone().local(now).1);
+    let off = ((local - now.rem_euclid(86_400) + 43_200).rem_euclid(86_400) - 43_200) as i32;
+    let mut live = LiveFeed { fetched_at: now, utc_offset: Some(off), ..Default::default() };
+    let mut any = false;
+    for (n, f) in c.trip_updates().iter().enumerate() {
+        let path: &Path = &dir.join(format!("live_{n}.pb"));
+        let Ok(bytes) = std::fs::read(path) else { continue };
+        any = true;
+        match read_feed_prefixed(&bytes, &mut live, f.prefixes) {
+            Ok(()) => println!("check: live {n}: {} bytes read", bytes.len()),
+            Err(e) => println!("check: live {n}: {e}"),
+        }
+    }
+    if !any {
+        return;
+    }
+    println!(
+        "check: live: {} trips with delays, {} cancelled, {} with start dates, {} stale parts, {} with only clock times, {} with skipped stops",
+        live.delays.len(),
+        live.cancelled.len(),
+        live.start_dates.len(),
+        live.stale_parts,
+        live.delays.values().filter(|d| d.by_stop.is_empty() && !d.clock.is_empty()).count(),
+        live.delays.values().filter(|d| !d.skipped.is_empty()).count()
+    );
+    let mut delays: Vec<i32> = live.delays.values().filter_map(|d| d.next).collect();
+    delays.sort();
+    if !delays.is_empty() {
+        let q = |p: usize| delays[(delays.len() - 1) * p / 100];
+        println!("check: first delays (s): min {} p10 {} median {} p90 {} max {}", q(0), q(10), q(50), q(90), q(100));
+    }
+    let spread = live.delays.values().filter(|d| d.by_stop.values().max().zip(d.by_stop.values().min()).is_some_and(|(a, b)| a - b > 600)).count();
+    println!("check: trips whose stop delays differ by over 10 min: {spread}");
+    for (id, d) in live.delays.iter().filter(|(_, d)| d.by_stop.values().max().zip(d.by_stop.values().min()).is_some_and(|(a, b)| a - b > 600)).take(3) {
+        let mut v: Vec<(&String, &i32)> = d.by_stop.iter().collect();
+        v.sort();
+        println!("check:   {id}: next {:?}, by stop {:?}", d.next, v.iter().take(30).collect::<Vec<_>>());
+    }
+    s.set_live(date, Some(&live));
+    let mut rows = s.plan_trains(date, from, to, time, false, 3).unwrap_or_default();
+    s.apply_live(&mut rows, Some(&live));
+    println!("check: live, {} options", rows.len());
+    for v in rows.iter().filter(|v| v.has_journey) {
+        println!("  {}", show(v));
+    }
+    if let Some(v) = rows.iter().find(|v| v.has_journey) {
+        legs(v);
+    }
+}
