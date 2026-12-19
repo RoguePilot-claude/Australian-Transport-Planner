@@ -199,7 +199,7 @@ live times (a late train is moved, a cancelled one left out) and the map shows l
     the next train big at the top as on a loco's panel, and the open tab marked in orange.
   The home-screen widgets take the look's colours too (see below).
 - **App icon**: the icon on your home screen, Purple train or Rusty robot. Tap one and the
-  home screen swaps to it after a few seconds.
+  app closes while the phone swaps the icon; open it again from the new one.
 - **Home and work**: the two stations or stops you travel between most, picked from the
   list as you type, then **Save**. The widget and the home screen then show home to work,
   the Trip tab gets a **Home trip** button (home to work, or the way back; tap again for
