@@ -247,7 +247,15 @@ pub fn update_if_due(base: &Path) -> String {
     let key = std::fs::read_to_string(dir.join(LIVE_KEY_FILE)).unwrap_or_default();
     let quiet: Progress = Box::new(|_, _| {});
     match download_and_save(&dir, &key, &quiet) {
-        Ok(_) => "updated".into(),
+        Ok(_) => {
+            // The walking map comes with it when it's missing or a month old.
+            if super::walking::wanted(&dir) {
+                if let Err(e) = super::walking::download(&dir, City::saved(base), &|_: String, _: f32| {}) {
+                    log::warn!("timetable job: {e}");
+                }
+            }
+            "updated".into()
+        }
         Err(e) => {
             log::warn!("timetable job: {e}");
             format!("error: {e}")

@@ -10,6 +10,7 @@ use crate::planner::Planner;
 use crate::settings::SortBy;
 use crate::settings::{self, Settings};
 use crate::timetable::{self, is_bus, replacement_buses, vehicle_name, Journey, Leg, Timetable};
+use crate::streets::{StreetWalks, Streets};
 use crate::{clock, links, Date, Feed, Seconds};
 use std::sync::Arc;
 
@@ -82,6 +83,11 @@ pub struct OptionView {
     pub platform: String,
     /// "Uses a replacement bus" style warning, empty when the trip is all trains.
     pub bus_note: String,
+    /// For a step-free plan: where the timetable doesn't say whether it's step-free, or
+    /// where the trip starts or ends at a stop it marks as not; empty otherwise.
+    pub step_free_note: String,
+    /// The same without what live alerts say about lifts, which [lay_live] adds.
+    pub step_free_plain: String,
     pub live_summary: String,
     pub live_level: LiveLevel,
     /// Service alerts for this option: (headline, details).
@@ -151,6 +157,10 @@ pub struct Session {
     /// Stop names for search and for telling stops apart, and the timetable they were made
     /// from.
     names: Option<(Arc<Timetable>, Arc<StopNames>)>,
+    /// The city's street map, for drawing walks along the streets, and the walks between
+    /// stops worked out on it for this timetable.
+    streets: Option<Arc<Streets>>,
+    walks: Option<Arc<StreetWalks>>,
 }
 
 /// What [Session::build] gives: the options' views, the journeys behind them, and whether
@@ -182,6 +192,8 @@ impl Default for Session {
             settings: Settings::default(),
             tuned: None,
             names: None,
+            streets: None,
+            walks: None,
         }
     }
 }
@@ -195,7 +207,46 @@ impl Session {
         self.tuned = None;
     }
 
+    /// The city's street map, for drawing walks along the streets.
+    pub fn set_streets(&mut self, streets: Option<Arc<Streets>>) {
+        self.streets = streets;
+    }
+
+    pub fn streets(&self) -> Option<Arc<Streets>> {
+        self.streets.clone()
+    }
+
+    /// Walks between stops timed along the street map; None goes back to the straight-line
+    /// guesses. The timetable is built again with them.
+    pub fn set_walks(&mut self, walks: Option<Arc<StreetWalks>>) {
+        let same = match (&self.walks, &walks) {
+            (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+            (None, None) => true,
+            _ => false,
+        };
+        if same {
+            return;
+        }
+        self.walks = walks;
+        self.built = None;
+        self.drop_live();
+        self.tuned = None;
+    }
+
+    pub fn has_walks(&self) -> bool {
+        self.walks.is_some()
+    }
+
+    /// The timetable in use, if one is loaded.
+    pub fn feed(&self) -> Option<Arc<Feed>> {
+        self.feed.clone()
+    }
+
     pub fn set_feed(&mut self, feed: Arc<Feed>) {
+        // Walks between stops are by the old timetable's stops.
+        if !self.feed.as_ref().is_some_and(|f| Arc::ptr_eq(f, &feed)) {
+            self.walks = None;
+        }
         self.shapes = Some(Arc::new(TrackShapes::new(&feed.shapes)));
         self.feed = Some(feed);
         self.built = None;
@@ -221,7 +272,12 @@ impl Session {
             (Some(a), Some(b)) => Arc::ptr_eq(a, b),
             _ => false,
         };
-        if !same_feed || self.settings != other.settings || other.built.is_none() {
+        let same_walks = match (&self.walks, &other.walks) {
+            (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+            (None, None) => true,
+            _ => false,
+        };
+        if !same_feed || !same_walks || self.settings != other.settings || other.built.is_none() {
             return;
         }
         if self.built.as_ref().map(|b| b.0) != other.built.as_ref().map(|b| b.0) {
@@ -250,7 +306,7 @@ impl Session {
         if s.extra_change_minutes != self.settings.extra_change_minutes || s.walk_percent != self.settings.walk_percent {
             self.tuned = None;
         }
-        if s.modes != self.settings.modes {
+        if s.modes != self.settings.modes || s.step_free != self.settings.step_free {
             self.built = None;
             self.drop_live();
             self.tuned = None;
@@ -395,7 +451,8 @@ impl Session {
     pub fn ensure(&mut self, date: Date) -> Option<&[String]> {
         let feed = self.feed.as_ref()?;
         if self.built.as_ref().map(|b| b.0) != Some(date) {
-            let b = timetable::build_with(feed, date, &self.links, self.settings.modes.list());
+            let opts = timetable::BuildOptions { walks: self.walks.as_deref(), step_free: self.settings.step_free };
+            let b = timetable::build_full(feed, date, &self.links, self.settings.modes.list(), opts);
             self.built = Some((date, Arc::new(b.timetable), b.warnings));
         }
         self.built.as_ref().map(|b| &b.2[..])
@@ -618,7 +675,7 @@ impl Session {
         if let Some((tt, _)) = self.plan_tt(date) {
             for (v, j) in views.iter_mut().zip(&journeys) {
                 if let Some(j) = j {
-                    v.map = Some(journey_map(j, tt, self.shapes.as_deref()));
+                    v.map = Some(map_with_walks(j, tt, self.shapes.as_deref(), self.streets.as_deref(), self.settings.step_free));
                 }
             }
         }
@@ -662,7 +719,7 @@ impl Session {
             lay_live(&mut v, j, tt, feed, times_live, car_parks, None);
         }
         if let Some(j) = &j {
-            v.map = Some(journey_map(j, tt, self.shapes.as_deref()));
+            v.map = Some(map_with_walks(j, tt, self.shapes.as_deref(), self.streets.as_deref(), self.settings.step_free));
         }
         let pick = j.map(|j| TrainPick::new(&j, tt));
         Some((v, pick))
@@ -766,6 +823,8 @@ impl Session {
         maps: bool,
     ) -> Result<Planned, String> {
         let shapes = self.shapes.clone();
+        let streets = self.streets.clone();
+        let step_free = self.settings.step_free;
         self.ensure(date).ok_or(NO_TIMETABLE)?;
         let ids = (self.stop_id(date, from), self.stop_id(date, to));
         let times_live = self.plan_tt(date).ok_or(NO_TIMETABLE)?.1;
@@ -832,8 +891,12 @@ impl Session {
                         let names: Vec<&str> = buses.iter().map(|b| b.strip_suffix(" replacement bus").unwrap_or(b)).collect();
                         v.bus_note = format!("Replacement bus: {}", names.join(", "));
                     }
+                    if step_free {
+                        v.step_free_plain = step_free_note(tt, j);
+                        v.step_free_note = v.step_free_plain.clone();
+                    }
                     if maps {
-                        v.map = Some(journey_map(j, tt, shapes.as_deref()));
+                        v.map = Some(map_with_walks(j, tt, shapes.as_deref(), streets.as_deref(), step_free));
                     }
                     v.trip_ids = j.rides().filter_map(|l| match *l {
                         Leg::Ride { trip, .. } => Some(tt.trips[trip as usize].gtfs_id.clone()),
@@ -959,6 +1022,11 @@ fn lay_live(v: &mut OptionView, j: &Journey, tt: &Timetable, feed: &LiveFeed, ti
     v.live_summary = live.summary;
     v.live_level = live.level;
     v.alerts = live.alerts.into_iter().map(|a| (a.header, a.description)).collect();
+    // A step-free plan says which of its alerts are about lifts or escalators (Melbourne's
+    // lift outages come in the service alerts).
+    if !tt.blocked.is_empty() {
+        v.step_free_note = with_lift_alerts(&v.step_free_plain, &v.alerts);
+    }
     for (l, ll) in v.legs.iter_mut().zip(live.legs) {
         l.live = ll.note;
         l.live_level = ll.level;
@@ -1037,6 +1105,84 @@ fn leg_view(tt: &Timetable, leg: &Leg) -> LegView {
             end,
             ..Default::default()
         },
+    }
+}
+
+/// The journey's map, with its walks drawn along the streets when there's a street map.
+fn map_with_walks(j: &Journey, tt: &Timetable, shapes: Option<&TrackShapes>, streets: Option<&Streets>, step_free: bool) -> JourneyMap {
+    let mut map = journey_map(j, tt, shapes);
+    if let Some(s) = streets {
+        crate::map::walks_along_streets(&mut map, s, step_free);
+    }
+    map
+}
+
+/// What a step-free plan should say about trip `j`: where it starts or ends at a stop the
+/// timetable marks as not step-free, and the stops and services it doesn't say about. Empty
+/// when the timetable says every part is step-free.
+pub fn step_free_note(tt: &Timetable, j: &Journey) -> String {
+    let mut not = Vec::new();
+    let mut unknown_stops: Vec<String> = Vec::new();
+    let mut unknown_rides: Vec<String> = Vec::new();
+    let push = |v: &mut Vec<String>, s: String| {
+        if !v.contains(&s) {
+            v.push(s);
+        }
+    };
+    let (first, last) = (j.legs[0].from(), j.legs.last().unwrap().to());
+    for leg in &j.legs {
+        if let Leg::Ride { from, to, trip, .. } = *leg {
+            for st in [from, to] {
+                match tt.station_access(st) {
+                    2 if st == first || st == last => push(&mut not, tt.station(st).name.clone()),
+                    0 => push(&mut unknown_stops, tt.station(st).name.clone()),
+                    _ => {}
+                }
+            }
+            if tt.trip_access(trip) == 0 {
+                let line = tt.trips[trip as usize].line;
+                push(&mut unknown_rides, vehicle_name(tt.line_name(line)));
+            }
+        }
+    }
+    let mut parts = Vec::new();
+    if !not.is_empty() {
+        parts.push(format!("The timetable marks {} as not step-free.", and_list(&not)));
+    }
+    if tt.station_access.is_empty() && tt.trip_access.is_empty() {
+        parts.push("This city's timetable doesn't say which stops and services are step-free.".to_string());
+    } else {
+        if !unknown_stops.is_empty() {
+            parts.push(format!("Step-free access not known at {}.", and_list(&unknown_stops)));
+        }
+        if !unknown_rides.is_empty() {
+            parts.push(format!("Not known if the {} is step-free.", and_list(&unknown_rides)));
+        }
+    }
+    parts.join(" ")
+}
+
+/// `note` with a sentence for each alert that's about a lift, ramp or escalator.
+pub fn with_lift_alerts(note: &str, alerts: &[(String, String)]) -> String {
+    let mut out = note.to_string();
+    for (header, details) in alerts {
+        let text = format!("{header} {details}").to_lowercase();
+        if ["lift", "elevator", "escalator", "ramp"].iter().any(|w| text.split(|c: char| !c.is_alphanumeric()).any(|t| t == *w || t == format!("{w}s"))) {
+            if !out.is_empty() {
+                out.push(' ');
+            }
+            out.push_str(&format!("Live alert: {}.", header.trim_end_matches('.')));
+        }
+    }
+    out
+}
+
+/// "A", "A and B", "A, B and C".
+fn and_list(items: &[String]) -> String {
+    match items {
+        [] => String::new(),
+        [one] => one.clone(),
+        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
     }
 }
 

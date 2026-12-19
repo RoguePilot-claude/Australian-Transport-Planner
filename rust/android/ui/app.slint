@@ -74,6 +74,9 @@ export struct OptionRow {
     depart-mins: int, // minutes until it leaves, when that's soon; -1 otherwise
     platform: string, // the platform the first train leaves from, or empty
     bus-note: string,
+    // For a step-free plan: where the timetable doesn't say, or marks the start or end as
+    // not step-free; empty otherwise.
+    step-free-note: string,
     live-summary: string,
     live-level: int,
     offset: string, // the first train's `offset` (see LegRow)
@@ -1878,6 +1881,13 @@ export component AppWindow inherits Window {
     // Picking a stop for From (1) or To (2) on the map, or 0.
     in-out property <int> pick-target;
     in-out property <int> street-map-index;
+    // The walking map (Settings > Map): its line, and whether it's downloading or working.
+    in property <string> walk-map-note;
+    in property <bool> walk-map-busy;
+    callback walk-map-download();
+    // Step-free trips: the chip on the Trip tab and the choice in Settings > Trips.
+    in property <bool> step-free;
+    in-out property <int> step-free-index;
     in property <[string]> line-style-choices;
     in-out property <int> line-style-index;
     in property <string> line-style-note;
@@ -2424,6 +2434,17 @@ export component AppWindow inherits Window {
 
                 if root.options-note != "": Text { text: root.options-note; wrap: word-wrap; font-size: 13px * Type.scale; color: Look.ink.with-alpha(0.75); }
 
+                // Step-free trips, the same choice as in Settings > Trips.
+                HorizontalLayout {
+                    spacing: 6px;
+                    alignment: start;
+                    Chip {
+                        text: root.step-free ? "Step-free: on" : "Step-free";
+                        active: root.step-free;
+                        clicked => { root.setting-choose(30, root.step-free ? 0 : 1); }
+                    }
+                }
+
                 Btn {
                     text: "Plan";
                     primary: true;
@@ -2564,6 +2585,12 @@ export component AppWindow inherits Window {
                                         color: Look.ink.with-alpha(0.8);
                                     }
                                     if r.bus-note != "": BusNote { text: r.bus-note; }
+                                    if r.step-free-note != "": Text {
+                                        text: "Step-free: " + r.step-free-note;
+                                        wrap: word-wrap;
+                                        font-size: 13px;
+                                        color: Look.ink.with-alpha(0.85);
+                                    }
                                     if r.live-summary != "" || r.alerts.length > 0: Problems { trip: r; open <=> root.problems-open; }
                                     if !r.has-journey: Text { text: "No trains fit this option at the chosen time."; wrap: word-wrap; font-size: 13px * Type.scale; color: Look.ink; }
                                     if r.has-journey: TripTimeline {
@@ -3061,6 +3088,12 @@ export component AppWindow inherits Window {
                     index <=> root.walk-index;
                     chosen(i) => { root.setting-choose(2, i); }
                 }
+                SettingChoice {
+                    title: "Step-free trips";
+                    choices: ["Any way", "Step-free: avoid steps, and stops and services marked not step-free"];
+                    index <=> root.step-free-index;
+                    chosen(i) => { root.setting-choose(30, i); }
+                }
                 Text {
                     text: "Tap a setting to see all its choices. Changes apply the next time you plan.";
                     font-size: 12px * Type.scale;
@@ -3147,6 +3180,22 @@ export component AppWindow inherits Window {
                     font-size: 12px * Type.scale;
                     wrap: word-wrap;
                     color: Look.ink.with-alpha(0.75);
+                }
+                // The walking map: walks timed and drawn along the streets.
+                Text { text: "Walking map"; font-size: 14px; font-weight: 600; color: Look.ink; }
+                Text {
+                    text: root.walk-map-note;
+                    font-size: 12px;
+                    wrap: word-wrap;
+                    color: Look.ink.with-alpha(0.75);
+                }
+                HorizontalLayout {
+                    alignment: start;
+                    Btn {
+                        text: "Download walking map";
+                        enabled: !root.walk-map-busy;
+                        clicked => { root.walk-map-download(); }
+                    }
                 }
                 // How the app looks, and its icon on the home screen.
                 SettingsGroup { text: "Look and icon"; }

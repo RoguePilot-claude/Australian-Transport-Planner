@@ -371,6 +371,16 @@ impl JourneyMap {
     }
 }
 
+/// Redraws the journey's walks along the streets, where the street map finds a way within
+/// 2 km (step-free if asked); a walk it can't place stays a straight line.
+pub fn walks_along_streets(map: &mut JourneyMap, streets: &crate::streets::Streets, step_free: bool) {
+    for leg in map.legs.iter_mut().filter(|l| l.kind == MapLegKind::Walk && l.points.len() == 2) {
+        if let Some(w) = crate::streets::walk_between(streets, leg.points[0], leg.points[1], 2000.0, step_free) {
+            leg.points = w.points;
+        }
+    }
+}
+
 /// The train hops of a ride, in order.
 pub fn ride_connections<'a>(tt: &'a Timetable, ride: &Leg) -> Vec<&'a Connection> {
     let Leg::Ride { trip, start, end, .. } = *ride else { return Vec::new() };

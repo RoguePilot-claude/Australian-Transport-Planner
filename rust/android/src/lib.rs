@@ -49,6 +49,7 @@ mod appcheck;
 mod location;
 mod tiles_store;
 mod update;
+mod walking;
 mod widget;
 
 // APP_ICONS: the app icons' ids from icons/icons.txt (build.rs).
@@ -387,6 +388,14 @@ struct App {
     place_at: Option<Instant>,
     /// Nearest was tapped: suggest the stop nearest to you once the phone says where you are.
     suggest_near: bool,
+    /// The walking map: what it's doing now (empty when idle) or what went wrong, and a count
+    /// so only the newest preparation is kept.
+    walk_status: String,
+    walk_working: bool,
+    walk_generation: u64,
+    /// The walk along the streets from the place found (or you) to the stop tapped, drawn on
+    /// the map while no trip is: (the stop, the way).
+    walk_to_stop: Option<(u32, Vec<LatLon>)>,
 }
 
 type Shared = Arc<Mutex<App>>;
@@ -546,6 +555,10 @@ pub fn run(base_dir: PathBuf, external_dir: Option<PathBuf>) -> Result<(), slint
         place_busy: false,
         place_at: None,
         suggest_near: false,
+        walk_status: String::new(),
+        walk_working: false,
+        walk_generation: 0,
+        walk_to_stop: None,
     }));
     // Street map tiles are fetched in the background; each new one is drawn as it comes.
     {
@@ -603,6 +616,7 @@ pub fn run(base_dir: PathBuf, external_dir: Option<PathBuf>) -> Result<(), slint
     wire_plans(&ui, &app);
     wire_settings(&ui, &app);
     wire_settings_choices(&ui, &app);
+    wire_walking(&ui, &app);
     {
         let g = app.lock().unwrap();
         show_server(&ui, &g.live_key);
@@ -1227,6 +1241,8 @@ fn wire_settings_choices(ui: &AppWindow, app: &Shared) {
                 11 => s.line_style = LineStyle::CHOICES.get(index.max(0) as usize).copied().unwrap_or_default(),
                 13 => s.get_off_minutes = pick(&GET_OFF_CHOICES, index, s.get_off_minutes),
                 14 => s.saved_watch = SavedWatch::CHOICES.get(index.max(0) as usize).copied().unwrap_or_default(),
+                // Step-free trips: Settings > Trips, and the Step-free chip on the Trip tab.
+                30 => s.step_free = index == 1,
                 6 => s.auto_update = index == 0,
                 _ => {
                     log::warn!("unknown setting {which}");
@@ -1264,6 +1280,14 @@ fn wire_settings_choices(ui: &AppWindow, app: &Shared) {
         }
         if which == 9 {
             show_home(&ui, &a);
+        }
+        if which == 30 {
+            // Plan again with the new choice, if there's a plan on screen.
+            if !a.lock().unwrap().views.is_empty() {
+                plan(&ui, &a);
+            }
+            show_stop(&ui, &a);
+            draw_map(&ui, &a);
         }
         if which == 8 {
             apply_live(&ui, &a);
@@ -1986,6 +2010,8 @@ fn show_settings(ui: &AppWindow, s: &Settings) {
     ui.set_live_auto_index(if s.live_auto { 0 } else { 1 });
     ui.set_sort_index(SortBy::CHOICES.iter().position(|&b| b == s.sort_by).unwrap_or(0) as i32);
     ui.set_saved_watch_index(SavedWatch::CHOICES.iter().position(|&w| w == s.saved_watch).unwrap_or(0) as i32);
+    ui.set_step_free(s.step_free);
+    ui.set_step_free_index(if s.step_free { 1 } else { 0 });
     ui.set_get_off_index(GET_OFF_CHOICES.iter().position(|&m| m == s.get_off_minutes).unwrap_or(0) as i32);
     ui.set_modes_choices(strings(Modes::CHOICES.iter().map(|m| m.label().to_string()).collect()));
     ui.set_modes_index(Modes::CHOICES.iter().position(|&m| m == s.modes).unwrap_or(0) as i32);
@@ -2729,6 +2755,19 @@ fn draw_map(ui: &AppWindow, app: &Shared) {
     let extras = map_extras(&g);
     let stops = g.stops.clone();
     let picked = g.picked;
+    // With no trip on the map, the walk to the stop tapped.
+    let walk_only = match (&map, &g.walk_to_stop) {
+        (None, Some((stop, points))) if Some(*stop) == picked => Some(JourneyMap {
+            legs: vec![trainplanner_core::map::MapLeg {
+                kind: MapLegKind::Walk,
+                line: None,
+                color: trainplanner_core::map::WALK_COLOR,
+                points: points.clone(),
+            }],
+            stops: Vec::new(),
+        }),
+        _ => None,
+    };
     let route_maps = g.route_maps.clone();
     let settings = g.session.settings();
     // The tapped stop's lines (and a second stop's, once one is tapped on them).
@@ -2758,7 +2797,7 @@ fn draw_map(ui: &AppWindow, app: &Shared) {
     // kept still shows the grey).
     let have_train_lines = route_maps.as_ref().is_some_and(|v| v.iter().any(|m| m.mode() == Mode::Train && !m.is_empty()));
     let grey = if map.is_some() || (shown(Mode::Train) && !have_train_lines) { track.as_deref() } else { None };
-    let (network, lines, markers) = render(map.as_ref(), &extras, grey, &view);
+    let (network, lines, markers) = render(map.as_ref().or(walk_only.as_ref()), &extras, grey, &view);
     // Other trains under yours.
     trains.sort_by_key(|t| t.own);
     ui.set_map_has_train(trains.iter().any(|t| t.own));
@@ -3275,8 +3314,9 @@ fn pair_of(g: &App) -> Option<(u32, u32)> {
 
 /// The tapped stop's card under the map, or none.
 fn show_stop(ui: &AppWindow, app: &Shared) {
-    let g = app.lock().unwrap();
+    let mut g = app.lock().unwrap();
     let stop = g.picked.zip(g.stops.as_ref()).filter(|(i, s)| (*i as usize) < s.len()).map(|(i, s)| s.get(i).clone());
+    g.walk_to_stop = None;
     let Some(stop) = stop else {
         ui.set_stop_name("".into());
         ui.set_stop_detail("".into());
@@ -3299,7 +3339,18 @@ fn show_stop(ui: &AppWindow, app: &Shared) {
     if !routes.is_empty() {
         detail = format!("{detail}. Here: {routes}");
     }
-    if let (Some(me), Some(ix)) = (g.me, &g.stops) {
+    // The walk there along the streets, from the place found or from you.
+    let from = g.place.as_ref().map(|p| (p.0, "there")).or(g.me.map(|p| (p, "you")));
+    let walk = match (from, g.session.streets()) {
+        (Some((p, _)), Some(map)) if trainplanner_core::geo::metres(p, stop.at) <= 2500.0 => {
+            trainplanner_core::streets::walk_between(&map, p, stop.at, 3000.0, g.session.settings().step_free)
+        }
+        _ => None,
+    };
+    if let (Some(w), Some((_, who))) = (&walk, from) {
+        detail += &format!(", {} min walk from {who} ({})", w.minutes(), stops::distance_label(w.metres));
+        g.walk_to_stop = Some((g.picked.unwrap_or(0), w.points.clone()));
+    } else if let (Some(me), Some(ix)) = (g.me, &g.stops) {
         let m = ix.metres(me, stop.at);
         detail += &if m < 1000.0 { format!(", {:.0} m from you", (m / 10.0).round() * 10.0) } else { format!(", {:.1} km from you", m / 1000.0) };
     }
@@ -4370,6 +4421,7 @@ fn option_row(v: &OptionView, now: Option<i32>, open: &HashSet<(String, usize)>,
         },
         platform: v.platform.as_str().into(),
         bus_note: v.bus_note.as_str().into(),
+        step_free_note: v.step_free_note.as_str().into(),
         live_summary: v.live_summary.as_str().into(),
         live_level: level(v.live_level),
         offset: v.legs.iter().find(|l| l.kind != "walk").map(|l| l.live_offset.as_str()).unwrap_or("").into(),
@@ -4525,6 +4577,9 @@ fn spawn_load(
                     }
                     ui.set_ready(true);
                     ui.set_warnings(strings(warnings));
+                    // The walking map: downloaded with a timetable that was just downloaded
+                    // or saved by the background job, then the walks between its stops.
+                    start_walking(&ui, &app, f.clone(), fresh, false);
                     show_stop(&ui, &app);
                     rebuild_pin(&ui, &app);
                     show_pin(&ui, &app);
@@ -4640,7 +4695,12 @@ fn suggest_stops_near(ui: &AppWindow, app: &Shared, at: LatLon, near_what: &str,
     let found = {
         let g = app.lock().unwrap();
         let modes = g.session.settings().modes.list();
-        g.stops.as_ref().map(|ix| ix.suggest_near(at, modes, 6)).unwrap_or_default()
+        let found = g.stops.as_ref().map(|ix| ix.suggest_near(at, modes, 6)).unwrap_or_default();
+        // How far each is to walk along the streets, nearest walk first.
+        match (g.session.streets(), &g.stops) {
+            (Some(map), Some(ix)) => walk_metres_from(&map, at, found, ix, g.session.settings().step_free),
+            _ => found,
+        }
     };
     let Some(&(first, metres)) = found.first() else {
         show_finds(ui, app, Vec::new());
@@ -4661,6 +4721,111 @@ fn suggest_stops_near(ui: &AppWindow, app: &Shared, at: LatLon, near_what: &str,
         ui.set_map_note(format!("Pick a stop near {near_what}, below or on the map.").into());
     }
     draw_map(ui, app);
+}
+
+/// `found` (stops and straight metres from `at`) with walking metres along the streets where
+/// the street map has a way, nearest walk first.
+fn walk_metres_from(map: &trainplanner_core::streets::Streets, at: LatLon, found: Vec<(u32, f64)>, ix: &StopIndex, step_free: bool) -> Vec<(u32, f64)> {
+    let targets: Vec<LatLon> = found.iter().map(|&(i, _)| ix.get(i).at).collect();
+    let walks = trainplanner_core::streets::walk_metres_to_many(map, at, &targets, 6000.0, step_free);
+    let mut out: Vec<(u32, f64)> = found.iter().zip(walks).map(|(&(i, m), w)| (i, w.unwrap_or(m))).collect();
+    out.sort_by(|a, b| a.1.total_cmp(&b.1));
+    out
+}
+
+/// Settings > Map: the walking map's line and its Download button.
+fn wire_walking(ui: &AppWindow, app: &Shared) {
+    let weak = ui.as_weak();
+    let a = app.clone();
+    ui.on_walk_map_download(move || {
+        let ui = weak.unwrap();
+        let feed = a.lock().unwrap().session.feed();
+        match feed {
+            Some(f) => start_walking(&ui, &a, f, true, true),
+            None => {
+                a.lock().unwrap().walk_status = "Download the timetable first.".into();
+                show_walk_map(&ui, &a);
+            }
+        }
+    });
+    show_walk_map(ui, app);
+}
+
+fn show_walk_map(ui: &AppWindow, app: &Shared) {
+    let g = app.lock().unwrap();
+    let map = g.session.streets();
+    ui.set_walk_map_note(walking::note(&g.data_dir, map.as_deref(), &g.walk_status).into());
+    ui.set_walk_map_busy(g.walk_working);
+}
+
+/// Gets the walking map ready on its own thread: downloads it first when `fetch` and it's
+/// missing or a month old (or always when `force`), then reads it and works out the walks
+/// between `feed`'s stops (or reads them, kept from last time). Plans use it from then on.
+fn start_walking(ui: &AppWindow, app: &Shared, feed: Arc<Feed>, fetch: bool, force: bool) {
+    let (dir, generation) = {
+        let mut g = app.lock().unwrap();
+        g.walk_generation += 1;
+        g.walk_working = true;
+        g.walk_status = String::new();
+        (g.data_dir.clone(), g.walk_generation)
+    };
+    show_walk_map(ui, app);
+    let c = city();
+    let weak = ui.as_weak();
+    let a = app.clone();
+    std::thread::spawn(move || {
+        let say = |text: String| {
+            let a = a.clone();
+            let _ = weak.upgrade_in_event_loop(move |ui| {
+                let mut g = a.lock().unwrap();
+                if g.walk_generation == generation {
+                    g.walk_status = text;
+                    drop(g);
+                    show_walk_map(&ui, &a);
+                }
+            });
+        };
+        let mut problem = String::new();
+        if force || (fetch && walking::wanted(&dir)) {
+            say("Downloading the walking map…".into());
+            if let Err(e) = walking::download(&dir, c, &|text: String, _: f32| say(text)) {
+                problem = e;
+            }
+        }
+        let have_map = walking::map_path(&dir).exists();
+        if have_map {
+            say("Working out the walks between stops along the streets…".into());
+        }
+        let ready = if have_map {
+            walking::prepare(&dir, c, &feed, &|pct: u32| {
+                if pct % 10 == 0 {
+                    say(format!("Working out the walks between stops along the streets… {pct}%"));
+                }
+            })
+        } else {
+            None
+        };
+        let a = a.clone();
+        let _ = weak.upgrade_in_event_loop(move |ui| {
+            {
+                let mut g = a.lock().unwrap();
+                if g.walk_generation != generation {
+                    return;
+                }
+                g.walk_working = false;
+                g.walk_status = problem;
+                // Only for the timetable it was made for.
+                if g.session.feed().is_some_and(|f| Arc::ptr_eq(&f, &feed)) {
+                    let (map, walks) = ready.map_or((None, None), |(m, w)| (Some(m), Some(w)));
+                    g.session.set_streets(map);
+                    g.session.set_walks(walks);
+                }
+            }
+            show_walk_map(&ui, &a);
+            show_stop(&ui, &a);
+            draw_map(&ui, &a);
+        });
+    });
 }
 
 fn newest_zip(dir: &Path) -> Option<PathBuf> {
