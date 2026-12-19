@@ -1338,6 +1338,19 @@ fn wire_plans(ui: &AppWindow, app: &Shared) {
 }
 
 /// A line's colour for the screen, from 0xAARRGGBB, and the text colour that reads on it.
+/// The line and where it goes, as TalkBack says them: "Belgrave via City Loop" when the
+/// headsign starts with the line's name, not "Belgrave to Belgrave via City Loop".
+fn heading_words(line: &str, headsign: &str) -> String {
+    let (l, h) = (line.trim(), headsign.trim());
+    if h.is_empty() {
+        l.to_string()
+    } else if l.is_empty() || h.to_lowercase().starts_with(&l.to_lowercase()) {
+        h.to_string()
+    } else {
+        format!("{l} to {h}")
+    }
+}
+
 /// How soon something leaves, short enough for the narrow column beside it: "now", "7 min",
 /// and from an hour away "1h 05", so "583 min" never runs past its column.
 fn soon_text(mins: i32) -> String {
@@ -5237,6 +5250,7 @@ fn show_nearby(ui: &AppWindow, app: &Shared) {
                     tone,
                     ink,
                     headsign: d.headsign.as_str().into(),
+                    heading: heading_words(&d.line, &d.headsign).into(),
                     platform: d.platform.as_str().into(),
                     live: live_text.into(),
                     level: level(lvl),
@@ -6078,6 +6092,15 @@ mod pill_tests {
         assert_eq!(pill_rows(&["Walk 2".into(), "Sandringham".into()], 1.0, 320.0), vec![0..2]);
         // One pill too wide for the row still gets a row of its own.
         assert_eq!(pill_rows(&["A very long line name indeed".into()], 1.4, 100.0), vec![0..1]);
+    }
+
+    #[test]
+    fn a_line_named_for_where_it_goes_says_it_once() {
+        use super::heading_words;
+        assert_eq!(heading_words("Belgrave", "Belgrave via City Loop"), "Belgrave via City Loop");
+        assert_eq!(heading_words("Frankston", "Frankston"), "Frankston");
+        assert_eq!(heading_words("Sandringham", "Flinders Street"), "Sandringham to Flinders Street");
+        assert_eq!(heading_words("Tram 19", ""), "Tram 19");
     }
 
     #[test]

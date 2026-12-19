@@ -103,6 +103,8 @@ pub fn walk(root: &impl ElementRoot, width: f32, height: f32) -> (Vec<Node>, Vec
     let mut scrolls: Vec<(usize, HashSet<Print>)> = Vec::new();
     // What's drawn on the map, which TalkBack doesn't read.
     let mut hidden: Vec<HashSet<Print>> = Vec::new();
+    // The name of the last text box, for its clear button.
+    let mut last_box = String::new();
     for e in all {
         let ty = e.type_name().unwrap_or_default();
         if e.accessible_id().is_some_and(|id| id == MODAL) || ty.contains("PopupWindow") || e.bases().is_some_and(|mut b| b.any(|t| t.contains("PopupWindow"))) {
@@ -143,6 +145,12 @@ pub fn walk(root: &impl ElementRoot, width: f32, height: f32) -> (Vec<Node>, Vec
             found.push((node, Some(e)));
             continue;
         }
+        // A text box's clear button (the ×) is a picture with no role or name of its own.
+        if ty == "LineEditClearIcon" {
+            let label = if last_box.is_empty() { "Clear".to_string() } else { format!("Clear {last_box}") };
+            found.push((Node { kind: "button", label, value: String::new(), rect: r, checked: None, enabled: true, selected: false, quiet: false, parent }, Some(e)));
+            continue;
+        }
         let Some(kind) = e.accessible_role().and_then(kind) else { continue };
         if matches!(kind, "text" | "image") && hidden.iter().any(|h| h.contains(&print(&e))) {
             continue;
@@ -158,6 +166,9 @@ pub fn walk(root: &impl ElementRoot, width: f32, height: f32) -> (Vec<Node>, Vec
         }
         if label.is_empty() && value.is_empty() && kind != "edit" {
             continue;
+        }
+        if kind == "edit" {
+            last_box = label.clone();
         }
         let checked = if matches!(kind, "check" | "switch") { e.accessible_checked() } else { None };
         let enabled = e.accessible_enabled().unwrap_or(true);

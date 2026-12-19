@@ -838,6 +838,14 @@ mod talkback {
         assert!(access::find(&nodes, "edit", "To").is_some(), "{nodes:#?}");
         // Symbols aren't read out.
         assert!(nodes.iter().any(|n| n.label == "Swap") && nodes.iter().any(|n| n.label == "Save trip"), "{nodes:#?}");
+        // A box with something typed in it has its clear button, by name.
+        app.set_from_text("Richmond".into());
+        tick();
+        let (typed, elements) = access::walk(&app, W, H);
+        let clear = typed.iter().position(|n| n.kind == "button" && n.label == "Clear From").unwrap_or_else(|| panic!("{typed:#?}"));
+        access::act(app.window(), &elements[clear], Action::Click);
+        tick();
+        assert_eq!(app.get_from_text().as_str(), "", "the clear button empties the box");
         // Today is the one picked of Today and Tomorrow.
         let today = access::find(&nodes, "button", "Today").expect("Today");
         let tomorrow = access::find(&nodes, "button", "Tomorrow").expect("Tomorrow");
@@ -870,6 +878,47 @@ mod talkback {
         let rows: Vec<&str> = nodes.iter().map(|n| n.label.as_str()).filter(|l| l.contains("Frankston") || l.contains("Sandringham")).collect();
         assert_eq!(rows, ["Frankston, 4 min, 08:12, platform 2", "Sandringham to Flinders Street, 4 min, 08:12, platform 2"], "{nodes:#?}");
         assert!(!nodes.iter().any(|n| n.label == "4 min"), "the row's parts aren't read again");
+    }
+
+    /// Plan and Ride share a page but not its place: Ride scrolled to its end doesn't leave
+    /// Plan showing nothing, and changing which sections show starts them at the top.
+    #[test]
+    fn plan_and_ride_keep_their_own_place() {
+        i_slint_backend_testing::init_no_event_loop();
+        let app = AppWindow::new().unwrap();
+        app.window().set_size(slint::LogicalSize::new(W, H));
+        app.set_ready(true);
+        app.global::<Type>().set_scale(1.4);
+        app.show().unwrap();
+        let scroll_of = |app: &AppWindow| {
+            let (nodes, elements) = access::walk(app, W, H);
+            nodes.iter().position(|n| n.kind == "scroll").map(|i| (nodes[i].value.clone(), elements[i].clone()))
+        };
+        for (from, to) in [(6, 0)] {
+            app.set_tab(from);
+            tick();
+            if let Some((_, e)) = scroll_of(&app) {
+                access::act(app.window(), &e, Action::End);
+                tick();
+            }
+            app.set_tab(to);
+            tick();
+            let back = scroll_of(&app).map(|(v, _)| v).unwrap_or_default();
+            assert!(!back.contains('b'), "tab {to} after tab {from} scrolled to its end: {back:?}");
+        }
+        app.set_tab(0);
+        tick();
+        if let Some((_, e)) = scroll_of(&app) {
+            access::act(app.window(), &e, Action::End);
+            tick();
+        }
+        app.set_sections(2);
+        tick();
+        app.set_sections(0);
+        app.set_tab(0);
+        tick();
+        let back = scroll_of(&app).map(|(v, _)| v).unwrap_or_default();
+        assert!(!back.contains('b'), "Plan after the sections changed: {back:?}");
     }
 
     #[test]

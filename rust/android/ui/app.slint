@@ -116,6 +116,9 @@ export struct LineRow {
 
 // Nearby departures: a stop near you and what leaves it next.
 export struct NearbyDep {
+    // What TalkBack says for the line and where it goes: "Belgrave via City Loop", or
+    // "Sandringham to Flinders Street" (empty: made from line and headsign).
+    heading: string,
     mins: string, // "now", "4 min"
     time: string,
     line: string,
@@ -780,7 +783,7 @@ component Nearby inherits Card {
                 spacing: 8px;
                 accessible-role: text;
                 // "Frankston" for a line that runs to where it's named for, not "Frankston to Frankston".
-                accessible-label: (d.line == d.headsign ? d.line : d.line + " to " + d.headsign) + ", " + d.mins + (d.time != "" ? ", " + d.time : "") + (d.platform != "" ? ", platform " + d.platform : "") + (d.live != "" ? ", " + d.live : "");
+                accessible-label: (d.heading != "" ? d.heading : d.line == d.headsign ? d.line : d.line + " to " + d.headsign) + ", " + d.mins + (d.time != "" ? ", " + d.time : "") + (d.platform != "" ? ", platform " + d.platform : "") + (d.live != "" ? ", " + d.live : "");
                 Text { text: d.mins; min-width: 52px; font-size: 15px * Type.scale; font-weight: 800; vertical-alignment: center; color: d.level == 3 ? Tone.bad : Look.ink; }
                 VerticalLayout {
                     alignment: center;
@@ -2051,6 +2054,12 @@ export component AppWindow inherits Window {
     // Which sections show (Settings > Trips, and the first-open question): 0 both Plan and
     // Ride, 1 public transport only, 2 bikes only.
     in property <int> sections;
+    // Another set of sections: the pages start again at their tops.
+    changed sections => {
+        root.trip-scroll = 0;
+        root.plan-scroll = 0;
+        root.ride-scroll = 0;
+    }
     in-out property <int> sections-index;
     out property <[string]> sections-choices: ["Plan and Ride", "Public transport only (no Ride tab)", "Bikes and scooters only (Ride, with trains where they help)"];
     // The planning tab last open: Plan (0) or Ride (6), where map picks and plans go.
@@ -2401,11 +2410,20 @@ export component AppWindow inherits Window {
     property <bool> pin-problems-open;
     // A route is on the Map tab: an option from the plan, or the pinned trip.
     property <bool> route-shown: (root.results.length > 0 && !root.map-route-hidden) || root.map-pinned;
-    // How far the Trip tab is scrolled, kept while other tabs are open.
+    // How far the Trip tab is scrolled, kept while other tabs are open. Plan and Ride share the
+    // page, so each keeps its own place: Ride's long list scrolled down left Plan blank.
     property <length> trip-scroll: 0;
+    property <length> plan-scroll: 0;
+    property <length> ride-scroll: 0;
+    property <int> last-tab: 0;
 
     changed tab => {
         keys.focus();
+        if root.last-tab == 0 { root.plan-scroll = root.trip-scroll; }
+        if root.last-tab == 6 { root.ride-scroll = root.trip-scroll; }
+        if root.tab == 0 { root.trip-scroll = root.plan-scroll; }
+        if root.tab == 6 { root.trip-scroll = root.ride-scroll; }
+        root.last-tab = root.tab;
         if root.tab == 0 || root.tab == 6 {
             root.plan-tab = root.tab;
         }
