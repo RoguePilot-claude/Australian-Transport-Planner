@@ -1029,7 +1029,10 @@ fn wire_plans(ui: &AppWindow, app: &Shared) {
         let (c, from, at) = {
             let g = a.lock().unwrap();
             let (Some(c), Some(f)) = (g.current.clone(), g.fix.clone()) else { return };
-            (c, f.1, f.2)
+            // Never from a time already gone: the problem may have been seen a while ago.
+            let (today, now) = local_now();
+            let now_on = now + (today.0 - c.date.0) * 24 * 3600;
+            (c, f.1, f.2.max(now_on))
         };
         ui.set_from_text(from.clone().into());
         ui.set_to_text(c.to.clone().into());
@@ -2307,7 +2310,10 @@ fn show_fix(ui: &AppWindow, app: &Shared, c: &CurrentTrip, trouble: Option<train
     };
     ui.set_pin_broken(t.what.clone().into());
     let mut g = app.lock().unwrap();
-    if let Some(f) = g.fix.as_ref().filter(|f| f.0 == t.what) {
+    // The same problem, found from about the same time: keep it. Once you're past the
+    // station it's planned from, the time moves on, so look again every few minutes
+    // rather than offer a train that has already left.
+    if let Some(f) = g.fix.as_ref().filter(|f| f.0 == t.what && t.at < f.2 + 5 * 60) {
         ui.set_pin_fix(f.3.clone().into());
         return;
     }
@@ -2338,7 +2344,7 @@ fn show_fix(ui: &AppWindow, app: &Shared, c: &CurrentTrip, trouble: Option<train
         log::info!("fix for {}: {line}", t.what);
         let _ = weak.upgrade_in_event_loop(move |ui| {
             let mut g = a.lock().unwrap();
-            if g.fix.as_ref().is_some_and(|f| f.0 == t.what) {
+            if g.fix.as_ref().is_some_and(|f| f.0 == t.what && f.2 == t.at) {
                 g.fix = Some((t.what, t.from, t.at, line.clone()));
                 drop(g);
                 ui.set_pin_fix(line.into());
