@@ -252,6 +252,19 @@ live times (a late train is moved, a cancelled one left out) and the map shows l
     floating at the bottom.
   - **Rusty Robot**: from the rusty app icon. Charcoal with cream writing and rust orange,
     the next train big at the top as on a loco's panel, and the open tab marked in orange.
+  - **Auckland style**, **Sydney style** and **Queensland style**: laid out and coloured
+    like those cities' own transport apps (AT Mobile, Opal Travel and Translink), so people
+    used to them find their way at once. None of those apps' names, logos or artwork are
+    used.
+    - Auckland style opens on the map, as AT Mobile does, with Journey, Go, Saved, Map and
+      Menu under it, in deep navy and ocean blue with white cards.
+    - Sydney style has Trip planner, My trip, Map, Favourites and More along the bottom
+      under a navy band, on light grey, and counts down the minutes on every trip, not
+      only the first.
+    - Queensland style has Explore, Map, My trips, Live and More along the bottom, in
+      charcoal and orange, light or dark with the phone. Live times show the minutes
+      against the timetable beside each time, as Translink prints them: "+0" on time,
+      "+3" late or "-1" early in red.
   The home-screen widgets take the look's colours too (see below).
 - **App icon**: the icon on your home screen, Purple train or Rusty robot. Tap one and the
   app closes while the phone swaps the icon; open it again from the new one.
@@ -354,8 +367,9 @@ widget flips together) and ↻ to update; they also update themselves about ever
 The widgets take the colours of the look chosen in Settings and change with it: Network
 Navy's pale page and white cards, Departure Board's black and amber in capitals, Map First's
 white and teal, Aurora's dark gradient with see-through cards, Purple Train's lavender and
-white, Rusty Robot's charcoal with orange headings. Tabs at the bottom and One home
-screen follow the phone's light or dark colours, picked up at the widget's next update (a tap
+white, Rusty Robot's charcoal with orange headings, Auckland style's navy and ocean blue,
+Sydney style's navy on grey, Queensland style's charcoal and orange. Tabs at the bottom, One
+home screen and Queensland style follow the phone's light or dark colours, picked up at the widget's next update (a tap
 on ↻ does it at once); the Old look keeps the widget dark, as it first was. Android widgets
 can't change their font, so Departure Board's widget isn't in the board's typewriter font.
 

@@ -30,6 +30,9 @@ pub struct LegView {
     /// What the live feed says about this leg ("Running about 4 min late"), if anything.
     pub live: String,
     pub live_level: LiveLevel,
+    /// The live feed's word on the departure against the timetable, as some apps print it
+    /// beside the time: "+3" (late), "-1" (early), "+0" (on time); empty when not known.
+    pub live_offset: String,
     /// The platform this train leaves from ("1", "2A"), empty when not known or not a train.
     pub platform: String,
     /// "Cranbourne train to Sunbury via Metro Tunnel", or "Walk 4 min".
@@ -830,6 +833,7 @@ impl Session {
             for l in &mut v.legs {
                 l.live.clear();
                 l.live_level = LiveLevel::None;
+                l.live_offset.clear();
             }
             let (Some(feed), Some(j)) = (feed, j) else { continue };
             lay_live(v, j, tt, feed, times_live, car_parks);
@@ -846,6 +850,7 @@ fn lay_live(v: &mut OptionView, j: &Journey, tt: &Timetable, feed: &LiveFeed, ti
     for (l, ll) in v.legs.iter_mut().zip(live.legs) {
         l.live = ll.note;
         l.live_level = ll.level;
+        l.live_offset = ll.offset.map(|m| if m < 0 { format!("{m}") } else { format!("+{m}") }).unwrap_or_default();
     }
 }
 

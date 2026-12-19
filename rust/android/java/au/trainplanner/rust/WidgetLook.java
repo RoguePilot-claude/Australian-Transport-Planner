@@ -62,6 +62,9 @@ final class WidgetLook {
                     case "aurora": return R.drawable.widget_pill_mint;
                     case "purple": return R.drawable.widget_pill_violet;
                     case "rusty": return R.drawable.widget_pill_rust;
+                    case "auckland": return R.drawable.widget_pill_ocean;
+                    case "sydney": return R.drawable.widget_pill_navy;
+                    case "queensland": case "qldnight": return R.drawable.widget_pill_orange;
                     default: return R.drawable.widget_pill_blue;
                 }
         }
@@ -76,6 +79,10 @@ final class WidgetLook {
             case "aurora": return R.drawable.widget_bg_aurora;
             case "purple": return R.drawable.widget_bg_purple;
             case "rusty": return R.drawable.widget_bg_rusty;
+            case "auckland": return R.drawable.widget_bg_auckland;
+            case "sydney": return R.drawable.widget_bg_sydney;
+            case "queensland": return R.drawable.widget_bg_queensland;
+            case "qldnight": return R.drawable.widget_bg_qldnight;
             case "light": return R.drawable.widget_bg_light;
             default: return R.drawable.widget_bg_dark;
         }
@@ -90,6 +97,10 @@ final class WidgetLook {
             case "aurora": return R.drawable.widget_row_aurora;
             case "purple": return R.drawable.widget_row_purple;
             case "rusty": return R.drawable.widget_row_rusty;
+            case "auckland": return R.drawable.widget_row_auckland;
+            case "sydney": return R.drawable.widget_row_sydney;
+            case "queensland": return R.drawable.widget_row_queensland;
+            case "qldnight": return R.drawable.widget_row_qldnight;
             case "light": return R.drawable.widget_row_light;
             default: return R.drawable.widget_row_dark;
         }

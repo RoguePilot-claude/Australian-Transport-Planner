@@ -26,6 +26,9 @@ export struct LegRow {
     note: string,
     live: string,
     live-level: int, // 0 nothing known, 1 on time, 2 late or early, 3 cancelled or a missed change
+    // The departure against the timetable, as some apps print it beside the time: "+3", "-1",
+    // "+0" (on time); empty when the live feed says nothing.
+    offset: string,
     platform: string, // the platform this train leaves from, or empty
     mins: int, // how long the leg takes, for the bar of coloured legs
     // For the trip timeline: "Cranbourne train to Sunbury" or "Walk 4 min to Town Hall",
@@ -64,6 +67,7 @@ export struct OptionRow {
     bus-note: string,
     live-summary: string,
     live-level: int,
+    offset: string, // the first train's `offset` (see LegRow)
     alerts: [AlertRow],
     legs: [LegRow],
     pinned: bool, // this is the trip pinned on the Current tab
@@ -93,8 +97,10 @@ export struct HomeTrain {
 // The look picked in Settings. 0 Network Navy (the default), 1 Departure Board, 2 Map First,
 // 3 Aurora, 4 Tabs at the bottom and 5 One home screen (both in the phone's own light or
 // dark colours), 6 Old look (tabs on top, as the app first was), 7 Purple Train and
-// 8 Rusty Robot (from the two app icons). Every colour the screens use comes from here, so
-// the looks stay alike in how they're laid out.
+// 8 Rusty Robot (from the two app icons), 9 Auckland style, 10 Sydney style and
+// 11 Queensland style (laid out and coloured like those cities' own transport apps, for people
+// used to them; no names, logos or artwork of theirs). Every colour the screens use comes
+// from here, so the looks stay alike in how they're laid out.
 // The home-screen widgets take their colours from the same ones (core/src/look.rs).
 export global Look {
     in-out property <int> id;
@@ -104,13 +110,52 @@ export global Look {
     out property <bool> aurora: id == 3;
     out property <bool> purple: id == 7;
     out property <bool> rusty: id == 8;
+    out property <bool> auckland: id == 9;
+    out property <bool> sydney: id == 10;
+    out property <bool> queensland: id == 11;
+    // Queensland style follows the phone's light or dark, as the Translink app does.
+    property <bool> night: Palette.color-scheme == ColorScheme.dark;
+    property <bool> qn: id == 11 && night;
+    // The layout: 0 tabs on top (the Old look), 1 tabs at the bottom, 2 the map first with
+    // the rest under it (Map First, and Auckland style as AT Mobile opens on its map),
+    // 3 one home screen.
+    out property <int> layout: id == 6 ? 0 : id == 2 || id == 9 ? 2 : id == 5 ? 3 : 1;
+    // The order of the tabs at the bottom, by tab (0 Plan, 4 Now, 1 Map, 2 Saved, 3
+    // Settings): Queensland style puts the map second and My trips third, as Translink does.
+    out property <[int]> nav-order: id == 11 ? [0, 1, 2, 4, 3] : [0, 4, 1, 2, 3];
+    // What each tab is called on its button or chip, in the words of the app a look follows.
+    public pure function tab-name(t: int) -> string {
+        if id == 9 {
+            return t == 0 ? "Journey" : t == 4 ? "Go" : t == 1 ? "Map" : t == 2 ? "Saved" : "Menu";
+        }
+        if id == 10 {
+            return t == 0 ? "Trip planner" : t == 4 ? "My trip" : t == 1 ? "Map" : t == 2 ? "Favourites" : "More";
+        }
+        if id == 11 {
+            return t == 0 ? "Explore" : t == 4 ? "Live" : t == 1 ? "Map" : t == 2 ? "My trips" : "More";
+        }
+        return t == 0 ? "Plan" : t == 4 ? "Now" : t == 1 ? "Map" : t == 2 ? "Saved" : "Settings";
+    }
+    // A tab's title over its page.
+    public pure function tab-title(t: int) -> string {
+        if id == 9 {
+            return t == 0 ? "Journey planner" : t == 4 ? "Go" : t == 1 ? "Live map" : t == 2 ? "Saved journeys" : "Menu";
+        }
+        if id == 10 {
+            return t == 0 ? "Trip planner" : t == 4 ? "My trip" : t == 1 ? "Map" : t == 2 ? "Favourites" : "More";
+        }
+        if id == 11 {
+            return t == 0 ? "Explore" : t == 4 ? "Live navigation" : t == 1 ? "Map" : t == 2 ? "My trips" : "More";
+        }
+        return t == 0 ? "Plan a trip" : t == 4 ? "Right now" : t == 2 ? "Saved trips" : t == 3 ? "Settings" : "Trains";
+    }
     // The tabs at the bottom float over the page, in a rounded bar.
     out property <bool> float-nav: id == 3 || id == 7;
     // The open tab marked with a solid block, as on a departure board or a loco's panel.
     out property <bool> block-tab: id == 1 || id == 8;
     // Light or dark colours the look always uses (the rest follow the phone).
     out property <bool> force-dark: id == 1 || id == 3 || id == 8;
-    out property <bool> force-light: id == 0 || id == 2 || id == 7;
+    out property <bool> force-light: id == 0 || id == 2 || id == 7 || id == 9 || id == 10;
     // The line coloured bar under each trip, and the big next-train card at the top.
     out property <bool> bars: id == 1 || id == 3 || id == 7 || id == 8;
     out property <bool> hero: id == 1 || id == 3 || id == 7 || id == 8;
@@ -120,40 +165,55 @@ export global Look {
     out property <brush> page: id == 0 ? #eef1f6 : id == 1 ? #000000 : id == 2 ? #ffffff
         : id == 3 ? @linear-gradient(165deg, #113848 0%, #1e1b4b 55%, #0b1020 100%)
         : id == 7 ? @linear-gradient(170deg, #f6f1ff 0%, #ede4ff 100%)
-        : id == 8 ? @linear-gradient(170deg, #2a211f 0%, #1c1716 60%, #141010 100%) : Palette.background;
+        : id == 8 ? @linear-gradient(170deg, #2a211f 0%, #1c1716 60%, #141010 100%) : id == 9 ? #f2f5f8 : id == 10 ? #f2f2f2 : qn ? #1a1818 : id == 11 ? #f5f4f3
+        : Palette.background;
     // A solid colour near the page's, for bars drawn over it.
     out property <brush> page-solid: id == 3 ? #171a3c : id == 7 ? #f1eaff : id == 8 ? #1f1918 : page;
     out property <brush> surface: id == 0 ? #ffffff : id == 1 ? #141414 : id == 2 ? #f3f5f4
-        : id == 3 ? #ffffff.with-alpha(0.08) : id == 7 ? #ffffff : id == 8 ? #2c2321 : Palette.alternate-background;
+        : id == 3 ? #ffffff.with-alpha(0.08) : id == 7 ? #ffffff : id == 8 ? #2c2321 : id == 9 ? #ffffff : id == 10 ? #ffffff : qn ? #262323 : id == 11 ? #ffffff
+        : Palette.alternate-background;
     // A card over other things, where see-through would muddle them.
     out property <brush> sheet: id == 3 ? #1d2145 : surface;
     out property <brush> ink: id == 0 ? #13233f : id == 1 ? #f2f2f2 : id == 2 ? #1d2522
-        : id == 3 ? #eef2ff : id == 7 ? #1e0b45 : id == 8 ? #f1e4c8 : Palette.foreground;
+        : id == 3 ? #eef2ff : id == 7 ? #1e0b45 : id == 8 ? #f1e4c8 : id == 9 ? #041e42 : id == 10 ? #22272b : qn ? #f2eeee : id == 11 ? #231f20
+        : Palette.foreground;
     out property <brush> accent: id == 0 ? #0072ce : id == 1 ? #ffb300 : id == 2 ? #00796b
-        : id == 3 ? #4fe3c1 : id == 7 ? #7c3aed : id == 8 ? #e8792a : Palette.accent-background;
+        : id == 3 ? #4fe3c1 : id == 7 ? #7c3aed : id == 8 ? #e8792a : id == 9 ? #0068af : id == 10 ? #002664 : qn ? #ff9a3c : id == 11 ? #b34d00
+        : Palette.accent-background;
     out property <brush> accent-ink: id == 0 ? #ffffff : id == 1 ? #000000 : id == 2 ? #ffffff
-        : id == 3 ? #062b25 : id == 7 ? #ffffff : id == 8 ? #1c1210 : Palette.accent-foreground;
+        : id == 3 ? #062b25 : id == 7 ? #ffffff : id == 8 ? #1c1210 : id == 9 ? #ffffff : id == 10 ? #ffffff : qn ? #1a1008 : id == 11 ? #ffffff
+        : Palette.accent-foreground;
     out property <brush> border: id == 0 ? #d5dbe6 : id == 1 ? #2e2e2e : id == 2 ? #dfe5e3
-        : id == 3 ? #ffffff.with-alpha(0.14) : id == 7 ? #ddd2fb : id == 8 ? #3d3230 : Palette.border;
+        : id == 3 ? #ffffff.with-alpha(0.14) : id == 7 ? #ddd2fb : id == 8 ? #3d3230 : id == 9 ? #d3dbe4 : id == 10 ? #cdd3d6 : qn ? #3a3536 : id == 11 ? #dedad9
+        : Palette.border;
     out property <brush> link: id == 6 ? #1565c0 : accent;
     // The band at the top with the app's name and the tab's title.
     out property <brush> header-bg: id == 0 ? #13254a : id == 1 ? #000000 : id == 3 ? transparent
-        : id == 7 ? @linear-gradient(120deg, #8e3cf2 0%, #5b1ccf 100%) : id == 8 ? #120e0d : Palette.alternate-background;
+        : id == 7 ? @linear-gradient(120deg, #8e3cf2 0%, #5b1ccf 100%) : id == 8 ? #120e0d : id == 9 ? #041e42 : id == 10 ? #002664 : qn ? #121010 : id == 11 ? #3a3536
+        : Palette.alternate-background;
     out property <brush> header-ink: id == 0 ? #ffffff : id == 1 ? #ffb300 : id == 3 ? #ffffff
-        : id == 7 ? #ffffff : id == 8 ? #f08a32 : Palette.foreground;
+        : id == 7 ? #ffffff : id == 8 ? #f08a32 : id == 9 ? #ffffff : id == 10 ? #ffffff : id == 11 ? #ffffff
+        : Palette.foreground;
     out property <brush> header-sub: id == 0 ? #9fb3d9 : id == 1 ? #8a8a8a : id == 3 ? #a5b4fc
-        : id == 7 ? #e2d2ff : id == 8 ? #b8a58a : Palette.foreground.with-alpha(0.6);
+        : id == 7 ? #e2d2ff : id == 8 ? #b8a58a : id == 9 ? #8fc3ea : id == 10 ? #cbedfd : id == 11 ? #ffb066
+        : Palette.foreground.with-alpha(0.6);
     // The tabs at the bottom.
     out property <brush> nav-bg: id == 0 ? #ffffff : id == 1 ? #0a0a0a : id == 3 ? #1b1f3a.with-alpha(0.94)
-        : id == 7 ? #ffffff : id == 8 ? #161110 : Palette.alternate-background;
+        : id == 7 ? #ffffff : id == 8 ? #161110 : id == 9 ? #ffffff : id == 10 ? #ffffff : qn ? #121010 : id == 11 ? #ffffff
+        : Palette.alternate-background;
     out property <brush> nav-ink: id == 0 ? #5b6680 : id == 1 ? #9a9a9a : id == 3 ? #c7d2fe.with-alpha(0.75)
-        : id == 7 ? #6b5a92 : id == 8 ? #a8998a : Palette.foreground.with-alpha(0.75);
+        : id == 7 ? #6b5a92 : id == 8 ? #a8998a : id == 9 ? #566579 : id == 10 ? #495054 : qn ? #b0a8a9 : id == 11 ? #5f5a5b
+        : Palette.foreground.with-alpha(0.75);
     out property <brush> nav-active-bg: id == 0 ? #dce8f7 : id == 1 ? #ffb300 : id == 3 ? #4fe3c1.with-alpha(0.18) : id == 2 ? #cdeee8
-        : id == 7 ? #ede4ff : id == 8 ? #e8792a : Palette.accent-background.with-alpha(0.22);
+        : id == 7 ? #ede4ff : id == 8 ? #e8792a : id == 9 ? #e0eefa : id == 10 ? #cbedfd : qn ? #ff9a3c.with-alpha(0.2) : id == 11 ? #ffe7d1
+        : Palette.accent-background.with-alpha(0.22);
     out property <brush> nav-active-ink: id == 0 ? #0b4a8f : id == 1 ? #000000 : id == 3 ? #4fe3c1 : id == 2 ? #00574d
-        : id == 7 ? #5b21b6 : id == 8 ? #1c1210 : Palette.accent-background;
-    out property <length> radius: id == 1 ? 4px : id == 3 ? 18px : id == 6 ? 12px : id == 7 ? 20px : id == 8 ? 6px : 14px;
-    out property <length> pill-radius: id == 1 || id == 8 ? 2px : 11px;
+        : id == 7 ? #5b21b6 : id == 8 ? #1c1210 : id == 9 ? #005a97 : id == 10 ? #002664 : qn ? #ffb066 : id == 11 ? #9a4200
+        : Palette.accent-background;
+    out property <length> radius: id == 1 ? 4px : id == 3 ? 18px : id == 6 ? 12px : id == 7 ? 20px : id == 8 ? 6px
+        : id == 9 ? 8px : id == 10 ? 12px : id == 11 ? 10px : 14px;
+    // Line labels: square-cornered in the city styles, as those apps draw route numbers.
+    out property <length> pill-radius: id == 1 || id == 8 ? 2px : id >= 9 ? 4px : 11px;
 }
 
 // Colours that read well in both the light and the dark theme.
@@ -227,6 +287,18 @@ global Icons {
     out property <string> map: "M 12 21 C 12 21 5 14.5 5 9.5 A 7 7 0 0 1 19 9.5 C 19 14.5 12 21 12 21 Z M 12 7.5 A 2 2 0 1 1 11.99 7.5 Z";
     out property <string> saved: "M 12 3 L 14.6 8.6 L 20.6 9.2 L 16 13.3 L 17.4 19.2 L 12 16.1 L 6.6 19.2 L 8 13.3 L 3.4 9.2 L 9.4 8.6 Z";
     out property <string> settings: "M 4 7 L 20 7 M 4 17 L 20 17 M 9 4 L 9 10 M 15 14 L 15 20";
+    // Three lines, for a tab that opens the rest ("More", "Menu").
+    out property <string> more: "M 4 6 L 20 6 M 4 12 L 20 12 M 4 18 L 20 18";
+    // A compass needle, for Queensland style's Explore.
+    out property <string> explore: "M 12 3 A 9 9 0 1 1 11.99 3 Z M 15.5 8.5 L 13.4 13.4 L 8.5 15.5 L 10.6 10.6 Z";
+    // The icon for a tab (0 Plan, 4 Now, 1 Map, 2 Saved, 3 Settings) in the look chosen.
+    public pure function for-tab(t: int) -> string {
+        if t == 0 { return Look.queensland ? explore : plan; }
+        if t == 4 { return now; }
+        if t == 1 { return map; }
+        if t == 2 { return saved; }
+        return Look.id >= 9 ? more : settings;
+    }
 }
 
 // A small coloured label, such as "Replacement bus".
@@ -503,7 +575,18 @@ component JourneyRow inherits VerticalLayout {
             vertical-alignment: center;
             color: Look.ink;
         }
-        if root.r.first && root.r.depart-mins >= 0: VerticalLayout {
+        // Queensland style: the live feed's minutes against the timetable beside the time,
+        // as Translink prints them ("+0" on time, red when early or late).
+        if Look.queensland && root.r.offset != "": Text {
+            text: root.r.offset;
+            font-size: 15px;
+            font-weight: 700;
+            vertical-alignment: center;
+            color: root.r.offset == "+0" ? Look.ink.with-alpha(0.65) : Tone.bad;
+        }
+        // How soon it leaves: on the first train, and on every one in Sydney style, as Opal
+        // Travel counts down each departure.
+        if (root.r.first || Look.sydney) && root.r.depart-mins >= 0: VerticalLayout {
             alignment: center;
             Rectangle {
                 height: 22px;
@@ -1239,6 +1322,15 @@ component LegBlock inherits VerticalLayout {
                     font-weight: 600;
                     color: Look.ink.with-alpha(leg.depart-past ? 0.5 : 1.0);
                 }
+                if Look.queensland && leg.offset != "": VerticalLayout {
+                    alignment: start;
+                    Text {
+                        text: leg.offset;
+                        font-size: 13px;
+                        font-weight: 700;
+                        color: leg.offset == "+0" ? Look.ink.with-alpha(0.65) : Tone.bad;
+                    }
+                }
                 if leg.platform != "": VerticalLayout {
                     alignment: start;
                     Pill { text: "Plat " + leg.platform; tone: Look.accent; }
@@ -1762,7 +1854,7 @@ export component AppWindow inherits Window {
     // The look picked in Settings (see Look), and the layout it uses: 0 tabs on top (the Old
     // look), 1 tabs at the bottom, 2 the map first with the rest under it, 3 one home screen.
     in-out property <int> look <=> Look.id;
-    out property <int> layout: root.look == 6 ? 0 : root.look == 2 ? 2 : root.look == 5 ? 3 : 1;
+    out property <int> layout: Look.layout;
     // The phone's own light or dark, kept for the looks that follow it.
     property <ColorScheme> system-scheme;
     init => {
@@ -1903,7 +1995,7 @@ export component AppWindow inherits Window {
                     color: Look.header-sub;
                 }
                 Text {
-                    property <string> title: root.tab == 0 ? "Plan a trip" : root.tab == 4 ? "Right now" : root.tab == 2 ? "Saved trips" : root.tab == 3 ? "Settings" : "Trains";
+                    property <string> title: Look.tab-title(root.tab);
                     text: Look.caps ? self.title.to-uppercase() : self.title;
                     font-size: 28px;
                     font-weight: 800;
@@ -1928,11 +2020,12 @@ export component AppWindow inherits Window {
                 padding-bottom: Look.float-nav ? 0px : root.bottom-inset;
                 padding-left: 4px;
                 padding-right: 4px;
-                NavButton { text: "Plan"; icon: Icons.plan; active: root.tab == 0; clicked => { root.tab = 0; } }
-                NavButton { text: "Now"; icon: Icons.now; active: root.tab == 4; clicked => { root.tab = 4; } }
-                NavButton { text: "Map"; icon: Icons.map; active: root.tab == 1; clicked => { root.tab = 1; } }
-                NavButton { text: "Saved"; icon: Icons.saved; active: root.tab == 2; clicked => { root.tab = 2; } }
-                NavButton { text: "Settings"; icon: Icons.settings; active: root.tab == 3; clicked => { root.tab = 3; } }
+                for t in Look.nav-order: NavButton {
+                    text: Look.tab-name(t);
+                    icon: Icons.for-tab(t);
+                    active: root.tab == t;
+                    clicked => { root.tab = t; }
+                }
             }
         }
         // Layout 2: the chips under the map, with a handle to drag the map taller or shorter.
@@ -1965,11 +2058,11 @@ export component AppWindow inherits Window {
                 padding-left: 12px;
                 padding-right: 12px;
                 spacing: 6px;
-                Chip { text: "Plan"; active: root.tab == 0; clicked => { root.tab = 0; } }
-                Chip { text: "Now"; active: root.tab == 4; clicked => { root.tab = 4; } }
-                Chip { text: "Saved"; active: root.tab == 2; clicked => { root.tab = 2; } }
-                Chip { text: root.tab == 1 ? "Map ↓" : "Map ↑"; active: root.tab == 1; clicked => { root.tab = root.tab == 1 ? 0 : 1; } }
-                Chip { text: "Settings"; active: root.tab == 3; clicked => { root.tab = 3; } }
+                Chip { text: Look.tab-name(0); active: root.tab == 0; clicked => { root.tab = 0; } }
+                Chip { text: Look.tab-name(4); active: root.tab == 4; clicked => { root.tab = 4; } }
+                Chip { text: Look.tab-name(2); active: root.tab == 2; clicked => { root.tab = 2; } }
+                Chip { text: Look.tab-name(1) + (root.tab == 1 ? " ↓" : " ↑"); active: root.tab == 1; clicked => { root.tab = root.tab == 1 ? 0 : 1; } }
+                Chip { text: Look.tab-name(3); active: root.tab == 3; clicked => { root.tab = 3; } }
             }
         }
         // Layout 3: the home screen's name and Settings, or Back to it.
@@ -2611,7 +2704,7 @@ export component AppWindow inherits Window {
                 spacing: 14px;
                 alignment: start;
 
-                if root.layout == 0 || root.layout == 2: Text { text: "Settings"; font-size: 24px; font-weight: 600; color: Look.ink; }
+                if root.layout == 0 || root.layout == 2: Text { text: root.layout == 2 ? Look.tab-title(3) : "Settings"; font-size: 24px; font-weight: 600; color: Look.ink; }
 
                 // First the city and its live info (the ATP server, or your own API key),
                 // then how the app looks.
@@ -2708,7 +2801,7 @@ export component AppWindow inherits Window {
 
                 SettingChoice {
                     title: "Look";
-                    choices: ["Network Navy", "Departure Board", "Map First", "Aurora", "Tabs at the bottom", "One home screen", "Old look (tabs on top)", "Purple Train", "Rusty Robot"];
+                    choices: ["Network Navy", "Departure Board", "Map First", "Aurora", "Tabs at the bottom", "One home screen", "Old look (tabs on top)", "Purple Train", "Rusty Robot", "Auckland style", "Sydney style", "Queensland style"];
                     index: root.look;
                     chosen(i) => { root.look-chosen(i); }
                 }
@@ -2895,7 +2988,7 @@ export component AppWindow inherits Window {
                 padding: 16px;
                 spacing: 12px;
                 alignment: start;
-                if root.layout == 0 || root.layout == 2: Text { text: root.layout == 0 ? "Current trip" : "Your trip"; font-size: 22px; font-weight: 600; color: Look.ink; }
+                if root.layout == 0 || root.layout == 2: Text { text: root.layout == 0 ? "Current trip" : Look.auckland ? Look.tab-title(4) : "Your trip"; font-size: 22px; font-weight: 600; color: Look.ink; }
                 if !root.has-pin: Text {
                     text: root.pin-note != "" ? root.pin-note : "No trip pinned. Plan a trip, open an option and tap Pin trip.";
                     wrap: word-wrap;
@@ -3053,7 +3146,7 @@ export component AppWindow inherits Window {
                 padding: 16px;
                 spacing: 12px;
                 alignment: start;
-                if root.layout == 0 || root.layout == 2: Text { text: "Saved trips"; font-size: 22px; font-weight: 600; color: Look.ink; }
+                if root.layout == 0 || root.layout == 2: Text { text: root.layout == 2 ? Look.tab-title(2) : "Saved trips"; font-size: 22px; font-weight: 600; color: Look.ink; }
                 if root.favourites.length == 0: Text {
                     text: "Nothing saved yet. Pick From and To on the Trip tab and tap ☆ Save trip.";
                     wrap: word-wrap;

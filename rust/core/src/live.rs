@@ -96,6 +96,9 @@ pub enum LiveLevel {
 pub struct LegLive {
     pub note: String,
     pub level: LiveLevel,
+    /// How far the leg's departure is from the timetable, in whole minutes (+3 late, -1
+    /// early, 0 on time); None when the feed says nothing about it or it's cancelled.
+    pub offset: Option<i32>,
 }
 
 /// Live news for one option: a note for each leg, a one-line summary and any alerts.
@@ -120,7 +123,12 @@ fn minutes(seconds: i32) -> i32 {
 }
 
 fn leg(note: &str, level: LiveLevel) -> LegLive {
-    LegLive { note: note.to_string(), level }
+    LegLive { note: note.to_string(), level, offset: None }
+}
+
+/// A delay in seconds as whole minutes against the timetable, keeping its sign.
+fn offset(seconds: i32) -> i32 {
+    seconds.signum() * minutes(seconds)
 }
 
 /// One trip's delays by station, and its first delay.
@@ -232,14 +240,18 @@ pub fn journey_live(j: &Journey, tt: &Timetable, feed: &LiveFeed, times_are_live
                 let departs = start + if times_are_live { 0 } else { dep.unwrap_or(0).max(0) };
                 let change = if i > 0 && j.legs[i - 1].is_ride() { tt.min_change[from as usize] } else { 0 };
                 let miss = !times_are_live && !is_cancelled && had_ride && ready_at.is_some_and(|r| r + change > departs);
-                legs.push(match dep {
+                let mut news = match dep {
                     _ if is_cancelled => leg("Cancelled", LiveLevel::Problem),
                     _ if miss => leg("You may miss this one: the train before is running late", LiveLevel::Problem),
                     None => LegLive::default(),
                     Some(d) if d >= 60 => leg(&format!("Running about {} min late", minutes(d)), LiveLevel::Late),
                     Some(d) if d <= -60 => leg(&format!("Running about {} min early", minutes(d)), LiveLevel::Late),
                     Some(_) => leg("On time", LiveLevel::OnTime),
-                });
+                };
+                if !is_cancelled {
+                    news.offset = dep.map(|d| if d.abs() < 60 { 0 } else { offset(d) });
+                }
+                legs.push(news);
                 known |= is_cancelled || dep.is_some();
                 cancelled |= is_cancelled;
                 missed |= miss;
@@ -806,6 +818,8 @@ pub(crate) mod tests {
         let l = journey_live(&j, &tt, &delays(&[("cbe1", 20), ("ufd1", 0)]), false, true);
         assert_eq!((l.legs[0].note.as_str(), l.summary.as_str()), ("On time", "Running on time"));
         assert_eq!(l.live_arrival, Some(hm(9, 10)));
+        // The walk between says nothing; the trains are +0 against the timetable.
+        assert_eq!(l.legs.iter().map(|x| x.offset).collect::<Vec<_>>(), vec![Some(0), None, Some(0)]);
 
         let mut f = LiveFeed::default();
         f.delays.insert(
@@ -814,6 +828,7 @@ pub(crate) mod tests {
         );
         let l = journey_live(&j, &tt, &f, false, true);
         assert_eq!(l.legs[2].note, "Running about 7 min late");
+        assert_eq!(l.legs[2].offset, Some(7));
         assert_eq!(l.summary, "Arrives about 09:17, 7 min late");
         assert_eq!(l.level, LiveLevel::Late);
 

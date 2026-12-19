@@ -248,6 +248,13 @@ row identical to the fastest trip is kept and flagged so you still see it.
 - Saved and Settings tabs. Settings holds the timetable (Update now, Import zip,
   weekly update on or off, which kinds of transport to plan with), the app's build and
   update check, the live API key and the planning choices.
+- Looks: every colour, and what each tab is called and where it sits, comes from the `Look`
+  global in app.slint; `core/src/look.rs` keeps the looks' names (saved in look.txt, never
+  renamed or reordered, new ones on the end) and the widgets' colours. The city looks
+  (Auckland, Sydney and Queensland style, ids 9 to 11) copy the layout, tab names and
+  general palette of AT Mobile, Opal Travel and Translink, never their names, logos or
+  artwork. Queensland style prints each live departure against the timetable ("+3"),
+  from `LegLive::offset` (`core/src/live.rs`).
 
 ## The keyboard and the back button
 

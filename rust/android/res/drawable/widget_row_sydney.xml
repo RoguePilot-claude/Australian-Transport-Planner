@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A train's card in Sydney style: white with a grey edge. -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+    <solid android:color="#FFFFFFFF" />
+    <stroke android:width="1dp" android:color="#FFCDD3D6" />
+    <corners android:radius="12dp" />
+</shape>

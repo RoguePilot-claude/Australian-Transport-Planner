@@ -3986,6 +3986,7 @@ fn option_row(v: &OptionView, now: Option<i32>, open: &HashSet<(String, usize)>,
         bus_note: v.bus_note.as_str().into(),
         live_summary: v.live_summary.as_str().into(),
         live_level: level(v.live_level),
+        offset: v.legs.iter().find(|l| l.kind != "walk").map(|l| l.live_offset.as_str()).unwrap_or("").into(),
         alerts: ModelRc::new(VecModel::from(
             v.alerts
                 .iter()
@@ -4020,6 +4021,7 @@ fn option_row(v: &OptionView, now: Option<i32>, open: &HashSet<(String, usize)>,
                     note: l.note.as_str().into(),
                     live: l.live.as_str().into(),
                     live_level: level(l.live_level),
+                    offset: l.live_offset.as_str().into(),
                     platform: l.platform.as_str().into(),
                     what: l.what.as_str().into(),
                     from: l.from.as_str().into(),

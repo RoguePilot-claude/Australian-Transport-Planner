@@ -1,5 +1,5 @@
-# Run 30: the two looks from the app icons, Purple Train and Rusty Robot, then Settings >
-# App icon: tap the Rusty robot icon and look at the home screen and the app list.
+# Run 31: the three city looks, Auckland style (map first), Sydney style and Queensland style
+# (tabs at the bottom; Queensland's order is Explore, Map, My trips, Live, More).
 # tap is in dp from the top of the app (411 x 914 dp screen); tapabs from the top of the screen.
 cache
 file last_trip.txt Westall\tUpfield
@@ -7,72 +7,57 @@ file favourites.txt Westall\tUpfield
 file home_work.txt home=Westall\nwork=Upfield
 wait 30
 find Wait
-# purple
-file look.txt purple
+# auckland
+file look.txt auckland
 start
 wait 40
 find Wait
 wait 2
-shot purple-trip
-tap 199 609
-wait 15
-shot purple-planned
-swipe 200 700 200 300
+shot auckland-trip
+swipe 200 820 200 420
 wait 2
-shot purple-planned-more
-tapabs 205 862
-wait 6
-shot purple-map
-tapabs 370 862
-wait 3
-shot purple-settings
+shot auckland-scrolled
 stop
 wait 3
-# rusty
-file look.txt rusty
+# sydney
+file look.txt sydney
 start
 wait 40
 find Wait
 wait 2
-shot rusty-trip
+shot sydney-trip
 tap 199 609
 wait 15
-shot rusty-planned
+shot sydney-planned
 swipe 200 700 200 300
 wait 2
-shot rusty-planned-more
+shot sydney-planned-more
 tapabs 205 862
 wait 6
-shot rusty-map
+shot sydney-map
 tapabs 370 862
 wait 3
-shot rusty-settings
-# the launcher before and after swapping the icon
-key HOME
+shot sydney-more
+stop
 wait 3
-swipe 200 800 200 200
-wait 3
-shot drawer-purple-icon
-key HOME
-wait 2
+# queensland
+file look.txt queensland
 start
-wait 10
+wait 40
+find Wait
+wait 2
+shot queensland-trip
+tap 199 609
+wait 15
+shot queensland-planned
+swipe 200 700 200 300
+wait 2
+shot queensland-planned-more
+tapabs 123 862
+wait 6
+shot queensland-map
 tapabs 370 862
 wait 3
-tapabs 155 329
-wait 8
-shot settings-rusty-icon-chosen
-key HOME
-wait 5
-swipe 200 800 200 200
-wait 4
-shot drawer-rusty-icon
-dump drawer-rusty-icon
-key HOME
-wait 2
-start
-wait 10
-shot reopened-after-swap
-log after-swap
+shot queensland-more
 stop
 wait 3

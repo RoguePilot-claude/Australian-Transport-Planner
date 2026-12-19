@@ -75,7 +75,7 @@ mod keyboard {
     ];
 
     /// Every look in Settings > Look (each picks one of the layouts).
-    const LOOKS: std::ops::RangeInclusive<i32> = 0..=8;
+    const LOOKS: std::ops::RangeInclusive<i32> = 0..=11;
 
     /// Moves the clock on and runs what the event loop runs each turn on the phone: due
     /// timers and `changed` handlers.
