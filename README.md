@@ -2,8 +2,9 @@
 
 An Android app, written in Rust, that plans trips by train, tram (light rail), bus and ferry
 and lets you choose where to change, comparing the options side by side. It started as the
-Melbourne Train Planner (MTP) and now plans in **Melbourne, Sydney or Auckland**: pick the
-city in Settings (see [Cities](#cities)). In Melbourne it knows the Metro Tunnel
+Melbourne Train Planner (MTP) and now plans in **Melbourne, Sydney, Brisbane, Adelaide,
+Perth, Canberra (light rail only), Hobart or Auckland**: pick the city in Settings (see
+[Cities](#cities)). In Melbourne it knows the Metro Tunnel
 walking links (State Library to Melbourne Central, Town Hall to Flinders Street, Arden to
 North Melbourne) and line switches such as Caulfield onto a Frankston train into the City
 Loop. Those walks are timed platform to platform from how far you walk and how deep the
