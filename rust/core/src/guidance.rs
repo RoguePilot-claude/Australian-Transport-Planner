@@ -15,7 +15,7 @@
 //! it, how far to the next turn after a long stretch, when you're off the route (so the app
 //! can plan again from where you are), and when you've arrived.
 
-use crate::bikes::{kind_of, stress_of, BikeMap, BikeRoute, Part, Rider, Vehicle, KIND_ROAD};
+use crate::bikes::{kind_of, stress_of, BikeMap, BikeRoute, Part, Rider, Vehicle, KIND_PATH, KIND_ROAD};
 use crate::geo;
 use crate::map::LatLon;
 
@@ -111,6 +111,8 @@ struct Raw {
     b_in: f64,
     b_out: f64,
     choice: bool,
+    /// Another way here goes straighter on, or close to the way you take.
+    straighter: bool,
     cross: Option<Crossing>,
     name_in: Option<String>,
     name_out: Option<String>,
@@ -252,6 +254,26 @@ impl Guide {
             let sweep = cw(from, b_out);
             let others: Vec<u32> =
                 (s.adj_start[v as usize]..s.adj_start[v as usize + 1]).map(|k| s.adj[k as usize]).filter(|&e| e != e_in && e != e_out).collect();
+            // Ways you could take instead: paths and roads, or more of what you turn onto.
+            // A footpath beside a road isn't a choice to name.
+            let kind_out = kind_of(info.edge[e_out as usize]);
+            let ways: Vec<u32> = others
+                .iter()
+                .copied()
+                .filter(|&e| {
+                    let k = kind_of(info.edge[e as usize]);
+                    k == KIND_PATH || k == KIND_ROAD || k == kind_out
+                })
+                .collect();
+            let signed = |b: f64| {
+                let a = cw(b_in, b);
+                if a > 180.0 { a - 360.0 } else { a }
+            };
+            let ours = signed(b_out);
+            let straighter = ways.iter().any(|&e| {
+                let a = signed(leave(e, v));
+                a.abs() < ours.abs() || (a - ours).abs() < 25.0
+            });
             let (name_in, name_out) = (name(e_in), name(e_out));
             let (part_in, part_out) = (route.path[i].part, next.part);
             // Roads crossed: those between where you came from and where you go, clockwise,
@@ -276,7 +298,8 @@ impl Guide {
                 along,
                 b_in,
                 b_out,
-                choice: !others.is_empty(),
+                choice: !ways.is_empty(),
+                straighter,
                 cross,
                 name_in,
                 name_out,
@@ -293,6 +316,7 @@ impl Guide {
                 Some(g) if r.along - g.along < 20.0 => {
                     g.b_out = r.b_out;
                     g.choice |= r.choice;
+                    g.straighter |= r.straighter;
                     if r.cross.as_ref().map_or(0, |c| c.stress) > g.cross.as_ref().map_or(0, |c| c.stress) {
                         g.cross = r.cross;
                     }
@@ -305,7 +329,7 @@ impl Guide {
         }
         let mut out: Vec<Maneuver> = Vec::new();
         let mut walked_from: Option<usize> = None;
-        for g in groups {
+        for mut g in groups {
             let mut angle = cw(g.b_in, g.b_out);
             if angle > 180.0 {
                 angle -= 360.0;
@@ -314,8 +338,15 @@ impl Guide {
             let walk_start = g.part_in != Part::Walk && g.part_out == Part::Walk;
             let walk_end = g.part_in == Part::Walk && g.part_out != Part::Walk;
             let renamed = g.name_out.is_some() && g.name_out != g.name_in;
-            let turns = g.choice && (angle.abs() >= 30.0 || (renamed && angle.abs() >= 15.0));
+            // A real turn is said; a gentle bend only where it's the way to tell apart from
+            // another, or the name changes.
+            let turns = g.choice && (angle.abs() >= 45.0 || (angle.abs() >= 15.0 && (renamed || g.straighter)));
             let joins = g.choice && renamed;
+            // A crossing on its own is said for a road with some traffic: a named one, or a
+            // busy one, or at lights. Quiet side streets along a path go unsaid.
+            if !(turns || joins || walk_start || walk_end) {
+                g.cross = g.cross.filter(|c| c.lights || c.stress >= 3 || (c.stress >= 2 && c.name.is_some()));
+            }
             if !(g.cross.is_some() || turns || joins || walk_start || walk_end) {
                 continue;
             }
@@ -637,7 +668,7 @@ fn point_at(points: &[LatLon], cum: &[f64], along: f64) -> LatLon {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::bikes::{edge_byte, BikeInfo, Profile, KIND_PATH};
+    use crate::bikes::{edge_byte, BikeInfo, Profile};
     use crate::city::City;
     use crate::streets::{RawEdge, Streets, ROAD};
 
