@@ -244,7 +244,14 @@ public final class AccessBridge {
         h.post(new Runnable() {
             @Override
             public void run() {
-                h.announceForAccessibility(text);
+                if (!on(h)) {
+                    return;
+                }
+                try {
+                    h.announceForAccessibility(text);
+                } catch (IllegalStateException e) {
+                    // TalkBack was turned off just now.
+                }
             }
         });
     }
@@ -261,10 +268,7 @@ public final class AccessBridge {
             e.setPackageName(h.getContext().getPackageName());
             e.setSource(h);
             e.setContentChangeTypes(AccessibilityEvent.CONTENT_CHANGE_TYPE_SUBTREE);
-            ViewParent p = h.getParent();
-            if (p != null) {
-                p.requestSendAccessibilityEvent(h, e);
-            }
+            deliver(h, e);
         } catch (Throwable t) {
             // Nothing to tell.
         }
@@ -282,9 +286,29 @@ public final class AccessBridge {
         e.setSource(h, id);
         e.setEnabled(n.enabled);
         e.setContentDescription(spoken(n));
+        deliver(h, e);
+    }
+
+    /** Whether Android's accessibility is on now. While TalkBack shuts down it's already off,
+     *  and sending it an event then stops the app. */
+    private static boolean on(View h) {
+        AccessibilityManager am = (AccessibilityManager) h.getContext().getSystemService(Context.ACCESSIBILITY_SERVICE);
+        return am != null && am.isEnabled();
+    }
+
+    /** Sends {@code e} for the window, only while accessibility is on. */
+    private static void deliver(View h, AccessibilityEvent e) {
+        if (!on(h)) {
+            return;
+        }
         ViewParent p = h.getParent();
-        if (p != null) {
+        if (p == null) {
+            return;
+        }
+        try {
             p.requestSendAccessibilityEvent(h, e);
+        } catch (IllegalStateException ex) {
+            // Turned off between the check and the send.
         }
     }
 
