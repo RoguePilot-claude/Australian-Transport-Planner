@@ -40,10 +40,11 @@ pub const WALK_RADIUS_M: f64 = 400.0;
 pub const WALK_LIMIT_M: f64 = 1000.0;
 
 /// Two points this close are taken to be across a road from each other (two stops either side,
+/// often staggered along it,
 /// a stop and a place opposite): you can cross straight over, though the map, drawing the
 /// footpaths either side, only joins them at a corner far off. Their walk is never longer than
 /// the straight-line guess (1.3 times the straight line).
-pub const CROSS_M: f64 = 60.0;
+pub const CROSS_M: f64 = 100.0;
 
 /// The walk between two points `straight` metres apart that the street map makes `street`
 /// metres: no longer than crossing straight over when they're across a road (see [CROSS_M]).
@@ -131,8 +132,11 @@ pub struct Streets {
     /// Edges at node v are adj[adj_start[v]..adj_start[v + 1]].
     adj_start: Vec<u32>,
     adj: Vec<u32>,
-    /// Edges passing through each grid cell.
-    grid: HashMap<(i32, i32), Vec<u32>>,
+    /// Edges passing through each grid cell: the cells' keys in order, and cell k's edges
+    /// are grid_edges[grid_start[k]..grid_start[k + 1]].
+    grid_keys: Vec<u64>,
+    grid_start: Vec<u32>,
+    grid_edges: Vec<u32>,
 }
 
 fn to_deg(v: i32) -> f64 {
@@ -142,6 +146,10 @@ fn to_deg(v: i32) -> f64 {
 /// Metres between two points given in millionths of a degree.
 fn apart(a: (i32, i32), b: (i32, i32)) -> f64 {
     geo::metres(LatLon::new(to_deg(a.0), to_deg(a.1)), LatLon::new(to_deg(b.0), to_deg(b.1)))
+}
+
+fn cell_key(c: (i32, i32)) -> u64 {
+    ((c.0 as u32 as u64) << 32) | c.1 as u32 as u64
 }
 
 fn cell_of(p: (i32, i32)) -> (i32, i32) {
@@ -189,7 +197,7 @@ impl Streets {
         }
         self.adj_start = start;
         self.adj = adj;
-        let mut grid: HashMap<(i32, i32), Vec<u32>> = HashMap::new();
+        let mut grid: Vec<(u64, u32)> = Vec::new();
         for e in 0..self.ea.len() {
             let pts = self.edge_points(e as u32);
             let (mut lo, mut hi) = (cell_of(pts[0]), cell_of(pts[0]));
@@ -201,11 +209,29 @@ impl Streets {
             // A long straight edge across many cells is rare; it goes in each.
             for y in lo.0..=hi.0 {
                 for x in lo.1..=hi.1 {
-                    grid.entry((y, x)).or_default().push(e as u32);
+                    grid.push((cell_key((y, x)), e as u32));
                 }
             }
         }
-        self.grid = grid;
+        grid.sort_unstable();
+        self.grid_keys.clear();
+        self.grid_start.clear();
+        self.grid_edges = Vec::with_capacity(grid.len());
+        for (k, e) in grid {
+            if self.grid_keys.last() != Some(&k) {
+                self.grid_keys.push(k);
+                self.grid_start.push(self.grid_edges.len() as u32);
+            }
+            self.grid_edges.push(e);
+        }
+        self.grid_start.push(self.grid_edges.len() as u32);
+    }
+
+    fn cell_edges(&self, c: (i32, i32)) -> &[u32] {
+        match self.grid_keys.binary_search(&cell_key(c)) {
+            Ok(k) => &self.grid_edges[self.grid_start[k] as usize..self.grid_start[k + 1] as usize],
+            Err(_) => &[],
+        }
     }
 
     pub fn node_count(&self) -> usize {
@@ -224,7 +250,8 @@ impl Streets {
             + self.geom.len() * 8
             + self.adj_start.len() * 4
             + self.adj.len() * 4
-            + self.grid.values().map(|v| v.len() * 4 + 40).sum::<usize>()
+            + self.grid_keys.len() * 12
+            + self.grid_edges.len() * 4
     }
 
     /// Its points, a to b.
@@ -361,7 +388,7 @@ impl Streets {
         let mut seen: Vec<u32> = Vec::new();
         for y in c.0 - reach_y..=c.0 + reach_y {
             for x in c.1 - reach_x..=c.1 + reach_x {
-                for &e in self.grid.get(&(y, x)).map(Vec::as_slice).unwrap_or(&[]) {
+                for &e in self.cell_edges((y, x)) {
                     if step_free && self.flags[e as usize] & NOT_STEP_FREE != 0 {
                         continue;
                     }
