@@ -101,7 +101,7 @@ pub fn prepare(dir: &Path, city: City, feed: &Feed, progress: &dyn Fn(u32)) -> O
         return Some((Arc::new(map), Arc::new(w)));
     }
     let t = std::time::Instant::now();
-    let used: std::collections::HashSet<u32> = feed.stop_times.iter().flatten().map(|st| feed.station_of(st.stop)).collect();
+    let used: std::collections::HashSet<u32> = (0..feed.stop_times.len()).flat_map(|t| feed.stop_times.iter(t)).map(|st| feed.station_of(st.stop)).collect();
     let mut places: Vec<(u32, LatLon)> = used
         .into_iter()
         .map(|s| (s, LatLon::new(feed.stops[s as usize].lat, feed.stops[s as usize].lon)))
