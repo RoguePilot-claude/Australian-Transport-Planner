@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::io::{Read, Write};
 use std::time::{Duration, Instant};
-use trainplanner_core::appupdate::{self, CheckState, RELEASES_URL};
+use trainplanner_core::appupdate::{self, CheckState};
 
 const STATE_FILE: &str = "update_check.txt";
 const UPDATES_DIR: &str = "updates";
@@ -73,20 +73,32 @@ pub fn show(ui: &AppWindow, dir: &Path) {
     ui.set_app_update_status(appupdate::status(own, &s, &appupdate::ago(now - s.checked)).into());
 }
 
-/// Asks GitHub for its list of releases and returns the newest build with an APK.
+/// Asks GitHub for its list of releases and returns the newest build with an APK. The list
+/// isn't in build order, so every page is read.
 fn fetch() -> Result<Option<appupdate::Release>, String> {
-    let resp = ureq::get(RELEASES_URL)
-        .set("User-Agent", "Australian-Transport-Planner-app")
-        .set("Accept", "application/vnd.github+json")
-        .timeout(Duration::from_secs(20))
-        .call()
-        .map_err(|e| match e {
-            ureq::Error::Status(403 | 429, _) => "GitHub asked to wait a while. Try again later.".to_string(),
-            ureq::Error::Status(code, _) => format!("GitHub answered {code}. Try again later."),
-            ureq::Error::Transport(_) => "Couldn't reach GitHub. Check the connection.".to_string(),
-        })?;
-    let body = resp.into_string().map_err(|e| format!("Couldn't read GitHub's answer ({e})"))?;
-    appupdate::newest_release(&body)
+    let mut best: Option<appupdate::Release> = None;
+    for page in 1..=appupdate::MAX_PAGES {
+        let resp = ureq::get(&appupdate::releases_page(page))
+            .set("User-Agent", "Australian-Transport-Planner-app")
+            .set("Accept", "application/vnd.github+json")
+            .timeout(Duration::from_secs(20))
+            .call()
+            .map_err(|e| match e {
+                ureq::Error::Status(403 | 429, _) => "GitHub asked to wait a while. Try again later.".to_string(),
+                ureq::Error::Status(code, _) => format!("GitHub answered {code}. Try again later."),
+                ureq::Error::Transport(_) => "Couldn't reach GitHub. Check the connection.".to_string(),
+            })?;
+        let body = resp.into_string().map_err(|e| format!("Couldn't read GitHub's answer ({e})"))?;
+        if let Some(r) = appupdate::newest_release(&body)? {
+            if best.as_ref().is_none_or(|b| r.build > b.build) {
+                best = Some(r);
+            }
+        }
+        if appupdate::page_len(&body) < appupdate::PER_PAGE {
+            break;
+        }
+    }
+    Ok(best)
 }
 
 /// Checks in the background and shows the result. `by_hand` is "Check now": it always asks

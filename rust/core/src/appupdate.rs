@@ -6,8 +6,25 @@
 
 use serde::Deserialize;
 
-/// GitHub's list of this repository's releases, newest first. Read without signing in.
-pub const RELEASES_URL: &str = "https://api.github.com/repos/RoguePilot-claude/Australian-Transport-Planner/releases?per_page=30";
+/// GitHub's list of this repository's releases, read without signing in, a page at a time.
+/// GitHub doesn't keep the list newest first (build-100 came after build-59), so the app
+/// reads every page, up to [`MAX_PAGES`], and takes the highest build.
+pub const RELEASES_URL: &str = "https://api.github.com/repos/RoguePilot-claude/Australian-Transport-Planner/releases";
+/// Releases on one page: GitHub's most.
+pub const PER_PAGE: usize = 100;
+/// Pages read at most (1,000 releases).
+pub const MAX_PAGES: usize = 10;
+
+/// The address of page `page` (from 1) of the list of releases.
+pub fn releases_page(page: usize) -> String {
+    format!("{RELEASES_URL}?per_page={PER_PAGE}&page={page}")
+}
+
+/// How many releases a page of GitHub's list holds; fewer than [`PER_PAGE`] means it was the
+/// last page.
+pub fn page_len(json: &str) -> usize {
+    serde_json::from_str::<Vec<serde_json::Value>>(json).map_or(0, |v| v.len())
+}
 /// The releases page, for when a release has no APK link we can use.
 pub const RELEASES_PAGE: &str = "https://github.com/RoguePilot-claude/Australian-Transport-Planner/releases";
 /// Check by itself at most this often (a little under a day, so a daily habit still checks).
@@ -192,6 +209,25 @@ pub fn ago(secs: i64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pages_are_read_until_a_short_one() {
+        assert_eq!(releases_page(2), format!("{RELEASES_URL}?per_page=100&page=2"));
+        assert_eq!(page_len("[{}, {}]"), 2);
+        assert_eq!(page_len("not json"), 0);
+    }
+
+    #[test]
+    fn build_100_beats_build_99_in_any_order() {
+        let rel = |n: u32| {
+            format!(
+                r#"{{"tag_name":"build-{n}","draft":false,"html_url":"https://github.com/x/releases/tag/build-{n}","assets":[{{"name":"TrainPlanner-Rust-arm64.apk","browser_download_url":"https://github.com/x/releases/download/build-{n}/TrainPlanner-Rust-arm64.apk"}}]}}"#
+            )
+        };
+        // GitHub's own order: 99 first, 101 and 100 further down.
+        let json = format!("[{},{},{},{}]", rel(99), rel(59), rel(101), rel(100));
+        assert_eq!(newest_release(&json).unwrap().unwrap().build, 101);
+    }
 
     const SAMPLE: &str = r#"[
       {"tag_name": "build-55", "draft": false, "prerelease": true,
