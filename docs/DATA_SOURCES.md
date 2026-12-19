@@ -1,6 +1,8 @@
 # Data sources and Metro Tunnel facts
 
-Checked on 11 December 2026. Each fact says where it was read.
+Checked on 11 December 2026 (Melbourne) and 19 December 2026 (ferries, Sydney, Auckland).
+Each fact says where it was read. What the app does with each city is in
+`rust/core/src/city.rs`.
 
 ## Timetable (what the app uses now): GTFS Schedule
 
@@ -88,6 +90,73 @@ Metro Tunnel. Upfield trains run through the City Loop. So the real choices are:
 
 The app works all of these out from the timetable and shows them side by side. Which one
 wins changes through the day with the loop direction and how the trains line up.
+
+## Ferries in Melbourne: the Queenscliff to Sorrento ferry
+
+- Transport Victoria's GTFS Schedule has folders 1 to 6, 10 and 11 (regional and metro
+  train, tram, bus, coach, interstate, SkyBus). None is a ferry, and the dataset page names
+  no ferry (read 19 Dec 2026). The ferry is run by Searoad, not by Transport Victoria.
+- Searoad's own timetable page (searoad.com.au) gives a 40 minute crossing and hourly
+  sailings, but its timetable widget showed a date in 2023 and no sailings when read, and
+  Searoad publishes no GTFS. So the app has no Queenscliff ferry yet; nothing is made up.
+- To add it: write a small GTFS zip (stops Queenscliff Harbour and Sorrento Pier, one
+  route with route_type 4, trips from Searoad's current timetable) and add it as an extra
+  part of Melbourne's timetable, or ask Searoad or Transport Victoria for a feed. Its times
+  would need checking against Searoad each season (more sailings in summer).
+- The same is true of Port Phillip Ferries (Docklands, Geelong, Portarlington).
+
+## Sydney: Transport for NSW Open Data Hub
+
+- Account and key: opendata.transport.nsw.gov.au, sign up, add an application, copy its
+  API key. Every request, the timetable downloads included, sends the header
+  `Authorization: apikey <key>`. The default plan allows 5 requests a second and 60,000 a
+  day (opendata.transport.nsw.gov.au, "API Basics"). The app waits 250 ms between live
+  requests.
+- Timetable: the "Timetables For Realtime" bundles, whose ids the realtime feeds use. One
+  plain GTFS zip per part, each read with its own id prefix so they can't clash:
+  - `v1/gtfs/schedule/sydneytrains` (trains, ids as they are)
+  - `v2/gtfs/schedule/metro` (Sydney Metro is on version 2; `train-metro:`)
+  - `v1/gtfs/schedule/lightrail/innerwest`, `/cbdandsoutheast`, `/parramatta` (L1, L2 and
+    L3, L4; `tram-iw:`, `tram-cse:`, `tram-par:`)
+  - `v1/gtfs/schedule/ferries/sydneyferries` (`ferry:`)
+  - `v1/gtfs/schedule/buses` (`bus:`, the biggest part)
+  all under `https://api.transport.nsw.gov.au/`. Paths from the hub's dataset page and an
+  open-source client (nsw-journey-watch), which also says Metro's schedule is v2 and the
+  rest v1. Sizes and how often they change were not on the pages read; the app updates
+  weekly like Melbourne. A light rail, ferry or bus part that fails to download is left
+  out (and logged); the trains and metro must come.
+- Live: trip updates `v2/gtfs/realtime/sydneytrains`, `v2/gtfs/realtime/metro`,
+  `v2/gtfs/realtime/lightrail/innerwest`, `v1/gtfs/realtime/lightrail/cbdandsoutheast` and
+  `/parramatta`, `v1/gtfs/realtime/ferries/sydneyferries`; alerts
+  `v2/gtfs/alerts/{sydneytrains,metro,lightrail,ferries}`; positions
+  `v2/gtfs/vehiclepos/{sydneytrains,metro,lightrail/innerwest}` and
+  `v1/gtfs/vehiclepos/{lightrail/cbdandsoutheast,lightrail/parramatta,ferries/sydneyferries}`.
+  The ids in each feed get the same prefix as its timetable part. Buses are left out of
+  live info: their feed covers all of Sydney and is many megabytes.
+- Not checked yet: none of these addresses could be reached from the machine the app was
+  built on, so the paths for the v2 light rail, alerts and positions feeds, and whether
+  each feed's ids match its bundle, are still to be seen on a phone with a key.
+
+## Auckland: Auckland Transport
+
+- Timetable: `https://gtfs.at.govt.nz/gtfs.zip` (Mobility Database lists it with no
+  sign-in), one plain GTFS zip for trains, buses and ferries; each route's `route_type`
+  says which (2 train, 3 and 7xx bus, 4 ferry).
+- Live: `https://api.at.govt.nz/realtime/legacy/tripupdates`, `/servicealerts` and
+  `/vehiclelocations` (Mobility Database), with the key from dev-portal.at.govt.nz (sign
+  up, subscribe to the realtime product) in `Ocp-Apim-Subscription-Key`. The feeds answer in
+  JSON unless asked for `Accept: application/x-protobuf`, which the app sends. Limits: 600
+  calls a minute and 35,000 a week, and the feed updates every 30 s, so the app asks for
+  positions at most every 30 s (every 60 s while you ride).
+- Not checked yet on the real feeds.
+
+## Cities' clocks
+
+Timetables are in each city's local time. Melbourne and Sydney: UTC+10, summer time (+11)
+from 2:00 on the first Sunday in October to 3:00 on the first Sunday in April. Auckland:
+UTC+12, summer time (+13) from 2:00 on the last Sunday in September to 3:00 on the first
+Sunday in April. Written out in `rust/core/src/tz.rs`, so the app plans by the city's clock
+whatever zone the phone is in.
 
 ## New app builds
 

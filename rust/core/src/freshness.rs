@@ -22,21 +22,25 @@ pub struct TimetableInfo {
     pub first: Date,
     pub last: Date,
     pub format: u32,
-    /// Whether it has trams and buses as well as trains.
+    /// Whether it has more than trains (trams and buses in Melbourne, buses and ferries in
+    /// Auckland). The first timetables the app saved had trains only.
     pub has_trams_and_buses: bool,
+    /// Which modes it has, a bit for each [crate::gtfs::Mode] code; 0 in older notes.
+    pub modes: u8,
 }
 
 impl TimetableInfo {
     pub fn of(feed: &Feed, saved: i64) -> Option<TimetableInfo> {
         let (first, last) = feed.date_range()?;
-        let (_, trams, buses, _) = feed.mode_counts();
-        Some(TimetableInfo { saved, first, last, format: FORMAT, has_trams_and_buses: trams > 0 && buses > 0 })
+        let (trains, trams, buses, ferries) = feed.mode_counts();
+        let modes = [trains, trams, buses, ferries].iter().enumerate().filter(|(_, &n)| n > 0).fold(0u8, |m, (i, _)| m | 1 << i);
+        Some(TimetableInfo { saved, first, last, format: FORMAT, has_trams_and_buses: trams + buses + ferries > 0, modes })
     }
 
     pub fn encode(&self) -> String {
         format!(
-            "saved={}\nfirst={}\nlast={}\nformat={}\ntrams_and_buses={}\n",
-            self.saved, self.first, self.last, self.format, self.has_trams_and_buses
+            "saved={}\nfirst={}\nlast={}\nformat={}\ntrams_and_buses={}\nmodes={}\n",
+            self.saved, self.first, self.last, self.format, self.has_trams_and_buses, self.modes
         )
     }
 
@@ -48,6 +52,7 @@ impl TimetableInfo {
             last: Date::parse_iso(get("last")?)?,
             format: get("format")?.parse().ok()?,
             has_trams_and_buses: get("trams_and_buses") == Some("true"),
+            modes: get("modes").and_then(|m| m.parse().ok()).unwrap_or(0),
         })
     }
 
@@ -87,8 +92,20 @@ pub fn warning(info: Option<&TimetableInfo>, today: Date, now: i64, place: &str)
 
 /// "Downloaded 12 Dec, has services to 10 Jan" for the Settings tab.
 pub fn describe(info: &TimetableInfo, saved_on: Date) -> String {
-    let what = if info.has_trams_and_buses { "Trains, trams and buses" } else { "Trains only" };
+    const NAMES: [&str; 4] = ["trains", "trams", "buses", "ferries"];
+    let names: Vec<&str> = (0..4).filter(|i| info.modes & (1 << i) != 0).map(|i| NAMES[i]).collect();
+    let what = match names.len() {
+        0 if info.has_trams_and_buses => "Trains, trams and buses".to_string(),
+        0 => "Trains only".to_string(),
+        1 => format!("{} only", capital(names[0])),
+        n => capital(&format!("{} and {}", names[..n - 1].join(", "), names[n - 1])),
+    };
     format!("{what}. Downloaded {}, runs to {}.", saved_on.short_text(), info.last.short_text())
+}
+
+fn capital(s: &str) -> String {
+    let mut c = s.chars();
+    c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default()
 }
 
 #[cfg(test)]
@@ -104,7 +121,17 @@ mod tests {
             last,
             format: FORMAT,
             has_trams_and_buses: true,
+            modes: 0,
         }
+    }
+
+    #[test]
+    fn describes_the_modes_it_has() {
+        let d = Date::from_ymd(2026, 12, 12);
+        let akl = TimetableInfo { modes: 0b1101, ..info(1, Date::from_ymd(2027, 1, 10)) };
+        assert!(describe(&akl, d).starts_with("Trains, buses and ferries."));
+        assert_eq!(TimetableInfo::decode(&akl.encode()), Some(akl));
+        assert!(describe(&info(1, Date::from_ymd(2027, 1, 10)), d).starts_with("Trains, trams and buses."));
     }
 
     #[test]

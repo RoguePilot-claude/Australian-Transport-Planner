@@ -8,7 +8,7 @@
 //! [call_static] is also how the app reaches the timetable job (see update.rs).
 
 use super::{
-    download_live, local_at, local_now, CACHE_FILE, CURRENT_FILE, FAVOURITES_FILE, HOME_FILE, LAYOUT_FILE, LIVE_KEY_FILE, LOOK_FILE,
+    city, download_live, local_at, local_now, use_city, CACHE_FILE, CURRENT_FILE, FAVOURITES_FILE, HOME_FILE, LAYOUT_FILE, LIVE_KEY_FILE, LOOK_FILE,
     SETTINGS_FILE, WIDGET_TRIP_FILE,
 };
 use jni::objects::{JClass, JObject, JString, JValue};
@@ -36,18 +36,18 @@ static LOADED: Mutex<Option<(SystemTime, Session)>> = Mutex::new(None);
 
 /// The last live info the widget downloaded, kept briefly: a pinned trip redraws the widget
 /// every minute, and the feeds don't need fetching that often.
-static LIVE: Mutex<Option<(Instant, LiveFeed)>> = Mutex::new(None);
+static LIVE: Mutex<Option<(Instant, trainplanner_core::city::City, LiveFeed)>> = Mutex::new(None);
 const LIVE_KEEP_SECS: u64 = 110;
 
 fn live_info(key: &str) -> Result<LiveFeed, ()> {
     let mut kept = LIVE.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some((at, feed)) = kept.as_ref() {
-        if at.elapsed().as_secs() < LIVE_KEEP_SECS {
+    if let Some((at, c, feed)) = kept.as_ref() {
+        if at.elapsed().as_secs() < LIVE_KEEP_SECS && *c == city() {
             return Ok(feed.clone());
         }
     }
     let feed = download_live(key).map_err(|e| log::warn!("widget: live info: {e}"))?;
-    *kept = Some((Instant::now(), feed.clone()));
+    *kept = Some((Instant::now(), city(), feed.clone()));
     Ok(feed)
 }
 
@@ -64,6 +64,7 @@ fn loaded_session(dir: &Path, wanted: bool) -> std::sync::MutexGuard<'static, Op
         match Feed::load_cache(&cache) {
             Ok(feed) => {
                 let mut s = Session::default();
+                s.set_links(city().links());
                 s.set_feed(Arc::new(feed));
                 *loaded = stamp.map(|t| (t, s));
             }
@@ -75,8 +76,11 @@ fn loaded_session(dir: &Path, wanted: bool) -> std::sync::MutexGuard<'static, Op
 
 /// What a notification about the pinned trip should say now, encoded as
 /// [trainplanner_core::widget::PinNews::encode] describes. The key is "keep" when the live
-/// info didn't load, so a notification already showing stays as it is.
-pub fn alerts_text(dir: &Path) -> String {
+/// info didn't load, so a notification already showing stays as it is. `base` is the app's
+/// own folder; the pinned trip is in the city's.
+pub fn alerts_text(base: &Path) -> String {
+    let city_dir = use_city(base);
+    let dir = city_dir.as_path();
     let read = |name: &str| std::fs::read_to_string(dir.join(name)).unwrap_or_default();
     let key = read(LIVE_KEY_FILE).trim().to_string();
     let Some(trip) = CurrentTrip::decode(&read(CURRENT_FILE)) else {
@@ -94,7 +98,7 @@ pub fn alerts_text(dir: &Path) -> String {
     let mut loaded = loaded_session(dir, true);
     let mut empty = Session::default();
     let session = loaded.as_mut().map(|l| &mut l.1).unwrap_or(&mut empty);
-    session.set_settings(Settings::decode(&read(SETTINGS_FILE)));
+    session.set_settings(Settings::decode(&std::fs::read_to_string(base.join(SETTINGS_FILE)).unwrap_or_default()));
     let when = pinned_news(session, &trip, date, now, None);
     if when.refresh_in != WATCH_EVERY {
         return when.encode();
@@ -147,13 +151,16 @@ pub extern "system" fn Java_au_trainplanner_rust_PinAlerts_nativeCheck<'l>(mut e
 
 /// A widget's lines for the pinned trip while there is one, else for the saved trip it shows
 /// (the way back when `reverse`) with up to `rows` trains, encoded as
-/// [trainplanner_core::widget::WidgetView::encode] describes.
-pub fn widget_text(dir: &Path, reverse: bool, rows: usize) -> String {
+/// [trainplanner_core::widget::WidgetView::encode] describes. `base` is the app's own
+/// folder; the trips and timetable are in the city's.
+pub fn widget_text(base: &Path, reverse: bool, rows: usize) -> String {
+    let city_dir = use_city(base);
+    let dir = city_dir.as_path();
     let read = |name: &str| std::fs::read_to_string(dir.join(name)).unwrap_or_default();
     let saved = favourites::decode(&read(FAVOURITES_FILE));
     let home_work = trainplanner_core::home::HomeWork::decode(&read(HOME_FILE));
     let (favs, choice) = trainplanner_core::home::widget_trip(&saved, &home_work, &read(WIDGET_TRIP_FILE));
-    let settings = Settings::decode(&read(SETTINGS_FILE));
+    let settings = Settings::decode(&std::fs::read_to_string(base.join(SETTINGS_FILE)).unwrap_or_default());
     let key = read(LIVE_KEY_FILE).trim().to_string();
     let (date, now) = local_now();
     let pinned = CurrentTrip::decode(&read(CURRENT_FILE)).filter(|c| !drop_ended_pin(dir, c, date, now) && c.is_current(date, now));
@@ -199,7 +206,7 @@ pub extern "system" fn Java_au_trainplanner_rust_Widgets_nativeView<'l>(
     };
     let rows = rows.clamp(1, trainplanner_core::widget::ROWS_BOARD as jint) as usize;
     let text = std::panic::catch_unwind(|| widget_text(Path::new(&dir), reverse != 0, rows))
-        .unwrap_or_else(|_| "MTP\u{1e}\u{1e}0\u{1e}\u{1e}0\u{1e}message\u{1e}Something went wrong working out the trains.".into());
+        .unwrap_or_else(|_| "ATP\u{1e}\u{1e}0\u{1e}\u{1e}0\u{1e}message\u{1e}Something went wrong working out the trains.".into());
     env.new_string(text).map(|s| s.into_raw()).unwrap_or(std::ptr::null_mut())
 }
 

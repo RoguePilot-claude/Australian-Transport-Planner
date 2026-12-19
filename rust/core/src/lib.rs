@@ -1,4 +1,4 @@
-//! Melbourne train planner core, in Rust.
+//! Australian Transport Planner (ATP) core, in Rust.
 //!
 //! Read the Transport Victoria GTFS zip (metro trains, trams and buses), build one day's
 //! timetable (platforms grouped into stations, Metro Tunnel trains that carry on as another

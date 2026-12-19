@@ -289,6 +289,21 @@ impl City {
         }
     }
 
+    /// Seconds between asking for train positions alone: while a train is tapped on the
+    /// map (`picked`), and while you ride. Sydney's positions are six feeds, and Auckland
+    /// Transport allows 35,000 calls a week and updates its feed every 30 s, so both ask
+    /// less often than Melbourne.
+    pub fn positions_every_secs(self, picked: bool) -> u64 {
+        match (self, picked) {
+            (City::Melbourne, true) => 3,
+            (City::Melbourne, false) => 20,
+            (City::Sydney, true) => 10,
+            (City::Sydney, false) => 30,
+            (City::Auckland, true) => 30,
+            (City::Auckland, false) => 60,
+        }
+    }
+
     /// Where the map starts, before anything is planned.
     pub fn centre(self) -> LatLon {
         match self {

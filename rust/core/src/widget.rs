@@ -230,7 +230,7 @@ pub fn widget_view(
     };
     let Some(fav) = favs.get(choice).or(favs.first()) else {
         return WidgetView::message(
-            "MTP".into(),
+            "ATP".into(),
             "Set home and work in the app's Settings, or save a trip, to see its next trains here.",
             false,
         );
@@ -238,7 +238,7 @@ pub fn widget_view(
     let (from, to) = if reverse { (&fav.to, &fav.from) } else { (&fav.from, &fav.to) };
     let title = format!("{from} → {to}");
     if !session.has_feed() {
-        return WidgetView::message(title, "Open MTP and download the timetable first.", true);
+        return WidgetView::message(title, "Open ATP and download the timetable first.", true);
     }
     session.set_live(date, live);
     // One row per departure, with its quickest way there; planning again from just after the
@@ -316,7 +316,7 @@ pub fn widget_view(
 pub fn pinned_view(session: &mut Session, trip: &CurrentTrip, today: Date, now: Seconds, live_state: LiveState) -> WidgetView {
     let title = format!("{} → {}", trip.from, trip.to);
     if !session.has_feed() {
-        return WidgetView::message(title, "Open MTP and download the timetable first.", false);
+        return WidgetView::message(title, "Open ATP and download the timetable first.", false);
     }
     // Seconds after midnight of the trip's day, for a trip from yesterday past midnight too.
     let now_on = match today.0 - trip.date.0 {

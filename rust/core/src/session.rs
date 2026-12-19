@@ -167,6 +167,14 @@ impl Default for Session {
 }
 
 impl Session {
+    /// The walking links written for the city (see [crate::city::City::links]).
+    pub fn set_links(&mut self, links: Vec<WalkingLink>) {
+        self.links = links;
+        self.built = None;
+        self.drop_live();
+        self.tuned = None;
+    }
+
     pub fn set_feed(&mut self, feed: Arc<Feed>) {
         self.shapes = Some(Arc::new(TrackShapes::new(&feed.shapes)));
         self.feed = Some(feed);
@@ -1528,5 +1536,81 @@ pub(crate) mod tests {
         assert!(names_change(label, "Change at Parliament"));
         assert!(!names_change(label, "Change at Caulfield"));
         assert!(!names_change(label, ""));
+    }
+}
+
+/// A whole network in one plain GTFS zip, as Auckland Transport publishes it: each route's
+/// route_type says what runs on it, and ferries are planned like the rest.
+#[cfg(test)]
+mod city_tests {
+    use super::*;
+    use crate::gtfs::{Mode, PartFile};
+    use std::io::Write;
+
+    fn zip_file(path: &std::path::Path, files: &[(&str, &str)]) {
+        let mut w = zip::ZipWriter::new(std::fs::File::create(path).unwrap());
+        for (name, text) in files {
+            w.start_file(*name, zip::write::SimpleFileOptions::default()).unwrap();
+            w.write_all(text.as_bytes()).unwrap();
+        }
+        w.finish().unwrap();
+    }
+
+    #[test]
+    fn a_mixed_network_plans_a_train_then_a_walk_then_a_ferry() {
+        let dir = std::env::temp_dir().join(format!("city-net-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("auckland.zip");
+        zip_file(
+            &path,
+            &[
+                (
+                    "stops.txt",
+                    "stop_id,stop_name,stop_lat,stop_lon,location_type,parent_station\n\
+                     NM,Newmarket Train Station,-36.8698,174.7781,0,\n\
+                     BM,Britomart Train Station,-36.8443,174.7676,0,\n\
+                     DT,Downtown Ferry Terminal Pier 1,-36.8426,174.7672,0,\n\
+                     DV,Devonport Wharf,-36.8333,174.7953,0,\n\
+                     B1,Queen Street 1,-36.8470,174.7660,0,\n",
+                ),
+                (
+                    "routes.txt",
+                    "route_id,route_short_name,route_long_name,route_type,route_color\n\
+                     WEST,WEST,Western Line,2,\n\
+                     DEV,DEV,Devonport Ferry,4,\n\
+                     70,70,Botany to Britomart,3,\n",
+                ),
+                ("trips.txt", "route_id,service_id,trip_id,trip_headsign\nWEST,S,t1,Britomart\nDEV,S,f1,Devonport\n70,S,b1,Botany\n"),
+                (
+                    "stop_times.txt",
+                    "trip_id,stop_id,arrival_time,departure_time,stop_sequence\n\
+                     t1,NM,08:00:00,08:00:00,1\nt1,BM,08:08:00,08:08:00,2\n\
+                     f1,DT,08:20:00,08:20:00,1\nf1,DV,08:32:00,08:32:00,2\n\
+                     b1,B1,09:00:00,09:00:00,1\nb1,BM,09:05:00,09:05:00,2\n",
+                ),
+                (
+                    "calendar.txt",
+                    "service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday,start_date,end_date\nS,1,1,1,1,1,1,1,20261201,20261231\n",
+                ),
+            ],
+        );
+        let feed = Feed::read_part_files(&[PartFile { mode: None, prefix: String::new(), path: path.clone() }], |_| {}).unwrap();
+        assert_eq!(feed.mode_counts(), (1, 0, 1, 1));
+        let ix = crate::stops::StopIndex::from_feed(&feed);
+        let kind = |id: &str| ix.get(ix.find_id(id).unwrap()).mode;
+        assert_eq!((kind("BM"), kind("DV"), kind("B1")), (Mode::Train, Mode::Ferry, Mode::Bus));
+        assert!(feed.lines(Mode::Ferry).is_empty(), "no shapes in this feed");
+
+        let mut s = Session::default();
+        s.set_links(crate::city::City::Auckland.links());
+        s.set_feed(Arc::new(feed));
+        let d = Date::from_ymd(2026, 12, 14);
+        let rows = s.plan(d, "Newmarket", "Devonport Wharf", 7 * 3600 + 55 * 60).unwrap();
+        assert_eq!(rows[0].arrive, "08:32", "{rows:?}");
+        let legs = &rows[0].legs;
+        assert_eq!(legs.last().unwrap().kind, "ferry", "{legs:?}");
+        assert!(legs.last().unwrap().title.contains("Ferry DEV"), "{legs:?}");
+        assert!(legs.iter().any(|l| l.kind == "walk"), "{legs:?}");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

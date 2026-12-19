@@ -1,4 +1,4 @@
-// Melbourne train planner, Rust + Slint. Five tabs: Trip (From/To with type-ahead and the
+// Australian Transport Planner (ATP), Rust + Slint. Five tabs: Trip (From/To with type-ahead and the
 // last few stations, leave or arrive date and time, comparison with each option's details
 // opening under its row), Map, Current (the pinned trip, stop by stop), Saved and Settings
 // (timetable, live key, planning choices, widget).
@@ -15,7 +15,7 @@ export struct StopRow {
 }
 
 export struct LegRow {
-    kind: string, // "ride" (train), "bus" (a replacement bus), "tram", "busroute" or "walk"
+    kind: string, // "ride" (train), "bus" (a replacement bus), "tram", "busroute", "ferry" or "walk"
     // The line ("Cranbourne", "Tram 19", "Replacement bus"; empty for a walk), its colour and
     // the colour of writing on it.
     line: string,
@@ -164,6 +164,7 @@ global Tone {
     out property <color> bus-fill: dark ? #ffb74d.with-alpha(0.16) : #e65100.with-alpha(0.10);
     out property <color> good: dark ? #81c784 : #2e7d32;
     out property <color> tram: dark ? #aed581 : #558b2f;
+    out property <color> ferry: dark ? #4dd0c8 : #00897b;
     out property <color> late: dark ? #ffb74d : #e65100;
     out property <color> warn: dark ? #ffb74d : #b45309;
     out property <color> bad: dark ? #ef9a9a : #c62828;
@@ -788,10 +789,13 @@ component JourneyMap inherits Rectangle {
     // Bus, tram and train routes' lines in light reds, greens and blues (see routelines.rs).
     in property <[MapLine]> routes;
     // Which kinds show, and the buttons at the map's left that switch them (0 trains, 1
-    // trams, 2 buses).
+    // trams, 2 buses, 3 ferries). Only the kinds the city's timetable has get a button.
     in property <bool> show-trains: true;
     in property <bool> show-trams: true;
     in property <bool> show-buses: true;
+    in property <bool> show-ferries: true;
+    in property <bool> has-trams: true;
+    in property <bool> has-ferries: false;
     callback toggle(int);
     in property <[MapLine]> lines;
     in property <[MapMarker]> markers;
@@ -921,11 +925,11 @@ component JourneyMap inherits Rectangle {
         border-width: 1px;
     }
     for d in root.dots: Rectangle {
-        property <length> r: d.picked ? 8px : d.mode == 0 ? 5.5px : d.mode == 1 ? 4.5px : 4px;
+        property <length> r: d.picked ? 8px : d.mode == 0 || d.mode == 3 ? 5.5px : d.mode == 1 ? 4.5px : 4px;
         x: d.x - r; y: d.y - r;
         width: 2 * r; height: 2 * r;
         border-radius: r;
-        background: d.mode == 0 ? #0072ce : d.mode == 1 ? #5e9c18 : #e67300;
+        background: d.mode == 0 ? #0072ce : d.mode == 1 ? #5e9c18 : d.mode == 3 ? #00897b : #e67300;
         border-color: d.picked ? #202124 : #ffffff;
         border-width: d.picked ? 3px : 1.5px;
     }
@@ -1070,8 +1074,9 @@ component JourneyMap inherits Rectangle {
         spacing: 6px;
         alignment: start;
         ModeToggle { text: "Trains"; tone: #0072ce; on: root.show-trains; clicked => { root.toggle(0); } }
-        ModeToggle { text: "Trams"; tone: #5e9c18; on: root.show-trams; clicked => { root.toggle(1); } }
+        if root.has-trams: ModeToggle { text: "Trams"; tone: #5e9c18; on: root.show-trams; clicked => { root.toggle(1); } }
         ModeToggle { text: "Buses"; tone: #e67300; on: root.show-buses; clicked => { root.toggle(2); } }
+        if root.has-ferries: ModeToggle { text: "Ferries"; tone: #00897b; on: root.show-ferries; clicked => { root.toggle(3); } }
     }
     VerticalLayout {
         x: root.width - 60px;
@@ -1198,6 +1203,7 @@ component LegBlock inherits VerticalLayout {
     callback toggled();
     property <color> tone: leg.kind == "bus" || leg.kind == "busroute" ? Tone.bus
         : leg.kind == "tram" ? Tone.tram
+        : leg.kind == "ferry" ? Tone.ferry
         : leg.kind == "walk" ? Look.ink.with-alpha(0.35)
         : Tone.train;
     spacing: 0px;
@@ -1250,6 +1256,7 @@ component LegBlock inherits VerticalLayout {
                 if leg.kind == "bus": HorizontalLayout { alignment: start; Pill { text: "REPLACEMENT BUS"; tone: Tone.bus; } }
                 if leg.kind == "tram": HorizontalLayout { alignment: start; Pill { text: "TRAM"; tone: Tone.tram; } }
                 if leg.kind == "busroute": HorizontalLayout { alignment: start; Pill { text: "BUS"; tone: Tone.bus; } }
+                if leg.kind == "ferry": HorizontalLayout { alignment: start; Pill { text: "FERRY"; tone: Tone.ferry; } }
                 Text {
                     text: leg.what;
                     wrap: word-wrap;
@@ -1471,7 +1478,7 @@ component AppUpdateNotice inherits Rectangle {
             Btn { text: "Not now"; clicked => { root.later(); } }
         }
         Text {
-            text: root.note != "" ? root.note : "It downloads here, then Android asks you to confirm the install (the first time, it asks to allow installs from MTP).";
+            text: root.note != "" ? root.note : "It downloads here, then Android asks you to confirm the install (the first time, it asks to allow installs from ATP).";
             font-size: 12px;
             wrap: word-wrap;
             color: root.note != "" ? Tone.warn : Look.ink.with-alpha(0.7);
@@ -1480,7 +1487,7 @@ component AppUpdateNotice inherits Rectangle {
 }
 
 export component AppWindow inherits Window {
-    title: "MTP";
+    title: "ATP";
     preferred-width: 420px;
     preferred-height: 860px;
     forward-focus: keys;
@@ -1544,6 +1551,10 @@ export component AppWindow inherits Window {
     in property <bool> map-show-trains: true;
     in property <bool> map-show-trams: true;
     in property <bool> map-show-buses: true;
+    in property <bool> map-show-ferries: true;
+    // Whether the city's timetable has trams and ferries, for the map's buttons.
+    in property <bool> map-has-trams: true;
+    in property <bool> map-has-ferries: false;
     callback map-toggle(int);
     in property <[MapMarker]> map-markers;
     in property <[LegendRow]> map-legend;
@@ -1647,7 +1658,16 @@ export component AppWindow inherits Window {
     in property <bool> live-key-set;
     in property <bool> live-busy;
     in-out property <bool> key-editing;
-    // Settings: the steps for finding a Transport Victoria API key, shown on a tap.
+    // Settings: the city, and its note (what switching does).
+    in property <[string]> city-choices;
+    in-out property <int> city-index;
+    in property <string> city-note;
+    // Who gives the city's API key ("Transport Victoria"), how to get one, and the
+    // timetable download's size note.
+    in property <string> key-agency: "Transport Victoria";
+    in property <string> key-steps: "Make a free account on Transport Victoria's open data portal, then My Account, Profile, API tokens.";
+    in property <string> download-note: "The download is about 300 MB, so use Wi-Fi. Updating by itself waits for Wi-Fi and a charged battery.";
+    // Settings: the steps for finding the city's API key, shown on a tap.
     in-out property <bool> key-help;
     in-out property <string> key-text;
     // Settings tab: what each planning setting is set to, in words.
@@ -1893,7 +1913,7 @@ export component AppWindow inherits Window {
                 padding-bottom: 12px;
                 spacing: 2px;
                 Text {
-                    text: "MTP";
+                    text: "ATP";
                     font-size: 11px;
                     font-weight: 700;
                     letter-spacing: Look.aurora ? 0.4px : 1.6px;
@@ -1998,7 +2018,7 @@ export component AppWindow inherits Window {
                 spacing: 14px;
                 alignment: start;
 
-                if Look.legacy: Text { text: "MTP"; font-size: 24px; font-weight: 600; color: Look.ink; }
+                if Look.legacy: Text { text: "ATP"; font-size: 24px; font-weight: 600; color: Look.ink; }
                 // The timetable itself is on the Settings tab; here only a warning when it's
                 // missing or out of date.
                 if root.timetable-warning != "": Rectangle {
@@ -2439,6 +2459,9 @@ export component AppWindow inherits Window {
                 show-trains: root.map-show-trains;
                 show-trams: root.map-show-trams;
                 show-buses: root.map-show-buses;
+                show-ferries: root.map-show-ferries;
+                has-trams: root.map-has-trams;
+                has-ferries: root.map-has-ferries;
                 toggle(i) => { root.map-toggle(i); }
                 markers: root.map-markers;
                 tiles: root.map-tiles;
@@ -2612,6 +2635,20 @@ export component AppWindow inherits Window {
                 if root.layout == 0 || root.layout == 2: Text { text: "Settings"; font-size: 24px; font-weight: 600; color: Look.ink; }
 
                 // How the app looks: colours and where the tabs go.
+                // The city to plan in. Each keeps its own timetable, trips and API key.
+                SettingChoice {
+                    title: "City";
+                    choices: root.city-choices;
+                    index <=> root.city-index;
+                    chosen(i) => { root.setting-choose(12, i); }
+                }
+                if root.city-note != "": Text {
+                    text: root.city-note;
+                    font-size: 12px;
+                    wrap: word-wrap;
+                    color: Look.ink.with-alpha(0.75);
+                }
+
                 SettingChoice {
                     title: "Look";
                     choices: ["Network Navy", "Departure Board", "Map First", "Aurora", "Tabs at the bottom", "One home screen", "Old look (tabs on top)", "Purple Train", "Rusty Robot"];
@@ -2681,7 +2718,7 @@ export component AppWindow inherits Window {
                         }
                         if root.error != "": Text { text: root.error; font-size: 12px; color: Tone.bad; wrap: word-wrap; }
                         Text {
-                            text: "The download is about 300 MB, so use Wi-Fi. Updating by itself waits for Wi-Fi and a charged battery.";
+                            text: root.download-note;
                             font-size: 12px;
                             wrap: word-wrap;
                             color: Look.ink.with-alpha(0.7);
@@ -2767,7 +2804,7 @@ export component AppWindow inherits Window {
                     chosen(i) => { root.setting-choose(9, i); }
                 }
 
-                // Live delays: needs the user's own Transport Victoria API key.
+                // Live delays: needs the user's own API key from the city's transport agency.
                 Card {
                     VerticalLayout {
                         padding: 12px;
@@ -2804,19 +2841,18 @@ export component AppWindow inherits Window {
                                 padding: 10px;
                                 spacing: 6px;
                                 Text { text: "The key is free and gives you live delays, cancellations and alerts."; wrap: word-wrap; font-size: 13px; color: Look.ink; }
-                                Text { text: "1. Make a free account on Transport Victoria's Open Data site and log in."; wrap: word-wrap; font-size: 13px; color: Look.ink; }
-                                Text { text: "2. Open My Account, then Profile, then API tokens, and copy your key."; wrap: word-wrap; font-size: 13px; color: Look.ink; }
-                                Text { text: "3. Come back here, tap Add API key and paste it. It's kept on this phone only."; wrap: word-wrap; font-size: 13px; color: Look.ink; }
+                                Text { text: "1. " + root.key-steps; wrap: word-wrap; font-size: 13px; color: Look.ink; }
+                                Text { text: "2. Come back here, tap Add API key and paste it. It's kept on this phone only."; wrap: word-wrap; font-size: 13px; color: Look.ink; }
                                 HorizontalLayout {
                                     alignment: start;
-                                    Btn { text: "Open the Open Data site"; clicked => { root.open-key-site(); } }
+                                    Btn { text: "Open " + root.key-agency + "'s site"; clicked => { root.open-key-site(); } }
                                 }
                             }
                         }
                         if root.key-editing: VerticalLayout {
                             spacing: 6px;
                             Text {
-                                text: "Paste the API key from your Transport Victoria Open Data account (My Account, Profile, API tokens). It is kept on this phone only.";
+                                text: "Paste the API key from your " + root.key-agency + " account. It is kept on this phone only.";
                                 wrap: word-wrap;
                                 font-size: 12px;
                                 color: Look.ink.with-alpha(0.8);

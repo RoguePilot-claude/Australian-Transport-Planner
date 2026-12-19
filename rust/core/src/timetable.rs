@@ -577,7 +577,7 @@ pub fn display_name(raw: &str) -> String {
             s = s.trim_end().to_string();
         }
     }
-    for suffix in [" railway station", " station"] {
+    for suffix in [" railway station", " train station", " station"] {
         if s.to_lowercase().ends_with(suffix) {
             s.truncate(s.len() - suffix.len());
             break;

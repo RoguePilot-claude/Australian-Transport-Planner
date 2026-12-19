@@ -1,9 +1,10 @@
-//! Getting a new timetable: from the Settings tab's buttons, and about weekly by itself from
-//! a background job (java/au/trainplanner/rust/TimetableJob.java) that Android runs on Wi-Fi.
+//! Getting a new timetable for the city in use: from the Settings tab's buttons, and about
+//! weekly by itself from a background job (java/au/trainplanner/rust/TimetableJob.java) that
+//! Android runs on Wi-Fi.
 //! Both save the timetable with a small note of when it was saved (timetable_info.txt), which
 //! the Trip tab and the widget use to warn when it's out of date.
 
-use super::{Progress, CACHE_FILE, GTFS_URL, SETTINGS_FILE};
+use super::{city, use_city, Progress, CACHE_FILE, LIVE_KEY_FILE, SETTINGS_FILE};
 use jni::objects::{JClass, JString};
 use jni::sys::jstring;
 use jni::JNIEnv;
@@ -11,7 +12,8 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use trainplanner_core::freshness::{self, TimetableInfo};
-use trainplanner_core::gtfs::Mode;
+use trainplanner_core::city::{City, Source};
+use trainplanner_core::gtfs::{Mode, PartFile};
 use trainplanner_core::settings::Settings;
 use trainplanner_core::Feed;
 
@@ -61,6 +63,7 @@ fn reading_message(mode: Mode) -> String {
         Mode::Train => "Reading the train timetable…",
         Mode::Tram => "Reading the tram timetable…",
         Mode::Bus => "Reading the bus timetable (the biggest part)…",
+        Mode::Ferry => "Reading the ferry timetable…",
     }
     .into()
 }
@@ -72,6 +75,8 @@ struct Counting<'a, R> {
     last: u64,
     total: Option<u64>,
     progress: &'a Progress,
+    /// What's coming down, for the progress line ("timetable", "the bus timetable").
+    what: String,
 }
 
 impl<R: Read> Read for Counting<'_, R> {
@@ -83,10 +88,10 @@ impl<R: Read> Read for Counting<'_, R> {
             let mb = self.done as f32 / 1_048_576.0;
             match self.total {
                 Some(t) => (self.progress)(
-                    format!("Downloading timetable… {mb:.0} of {:.0} MB", t as f32 / 1_048_576.0),
+                    format!("Downloading {}… {mb:.0} of {:.0} MB", self.what, t as f32 / 1_048_576.0),
                     self.done as f32 / t as f32,
                 ),
-                None => (self.progress)(format!("Downloading timetable… {mb:.0} MB"), -1.0),
+                None => (self.progress)(format!("Downloading {}… {mb:.0} MB", self.what), -1.0),
             }
         }
         Ok(n)
@@ -99,15 +104,25 @@ fn remove_parts(parts: &[(Mode, PathBuf)]) {
     }
 }
 
-/// Streams the download, keeping only the metro train, tram and bus parts (the 300 MB file
-/// is never written to the phone), reads them and saves the result as the timetable.
-pub fn download_and_save(dir: &Path, progress: &Progress) -> Result<Feed, String> {
+/// Downloads the city's timetable into its folder `dir` and saves it. `key` is the city's
+/// API key, which Sydney's download needs.
+pub fn download_and_save(dir: &Path, key: &str, progress: &Progress) -> Result<Feed, String> {
     let _writing = WRITING.try_lock().map_err(|_| "The timetable is already being updated. Try again in a few minutes.".to_string())?;
+    let c = city();
+    match c.source() {
+        Source::Victorian(url) => download_victorian(dir, url, progress),
+        Source::Parts(parts) => download_parts(dir, c, parts, key, progress),
+    }
+}
+
+/// Streams the Victorian download, keeping only the metro train, tram and bus parts (the
+/// 300 MB file is never written to the phone), reads them and saves the result.
+fn download_victorian(dir: &Path, url: &str, progress: &Progress) -> Result<Feed, String> {
     let parts_dir = dir.join("parts");
     std::fs::create_dir_all(&parts_dir).map_err(|e| e.to_string())?;
-    let resp = ureq::get(GTFS_URL).call().map_err(|e| format!("Download failed: {e}"))?;
+    let resp = ureq::get(url).call().map_err(|e| format!("Download failed: {e}"))?;
     let total: Option<u64> = resp.header("Content-Length").and_then(|v| v.parse().ok());
-    let reader = Counting { inner: resp.into_reader(), done: 0, last: 0, total, progress };
+    let reader = Counting { inner: resp.into_reader(), done: 0, last: 0, total, progress, what: "timetable".into() };
     let parts = Feed::extract_parts_from_stream(reader, &parts_dir)
         .map_err(|e| format!("Download failed: {e}. Check the connection and try again."))?;
     let result = if !parts.iter().any(|p| p.0 == Mode::Train) {
@@ -120,6 +135,88 @@ pub fn download_and_save(dir: &Path, progress: &Progress) -> Result<Feed, String
     };
     remove_parts(&parts);
     result
+}
+
+/// What a part is called in the progress line.
+fn part_words(mode: Option<Mode>) -> &'static str {
+    match mode {
+        None => "the timetable",
+        Some(Mode::Train) => "a train timetable",
+        Some(Mode::Tram) => "a light rail timetable",
+        Some(Mode::Bus) => "the bus timetable (the biggest part)",
+        Some(Mode::Ferry) => "the ferry timetable",
+    }
+}
+
+/// Downloads each part of the city's network to a file, then reads them all and saves the
+/// result. A part with a fixed mode other than trains may fail (a network that's gone, say)
+/// and is left out with a note in the log; the trains, or a whole-network part, must come.
+fn download_parts(dir: &Path, c: City, parts: &[trainplanner_core::city::Part], key: &str, progress: &Progress) -> Result<Feed, String> {
+    if c.timetable_needs_key() && key.trim().is_empty() {
+        return Err(format!(
+            "{}'s timetable needs your free {} API key. Add it under Live delays in Settings, then tap Update now.",
+            c.name(),
+            c.agency()
+        ));
+    }
+    let parts_dir = dir.join("parts");
+    std::fs::create_dir_all(&parts_dir).map_err(|e| e.to_string())?;
+    let agent = ureq::AgentBuilder::new().timeout_connect(std::time::Duration::from_secs(30)).build();
+    let mut files: Vec<PartFile> = Vec::new();
+    let mut failed: Option<String> = None;
+    for p in parts {
+        let path = parts_dir.join(format!("{}.zip", p.file));
+        let mut req = agent.get(p.url);
+        if c.timetable_needs_key() {
+            for (h, v) in c.live_headers(key) {
+                req = req.set(h, &v);
+            }
+        }
+        let got = req.call().map_err(|e| match e {
+            ureq::Error::Status(code @ (401 | 403), _) => {
+                format!("{} turned the API key down (HTTP {code}). Check it under Live delays in Settings.", c.agency())
+            }
+            e => format!("Download failed: {e}"),
+        });
+        let saved = got.and_then(|resp| {
+            let total: Option<u64> = resp.header("Content-Length").and_then(|v| v.parse().ok());
+            let mut reader =
+                Counting { inner: resp.into_reader(), done: 0, last: 0, total, progress, what: part_words(p.mode).to_string() };
+            let mut out = std::io::BufWriter::new(std::fs::File::create(&path).map_err(|e| e.to_string())?);
+            std::io::copy(&mut reader, &mut out).map_err(|e| format!("Download failed: {e}. Check the connection and try again."))?;
+            std::io::Write::flush(&mut out).map_err(|e| e.to_string())?;
+            Ok(())
+        });
+        match saved {
+            Ok(()) => files.push(PartFile { mode: p.mode, prefix: p.prefix.to_string(), path }),
+            Err(e) if p.mode.is_some_and(|m| m != Mode::Train) && !e.contains("API key") => {
+                log::warn!("timetable part {} left out: {e}", p.file);
+                let _ = std::fs::remove_file(&path);
+            }
+            Err(e) => {
+                failed = Some(e);
+                break;
+            }
+        }
+    }
+    let result = match failed {
+        Some(e) => Err(e),
+        None => Feed::read_part_files(&files, |m| progress(reading_part(m), -1.0)).map_err(|e| e.to_string()).and_then(|feed| {
+            progress("Saving timetable…".into(), -1.0);
+            save(dir, &feed).map(|_| feed)
+        }),
+    };
+    for f in &files {
+        let _ = std::fs::remove_file(&f.path);
+    }
+    result
+}
+
+fn reading_part(mode: Option<Mode>) -> String {
+    match mode {
+        Some(m) => reading_message(m),
+        None => "Reading the timetable…".into(),
+    }
 }
 
 /// Reads a full Victorian zip, or a plain GTFS zip, and saves it as the timetable.
@@ -142,15 +239,21 @@ pub fn import_and_save(zip: &Path, dir: &Path, progress: &Progress) -> Result<Fe
     Ok(feed)
 }
 
-/// What the background job does: download a new timetable when it's due and updates are
-/// on. "updated", "" when nothing was due, or "error: ..." to have Android try again later.
-pub fn update_if_due(dir: &Path) -> String {
-    let settings = Settings::decode(&std::fs::read_to_string(dir.join(SETTINGS_FILE)).unwrap_or_default());
-    if !settings.auto_update || !freshness::needs_update(read_info(dir).as_ref(), now_unix()) {
+/// What the background job does: download a new timetable for the city in use when it's
+/// due and updates are on. "updated", "" when nothing was due, or "error: ..." to have
+/// Android try again later. `base` is the app's own folder.
+pub fn update_if_due(base: &Path) -> String {
+    let settings = Settings::decode(&std::fs::read_to_string(base.join(SETTINGS_FILE)).unwrap_or_default());
+    let dir = use_city(base);
+    if !settings.auto_update || !freshness::needs_update(read_info(&dir).as_ref(), now_unix()) {
+        return String::new();
+    }
+    let key = std::fs::read_to_string(dir.join(LIVE_KEY_FILE)).unwrap_or_default();
+    if city().timetable_needs_key() && key.trim().is_empty() {
         return String::new();
     }
     let quiet: Progress = Box::new(|_, _| {});
-    match download_and_save(dir, &quiet) {
+    match download_and_save(&dir, &key, &quiet) {
         Ok(_) => "updated".into(),
         Err(e) => {
             log::warn!("timetable job: {e}");

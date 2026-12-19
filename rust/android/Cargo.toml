@@ -2,7 +2,7 @@
 name = "trainplanner-android"
 edition.workspace = true
 version.workspace = true
-description = "Melbourne train planner Android app, all Rust (Slint UI)"
+description = "Australian Transport Planner Android app, all Rust (Slint UI)"
 
 [lib]
 name = "trainplanner_android"
@@ -37,4 +37,4 @@ target_sdk_version = 35
 name = "android.permission.INTERNET"
 
 [package.metadata.android.application]
-label = "MTP"
+label = "ATP"

@@ -28,7 +28,7 @@
         android:hasCode="true"
         android:icon="@mipmap/ic_mtp_@DEFAULT_ICON@"
         android:roundIcon="@mipmap/ic_mtp_@DEFAULT_ICON@"
-        android:label="MTP">
+        android:label="ATP">
         <activity
             android:name="android.app.NativeActivity"
             android:configChanges="orientation|keyboardHidden|screenSize"
@@ -44,7 +44,7 @@
         <receiver
             android:name=".NextTrainWidget"
             android:exported="false"
-            android:label="Next train (MTP)">
+            android:label="Next train (ATP)">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
             </intent-filter>
@@ -56,7 +56,7 @@
         <receiver
             android:name=".TripWidget"
             android:exported="false"
-            android:label="Next trains (MTP)">
+            android:label="Next trains (ATP)">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
             </intent-filter>
@@ -68,7 +68,7 @@
         <receiver
             android:name=".BoardWidget"
             android:exported="false"
-            android:label="Departure board (MTP)">
+            android:label="Departure board (ATP)">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
             </intent-filter>

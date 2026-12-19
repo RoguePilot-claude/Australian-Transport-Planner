@@ -2,7 +2,8 @@
 
 ## Goal
 
-Plan Melbourne trips by train, tram and bus and compare where to change, side by side:
+Plan trips by train, tram, bus and ferry in Melbourne, Sydney or Auckland, and compare
+where to change, side by side:
 arrival time, waiting, walking and number of changes. Works offline once the timetable is
 saved. Knows the Metro Tunnel walking links.
 
@@ -27,6 +28,19 @@ rust/android/  The Android app: Slint UI and app logic in Rust (src/, ui/app.sli
 
 Keeping the core free of Android means it builds and tests on any PC, and the same code
 runs in the app, the widget and the background job.
+
+## Cities
+
+`core/src/city.rs` holds everything that differs between cities: the timetable source
+(Victoria's zip of numbered folders, or a list of plain GTFS parts each with an id prefix
+and a fixed mode, or one whole-network zip whose modes come from `route_type`), the live
+feeds with the prefixes their ids get (`live::read_feed_prefixed`), how the key is sent,
+the clock (`core/src/tz.rs`), the map's start, the place search area, and the walking
+links (Melbourne's only). A stop's kind on the map comes from what calls at it, so a
+whole-network zip needs no prefixes. The app keeps each city in its own folder
+(`City::dir`: Melbourne's is the app's own folder, as before) and the city in use in
+`city.txt`; widgets, notifications and the timetable job read it each time they run.
+Switching city writes `city.txt` and restarts the app (`Restart.java`).
 
 ## Data flow
 

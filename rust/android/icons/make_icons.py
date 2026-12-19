@@ -3,7 +3,7 @@
 
 Each icon has a folder here named by its id, holding two square layers of the same size,
 108 dp across (at least 432 px; 1080 px is plenty):
-  foreground.png  the picture and the MTP text, see-through around them; keep what matters
+  foreground.png  the picture and the ATP text, see-through around them; keep what matters
                   inside the middle 66 dp circle, since phones cut the icon to a circle,
                   squircle or rounded square of the middle 72 dp
   background.png  fills the whole square, no see-through

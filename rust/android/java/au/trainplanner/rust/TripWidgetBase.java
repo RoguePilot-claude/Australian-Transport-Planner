@@ -163,7 +163,7 @@ abstract class TripWidgetBase extends AppWidgetProvider {
             }
         }
         if (text == null) {
-            text = "MTP\u001e\u001e0\u001e\u001e0\u001emessage\u001eCouldn't work out the trains: " + Widgets.loadError();
+            text = "ATP\u001e\u001e0\u001e\u001e0\u001emessage\u001eCouldn't work out the trains: " + Widgets.loadError();
         }
         String[] parts = text.split("\u001e", -1);
 
@@ -179,7 +179,7 @@ abstract class TripWidgetBase extends AppWidgetProvider {
         views.setTextColor(R.id.widget_message, look.ink);
         views.setTextColor(R.id.widget_warning, look.late);
 
-        views.setTextViewText(R.id.widget_title, look.text(part(parts, 0, "MTP")));
+        views.setTextViewText(R.id.widget_title, look.text(part(parts, 0, "ATP")));
         views.setTextViewText(R.id.widget_footer, part(parts, 1, ""));
         views.setViewVisibility(R.id.widget_flip, part(parts, 2, "0").equals("1") ? View.VISIBLE : View.GONE);
         String warning = part(parts, 3, "");

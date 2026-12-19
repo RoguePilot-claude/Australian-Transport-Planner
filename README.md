@@ -1,7 +1,9 @@
-# Melbourne Train Planner
+# Australian Transport Planner (ATP)
 
-An Android app, written in Rust, that plans Melbourne trips by train, tram and bus and lets
-you choose where to change, comparing the options side by side. It knows the Metro Tunnel
+An Android app, written in Rust, that plans trips by train, tram (light rail), bus and ferry
+and lets you choose where to change, comparing the options side by side. It started as the
+Melbourne Train Planner (MTP) and now plans in **Melbourne, Sydney or Auckland**: pick the
+city in Settings (see [Cities](#cities)). In Melbourne it knows the Metro Tunnel
 walking links (State Library to Melbourne Central, Town Hall to Flinders Street, Arden to
 North Melbourne) and line switches such as Caulfield onto a Frankston train into the City
 Loop. Those walks are timed platform to platform from how far you walk and how deep the
@@ -12,7 +14,8 @@ other get a walk too, estimated from the distance plus two minutes for the platf
 the timetable gives none. Nothing is set up for one trip: set your own **Home and work** in
 Settings and any pair gets the same compared changes, walks, platforms, widget and alerts.
 
-Status (19 Dec 2026): test build 55 is the latest, from `main`, and the first that checks
+Status (19 Dec 2026): cities, ferries and the ATP name are new and Sydney and Auckland
+have not been run against their real feeds yet (see [Cities](#cities)). Earlier: test build 55, from `main`, and the first that checks
 GitHub for newer builds by itself. The core has 113 unit tests,
 the router matches a brute-force reference on 16,000 random trips (`routercheck`), and
 `planaudit` checks the app's plans on the real timetable for detours and repeated trips.
@@ -50,7 +53,8 @@ The **Android release** workflow (`.github/workflows/android-release.yml`) runs 
 builds the app for 64-bit ARM phones and publishes it as a GitHub release. Start it from the
 Actions tab with **Run workflow**, or push a tag such as `v0.2.0` (a tag with a dash, like
 `v0.2.0-test1`, makes a pre-release). On the phone, open the release page, download
-**TrainPlanner-Rust-arm64.apk** and open it. It installs as "MTP" (short for Melbourne Train Planner).
+**TrainPlanner-Rust-arm64.apk** and open it. It installs as "ATP" (short for Australian Transport Planner; builds before the cities came
+in were called MTP and update in place).
 
 **Run workflow** on `main` publishes a pre-release called "Test build N", tagged `build-N`
 (N is the workflow's run number), which is how every build so far has been released. Changes
@@ -62,7 +66,7 @@ repository's releases from GitHub's API (no sign-in) about once a day when it op
 higher `build-N` with an APK is out, the Trip tab (and the home screen in **One home
 screen**) shows "Test build N is out" with **Download**, which downloads the APK inside the
 app (with progress) and opens Android's installer, and **Not now**, which hides that
-build's notice. The first time, Android asks to allow installs from MTP ("Allow from this
+build's notice. The first time, Android asks to allow installs from ATP ("Allow from this
 source"); come back and tap **Install**. Android confirms every install itself.
 Settings > **App** says which build this is, has **Check now**, and **Look for new app
 builds** turns the daily check off. Offline, the check fails quietly and tries again next
@@ -73,6 +77,34 @@ Builds are signed with a test key kept in the repository secrets `ANDROID_KEYSTO
 (the PKCS12 keystore, base64) and `ANDROID_KEYSTORE_PASSWORD`, so each new build installs
 over the last. Without them a throwaway key is used, and you have to uninstall before
 installing the next build.
+
+## Cities
+
+Settings > **City** picks Melbourne (the default), Sydney or Auckland. Each city keeps its
+own timetable, saved trips, home and work, pinned trip and API key, so switching back finds
+everything as it was; the look, the other settings and the street map are shared. Switching
+starts the app again. Times are always the city's own (Auckland is two hours ahead of
+Melbourne and Sydney in summer), whatever zone the phone is in.
+
+| City | Timetable | Live delays | API key |
+|---|---|---|---|
+| Melbourne | Transport Victoria, one zip, no key | metro trains | Transport Victoria open data portal, for live info only |
+| Sydney | Transport for NSW, a download per part (trains, metro, three light rail lines, ferries, buses) | trains, metro, light rail, ferries (not buses: that feed is too big to fetch every two minutes) | Transport for NSW Open Data Hub, **needed for the timetable too** |
+| Auckland | Auckland Transport, one zip (trains, buses, ferries), no key | trains, buses, ferries | Auckland Transport developer portal, for live info only |
+
+For Sydney, add the key under **Live delays** in Settings first, then tap **Update now**.
+Each city's key is kept on the phone only, in that city's folder. Sources, sizes and limits
+are in `docs/DATA_SOURCES.md`; what differs between cities is all in
+`rust/core/src/city.rs`.
+
+Ferries are a fourth kind everywhere: in plans (a teal FERRY tag), on the map (their own
+button and teal lines, which show only when the city has ferries) and as boats for live
+positions. Melbourne's Queenscliff to Sorrento ferry is **not** in Transport Victoria's
+timetable, so it can't be planned yet; see `docs/DATA_SOURCES.md` for how it could be added.
+
+Not yet tried on real feeds: Sydney (this build machine can't reach Transport for NSW, and
+the timetable needs a key) and Auckland. The code is tested on small made-up timetables in
+both layouts.
 
 ## 2. The timetable
 
@@ -284,7 +316,7 @@ follow the real track; trams and buses are drawn stop to stop.
 
 ### Home-screen widget
 
-Long-press the home screen, tap **Widgets**, find **MTP** and drag one of its three
+Long-press the home screen, tap **Widgets**, find **ATP** and drag one of its three
 sizes onto the screen:
 
 - **Next train** (small, 2 × 1, stretches to 3 × 2): the next train's time, big, with how long
@@ -384,7 +416,7 @@ starts with). To add one:
 
 1. Make two square pictures, 108 dp across (1080 × 1080 px is plenty), and put them in
    `rust/android/icons/<id>/` (id in a–z, 0–9 and `_`):
-   - `foreground.png`: the picture and the MTP text, see-through around them. Phones show
+   - `foreground.png`: the picture and the ATP text, see-through around them. Phones show
      only the middle two thirds (72 dp) and cut it to a circle, squircle or rounded square,
      so keep everything that matters inside the middle 66 dp circle.
    - `background.png`: fills the whole square, nothing see-through.

@@ -10,14 +10,14 @@ import java.io.File;
 /**
  * Installs a newer build of the app that the Rust side downloaded into files/updates/
  * (src/appcheck.rs). Android shows its own screens: the first time, "Allow from this
- * source" for MTP, and every time, its install confirmation. Nothing installs without them.
+ * source" for ATP, and every time, its install confirmation. Nothing installs without them.
  */
 public final class AppInstaller {
     private AppInstaller() {}
 
     /**
      * "started" when Android's installer opened, "allow" when the phone first needs
-     * installs from MTP allowed (its settings page is opened), or "error: ...".
+     * installs from ATP allowed (its settings page is opened), or "error: ...".
      */
     public static String install(Context context, String path) {
         try {

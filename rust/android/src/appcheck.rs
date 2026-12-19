@@ -3,7 +3,7 @@
 //! a notice on the Trip tab (and layout 3's home screen) with "Download", which downloads
 //! the APK inside the app (with progress) into files/updates/ and hands it to Android's
 //! installer (java/.../AppInstaller.java), and "Not now", which hides that build's notice.
-//! Android asks once to allow installs from MTP, and confirms every install itself.
+//! Android asks once to allow installs from ATP, and confirms every install itself.
 //! Checking fails quietly when offline; only a check by hand says what went wrong.
 
 use super::{AppWindow, Shared};
@@ -118,7 +118,7 @@ pub fn check(ui: &AppWindow, dir: PathBuf, by_hand: bool) {
 
 /// Shows what was last found, checks if it's due, and wires the buttons.
 pub fn start(ui: &AppWindow, app: &Shared) {
-    let dir = app.lock().unwrap().data_dir.clone();
+    let dir = app.lock().unwrap().base_dir.clone();
     // Once a downloaded build is installed (or a newer one is out), its file goes.
     if !DOWNLOADING.load(Ordering::SeqCst) {
         tidy(&dir, load(&dir).newer(own()).map(|r| r.build));
@@ -158,7 +158,7 @@ fn install(ui: &AppWindow, dir: &Path, build: u32) {
     let path = apk_path(dir, build);
     let text = match super::widget::call_static_string_arg(INSTALLER, "install", &path.to_string_lossy()) {
         Ok(r) if r == "allow" => {
-            "Turn on \"Allow from this source\" for MTP, then come back and tap Install.".to_string()
+            "Turn on \"Allow from this source\" for ATP, then come back and tap Install.".to_string()
         }
         Ok(r) if r == "started" || r.is_empty() => String::new(),
         Ok(r) => format!("Couldn't open the installer ({}).", r.trim_start_matches("error: ")),

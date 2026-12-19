@@ -2,7 +2,7 @@
 name = "trainplanner-core"
 edition.workspace = true
 version.workspace = true
-description = "Melbourne train planner: GTFS reading, timetable building, Connection Scan routing"
+description = "Australian Transport Planner: GTFS reading, timetable building, Connection Scan routing"
 
 [dependencies]
 zip = { version = "2", default-features = false, features = ["deflate"] }

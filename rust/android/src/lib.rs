@@ -1,14 +1,19 @@
-//! Melbourne train planner for Android, all in Rust: the routing core plus a Slint UI.
+//! Australian Transport Planner (ATP) for Android, all in Rust: the routing core plus a
+//! Slint UI. It plans in one city at a time (Settings, City; see core/src/city.rs). Each
+//! city keeps its timetable, trips, home and work and API key in its own folder (Melbourne's
+//! in the app's own folder, as before there were cities); the look, the settings and the
+//! map tiles are shared. Switching city restarts the app.
 //!
-//! Timetable flow (update.rs): the official Transport Victoria zip (about 300 MB) is
-//! streamed and only its metro train, tram and bus parts are kept, read and saved as a
-//! cache that loads in a second or two on later starts. A background job fetches a new one
+//! Timetable flow (update.rs): for Melbourne the official Transport Victoria zip (about
+//! 300 MB) is streamed and only its metro train, tram and bus parts are kept; other cities
+//! download each part of their network on its own. Either way the result is read and saved
+//! as a cache that loads in a second or two on later starts. A background job fetches a new one
 //! about weekly on Wi-Fi; Settings has "Update now" and "Import zip", which takes the newest
 //! .zip in the app's external files folder (Android/data/au.trainplanner.rust/files). The
 //! Trip tab only shows a warning when the timetable is missing or out of date.
 //!
-//! Live delays come from Transport Victoria's GTFS Realtime feeds, which need the user's
-//! own free API key. They type it into the app; it's kept in the app's private storage
+//! Live delays come from the city's GTFS Realtime feeds, which need the user's own free API
+//! key (Sydney's timetable download needs it too). They type it into the app; it's kept in the app's private storage
 //! only, never in the code or the APK.
 
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
@@ -17,7 +22,8 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use trainplanner_core::favourites::{self, Favourite};
-use trainplanner_core::live::{read_feed, LiveTrain, LiveFeed, KEY_HEADERS, SERVICE_ALERTS_URL, TRIP_UPDATES_URL, VEHICLE_POSITIONS_URL};
+use trainplanner_core::city::City;
+use trainplanner_core::live::{read_feed_prefixed, LiveTrain, LiveFeed};
 use trainplanner_core::routelines::{LineMap, LineStyle};
 use trainplanner_core::gtfs::Mode;
 use trainplanner_core::map::{JourneyMap, LatLon, MapLegKind, MapStopRole, TrackShapes, View};
@@ -50,14 +56,14 @@ include!(concat!(env!("OUT_DIR"), "/app_icons.rs"));
 use location::{Fix, Permission};
 use tiles_store::TileStore;
 
-/// Where to make a free account for the live API key (Settings, How to find your API key).
-const KEY_SITE: &str = "https://opendata.transport.vic.gov.au";
-const GTFS_URL: &str = "https://opendata.transport.vic.gov.au/dataset/3f4e292e-7f8a-4ffe-831f-1953be0fe448/\
-resource/8af7737c-5c9e-4022-aa98-911aa04370a7/download/gtfs.zip";
+// Files in the city's own folder (see [City::dir]): the timetable, saved trips, home and
+// work, the pinned trip and the API key.
 const CACHE_FILE: &str = "feed.cache";
 const FAVOURITES_FILE: &str = "favourites.txt";
 const LAST_TRIP_FILE: &str = "last_trip.txt";
 const LIVE_KEY_FILE: &str = "live_key.txt";
+/// In the app's own folder, shared by every city, like the look, the app icon, location and
+/// the map tiles.
 const SETTINGS_FILE: &str = "settings.txt";
 /// The last few stations planned from or to, offered when a station box is tapped.
 const RECENT_FILE: &str = "recent_stations.txt";
@@ -87,8 +93,6 @@ const TRAINS_SHOWN: usize = 3;
 const LIVE_EVERY: Duration = Duration::from_secs(120);
 /// ...for this long after planning, to save data when the app is left open.
 const LIVE_FOR: Duration = Duration::from_secs(60 * 60);
-/// How often to ask for positions while a live train is tapped on the map.
-const PICKED_POSITIONS_SECS: u64 = 3;
 /// Live delays older than this aren't used to plan.
 const LIVE_PLAN_FOR: Duration = Duration::from_secs(10 * 60);
 
@@ -105,19 +109,31 @@ fn android_main(app: slint::android::AndroidApp) {
     }
 }
 
-/// Local date and time from the phone's time zone (bionic's localtime reads it).
+/// The city in use, as its place in [City::ALL]. Set from city.txt as the app, a widget,
+/// a notification or the timetable job starts (see [use_city]).
+static CITY: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+fn city() -> City {
+    City::ALL.get(CITY.load(std::sync::atomic::Ordering::Relaxed)).copied().unwrap_or_default()
+}
+
+/// Reads which city is in use from the app's own folder `base`, makes it the one the clock
+/// and the live feeds go by, and returns its folder.
+fn use_city(base: &Path) -> PathBuf {
+    let c = City::saved(base);
+    CITY.store(City::ALL.iter().position(|&x| x == c).unwrap_or(0), std::sync::atomic::Ordering::Relaxed);
+    City::saved_dir(base)
+}
+
+/// The date and time now in the city (whatever zone the phone is in), to the minute.
 fn local_now() -> (Day, i32) {
     local_at(unsafe { libc::time(std::ptr::null_mut()) })
 }
 
-/// The local day and seconds after midnight (to the minute) at unix time `t`.
+/// The city's day and seconds after midnight (to the minute) at unix time `t`.
 fn local_at(t: libc::time_t) -> (Day, i32) {
-    unsafe {
-        let mut tm: libc::tm = std::mem::zeroed();
-        libc::localtime_r(&t, &mut tm);
-        let date = Day::from_ymd(tm.tm_year + 1900, (tm.tm_mon + 1) as u32, tm.tm_mday as u32);
-        (date, tm.tm_hour * 3600 + tm.tm_min * 60)
-    }
+    let (date, secs) = city().zone().local(t as i64);
+    (date, secs - secs % 60)
 }
 
 struct App {
@@ -128,7 +144,10 @@ struct App {
     pin_generation: u64,
     /// And the home screen's next trains.
     home_generation: u64,
+    /// The city's folder: its timetable, trips, home and work, pinned trip and API key.
     data_dir: PathBuf,
+    /// The app's own folder: settings, the look, location and map tiles, shared by every city.
+    base_dir: PathBuf,
     external_dir: Option<PathBuf>,
     /// The leave-time box as it was after the last edit, to tell typing from deleting.
     time_text: String,
@@ -259,24 +278,27 @@ struct MapEntry {
     map: Option<JourneyMap>,
 }
 
-pub fn run(data_dir: PathBuf, external_dir: Option<PathBuf>) -> Result<(), slint::PlatformError> {
-    let _ = std::fs::create_dir_all(&data_dir);
+pub fn run(base_dir: PathBuf, external_dir: Option<PathBuf>) -> Result<(), slint::PlatformError> {
+    let _ = std::fs::create_dir_all(&base_dir);
     if let Some(d) = &external_dir {
         let _ = std::fs::create_dir_all(d);
     }
+    let data_dir = use_city(&base_dir);
     let ui = AppWindow::new()?;
     let (_, now) = local_now();
     ui.set_time_text(clock(now).into());
     ui.set_day_offset(0);
     let read = |name: &str| std::fs::read_to_string(data_dir.join(name)).unwrap_or_default();
+    let read_base = |name: &str| std::fs::read_to_string(base_dir.join(name)).unwrap_or_default();
     let favs = favourites::decode(&read(FAVOURITES_FILE));
     let live_key = read(LIVE_KEY_FILE).trim().to_string();
-    let settings = Settings::decode(&read(SETTINGS_FILE));
+    let settings = Settings::decode(&read_base(SETTINGS_FILE));
     let recent_stations = recent::decode(&read(RECENT_FILE));
     let current = CurrentTrip::decode(&read(CURRENT_FILE));
-    let location_note = read(LOCATION_FILE);
-    ui.set_look(trainplanner_core::look::look_from(&read(LOOK_FILE), &read(LAYOUT_FILE)) as i32);
-    ui.set_app_icon(app_icon_index(&read(APP_ICON_FILE)) as i32);
+    let location_note = read_base(LOCATION_FILE);
+    ui.set_look(trainplanner_core::look::look_from(&read_base(LOOK_FILE), &read_base(LAYOUT_FILE)) as i32);
+    ui.set_app_icon(app_icon_index(&read_base(APP_ICON_FILE)) as i32);
+    show_city(&ui, city());
     if ui.get_layout() == 3 {
         ui.set_tab(5);
     }
@@ -310,13 +332,14 @@ pub fn run(data_dir: PathBuf, external_dir: Option<PathBuf>) -> Result<(), slint
     ui.set_live_key_set(!live_key.is_empty());
     ui.set_live_status(
         if live_key.is_empty() {
-            "Off. Add a free Transport Victoria API key to see delays, cancellations and disruptions on today's trips."
+            format!("Off. Add a free {} API key to see delays, cancellations and disruptions on today's trips.", city().agency())
         } else {
-            "On. Live info shows on today's trips."
+            "On. Live info shows on today's trips.".into()
         }
         .into(),
     );
     let mut session = Session::default();
+    session.set_links(city().links());
     session.set_settings(settings);
     let app: Shared = Arc::new(Mutex::new(App {
         session,
@@ -324,11 +347,17 @@ pub fn run(data_dir: PathBuf, external_dir: Option<PathBuf>) -> Result<(), slint
         pin_generation: 0,
         home_generation: 0,
         data_dir,
+        base_dir,
         external_dir,
         time_text: clock(now),
         maps: Vec::new(),
         selected: 0,
-        view: View::new(0.0, 0.0),
+        view: {
+            // The city's middle, before anything is fitted.
+            let mut v = View::new(0.0, 0.0);
+            v.centre_on(city().centre(), 60.0);
+            v
+        },
         fit_pending: false,
         drawn: None,
         drawn_trains: Vec::new(),
@@ -393,7 +422,7 @@ pub fn run(data_dir: PathBuf, external_dir: Option<PathBuf>) -> Result<(), slint
     // Street map tiles are fetched in the background; each new one is drawn as it comes.
     {
         static REDRAW_DUE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-        let dir = app.lock().unwrap().data_dir.join("tiles");
+        let dir = app.lock().unwrap().base_dir.join("tiles");
         let weak = ui.as_weak();
         let a = app.clone();
         let store = TileStore::start(dir, move || {
@@ -470,11 +499,14 @@ fn wire_timetable(ui: &AppWindow, app: &Shared) {
     let a = app.clone();
     ui.on_download(move || {
         let ui = weak.unwrap();
-        let dir = a.lock().unwrap().data_dir.clone();
+        let (dir, key) = {
+            let g = a.lock().unwrap();
+            (g.data_dir.clone(), g.live_key.clone())
+        };
         ui.set_error("".into());
-        ui.set_busy("Downloading timetable (about 300 MB, use Wi-Fi)…".into());
+        ui.set_busy(format!("Downloading {}'s timetable ({}, use Wi-Fi)…", city().name(), city().download_size()).into());
         ui.set_progress(0.0);
-        spawn_load(&ui, &a, move |progress| update::download_and_save(&dir, progress), true);
+        spawn_load(&ui, &a, move |progress| update::download_and_save(&dir, &key, progress), true);
     });
 
     let weak = ui.as_weak();
@@ -924,7 +956,7 @@ fn wire_settings(ui: &AppWindow, app: &Shared) {
     ui.on_look_chosen(move |i| {
         let ui = weak.unwrap();
         let Some(name) = LOOKS.get(i as usize) else { return };
-        let _ = std::fs::write(a.lock().unwrap().data_dir.join(LOOK_FILE), name);
+        let _ = std::fs::write(a.lock().unwrap().base_dir.join(LOOK_FILE), name);
         ui.set_look(i);
         // The home-screen widgets take the look's colours too.
         widget::refresh();
@@ -936,13 +968,13 @@ fn wire_settings(ui: &AppWindow, app: &Shared) {
     let a = app.clone();
     ui.on_app_icon_chosen(move |i| {
         let Some(id) = APP_ICONS.get(i as usize) else { return };
-        let _ = std::fs::write(a.lock().unwrap().data_dir.join(APP_ICON_FILE), id);
+        let _ = std::fs::write(a.lock().unwrap().base_dir.join(APP_ICON_FILE), id);
         if let Err(e) = widget::call_static("au.trainplanner.rust.AppIcons", "apply", None) {
             log::warn!("app icon: {e}");
         }
     });
     ui.on_open_key_site(|| {
-        if let Err(e) = widget::open_url(KEY_SITE) {
+        if let Err(e) = widget::open_url(city().key_site()) {
             log::warn!("open key site: {e}");
         }
     });
@@ -993,6 +1025,11 @@ fn wire_settings(ui: &AppWindow, app: &Shared) {
     let a = app.clone();
     ui.on_setting_choose(move |which, index| {
         let ui = weak.unwrap();
+        if which == 12 {
+            let c = City::ALL.get(index.max(0) as usize).copied().unwrap_or_default();
+            switch_city(&ui, &a, c);
+            return;
+        }
         if which == 4 {
             // Which saved trip the home-screen widget shows.
             let dir = a.lock().unwrap().data_dir.clone();
@@ -1019,7 +1056,7 @@ fn wire_settings(ui: &AppWindow, app: &Shared) {
                 _ => s.auto_update = index == 0,
             }
             g.session.set_settings(s);
-            let _ = std::fs::write(g.data_dir.join(SETTINGS_FILE), s.encode());
+            let _ = std::fs::write(g.base_dir.join(SETTINGS_FILE), s.encode());
             (s, freshness::needs_update(g.timetable.as_ref(), update::now_unix()))
         };
         if which == 6 {
@@ -1030,7 +1067,7 @@ fn wire_settings(ui: &AppWindow, app: &Shared) {
         }
         show_settings(&ui, &s);
         if which == 10 && s.app_update_check {
-            appcheck::check(&ui, a.lock().unwrap().data_dir.clone(), false);
+            appcheck::check(&ui, a.lock().unwrap().base_dir.clone(), false);
         }
         if which == 7 || which == 11 {
             draw_map(&ui, &a);
@@ -1259,13 +1296,15 @@ fn wire_map_view(ui: &AppWindow, app: &Shared) {
             match which {
                 0 => s.map_trains = !s.map_trains,
                 1 => s.map_trams = !s.map_trams,
+                3 => s.map_ferries = !s.map_ferries,
                 _ => s.map_buses = !s.map_buses,
             }
             g.session.set_settings(s);
-            let _ = std::fs::write(g.data_dir.join(SETTINGS_FILE), s.encode());
+            let _ = std::fs::write(g.base_dir.join(SETTINGS_FILE), s.encode());
             ui.set_map_show_trains(s.map_trains);
             ui.set_map_show_trams(s.map_trams);
             ui.set_map_show_buses(s.map_buses);
+            ui.set_map_show_ferries(s.map_ferries);
         }
         draw_map(&ui, &a);
     });
@@ -1622,6 +1661,47 @@ fn pick(choices: &[i32], index: i32, current: i32) -> i32 {
 
 /// Puts the settings' choices and the chosen ones on the Settings tab, and the cut-off on
 /// the Trip tab.
+/// The city on the Settings tab, and what in Settings and on the Trip tab depends on it.
+fn show_city(ui: &AppWindow, c: City) {
+    ui.set_city_choices(strings(City::ALL.iter().map(|c| c.name().to_string()).collect()));
+    ui.set_city_index(City::ALL.iter().position(|&x| x == c).unwrap_or(0) as i32);
+    ui.set_city_note(
+        format!(
+            "Each city keeps its own timetable, trips, home and work and API key. {} comes from {}.",
+            c.name(),
+            c.agency()
+        )
+        .into(),
+    );
+    ui.set_key_agency(c.agency().into());
+    ui.set_key_steps(c.key_steps().into());
+    let key_note = if c.timetable_needs_key() { format!(" {} needs your API key (under Live delays) for this download too.", c.agency()) } else { String::new() };
+    ui.set_download_note(
+        format!("The download is {}, so use Wi-Fi. Updating by itself waits for Wi-Fi and a charged battery.{key_note}", c.download_size())
+            .into(),
+    );
+}
+
+/// Makes `c` the city in use and starts the app again on it, since nearly everything on
+/// screen (the timetable, saved trips, the map) belongs to the city.
+fn switch_city(ui: &AppWindow, app: &Shared, c: City) {
+    if c == city() {
+        return;
+    }
+    let base = app.lock().unwrap().base_dir.clone();
+    if let Err(e) = std::fs::write(base.join(trainplanner_core::city::CITY_FILE), c.id()) {
+        ui.set_city_note(format!("Couldn't switch city: {e}").into());
+        return;
+    }
+    let _ = std::fs::create_dir_all(c.dir(&base));
+    widget::refresh();
+    ui.set_city_note(format!("Switching to {}…", c.name()).into());
+    if let Err(e) = widget::call_static("au.trainplanner.rust.Restart", "now", None) {
+        log::warn!("restart: {e}");
+        ui.set_city_note(format!("{} is chosen. Close ATP and open it again to switch.", c.name()).into());
+    }
+}
+
 fn show_settings(ui: &AppWindow, s: &Settings) {
     ui.set_cutoff_choices(strings(CUTOFF_CHOICES.iter().map(|m| format!("{m} minutes slower than the fastest")).collect()));
     ui.set_change_choices(strings(EXTRA_CHANGE_CHOICES.iter().map(|&m| match m {
@@ -1648,6 +1728,7 @@ fn show_settings(ui: &AppWindow, s: &Settings) {
     ui.set_map_show_trains(s.map_trains);
     ui.set_map_show_trams(s.map_trams);
     ui.set_map_show_buses(s.map_buses);
+    ui.set_map_show_ferries(s.map_ferries);
     ui.set_way_back_index(WAY_BACK_CHOICES.iter().position(|&h| h == s.way_back_from).unwrap_or(0) as i32);
     ui.set_options_note(
         format!(
@@ -2227,7 +2308,7 @@ fn legend_rows(m: &JourneyMap) -> Vec<LegendRow> {
                     format!("Replacement bus: {} (orange, dashed)", line.strip_suffix(" replacement bus").unwrap_or(line)).into()
                 }
                 MapLegKind::Train => format!("{} train", l.line.as_deref().unwrap_or("")).into(),
-                MapLegKind::Tram | MapLegKind::RouteBus => l.line.clone().unwrap_or_default().into(),
+                MapLegKind::Tram | MapLegKind::RouteBus | MapLegKind::Ferry => l.line.clone().unwrap_or_default().into(),
             },
         })
         .collect()
@@ -2372,6 +2453,7 @@ fn draw_map(ui: &AppWindow, app: &Shared) {
         Mode::Train => settings.map_trains,
         Mode::Tram => settings.map_trams,
         Mode::Bus => settings.map_buses,
+        Mode::Ferry => settings.map_ferries,
     };
     // The faint grey railway stays under a journey. Otherwise the blue train lines take its
     // place, and the Trains button hides both (a timetable saved before train lines were
@@ -2513,6 +2595,7 @@ fn dot_rows(stops: Option<&StopIndex>, view: &View, picked: Option<u32>, on_line
         Mode::Train => 0,
         Mode::Tram => 1,
         Mode::Bus => 2,
+        Mode::Ferry => 3,
     };
     let mut rows: Vec<MapDot> = stops
         .on_screen(view, 20.0)
@@ -2560,7 +2643,7 @@ fn train_at(g: &App, x: f64, y: f64, reach: f64) -> Option<String> {
 }
 
 /// Live trains as shapes on the map (yours on top): a triangle for a train, a square for a
-/// tram and a pentagon for a bus, each pointing the way it's going.
+/// tram, a pentagon for a bus and a boat for a ferry, each pointing the way it's going.
 fn show_vehicles(ui: &AppWindow, g: &App, view: &View) {
     let now = g.motion_clock.elapsed().as_secs_f64();
     let rows: Vec<MapVehicle> = train_spots(g, now)
@@ -2592,9 +2675,11 @@ fn vehicle_path(mode: Mode, heading: Option<f64>, size: f64) -> String {
         Mode::Train => vec![vec![(0.0, -11.0), (7.5, 7.0), (0.0, 3.5), (-7.5, 7.0)]],
         Mode::Tram => vec![vec![(-6.5, -6.5), (6.5, -6.5), (6.5, 6.5), (-6.5, 6.5)]],
         Mode::Bus => vec![(0..5).map(|k| (-90.0 + 72.0 * k as f64).to_radians()).map(|a| (7.5 * a.cos(), 7.5 * a.sin())).collect()],
+        // A boat: pointed bow, square stern.
+        Mode::Ferry => vec![vec![(0.0, -10.0), (6.0, -3.0), (6.0, 8.0), (-6.0, 8.0), (-6.0, -3.0)]],
     };
     // The square and the pentagon get a small arrowhead in front.
-    if mode != Mode::Train && heading.is_some() {
+    if matches!(mode, Mode::Tram | Mode::Bus) && heading.is_some() {
         let base = if mode == Mode::Tram { -8.0 } else { -9.0 };
         shapes.push(vec![(-4.5, base), (0.0, base - 5.5), (4.5, base)]);
     }
@@ -2728,7 +2813,7 @@ fn render(
         let color = slint::Color::from_argb_encoded(leg.color);
         let (path, width) = match leg.kind {
             MapLegKind::Train => (view.path_within(&leg.points, margin, 1.0), 6.0),
-            MapLegKind::Tram | MapLegKind::RouteBus => (view.path_within(&leg.points, margin, 1.0), 5.0),
+            MapLegKind::Tram | MapLegKind::RouteBus | MapLegKind::Ferry => (view.path_within(&leg.points, margin, 1.0), 5.0),
             MapLegKind::Bus | MapLegKind::Walk => (view.dashed_path(&leg.points, 7.0, 6.0), 5.0),
         };
         lines.push(MapLine { path: path.into(), color, width });
@@ -3103,7 +3188,7 @@ fn search_places(ui: &AppWindow, app: &Shared, query: String) {
     std::thread::spawn(move || {
         std::thread::sleep(wait);
         let result = (|| -> Result<Vec<Place>, String> {
-            let resp = ureq::get(&places::search_url(&query))
+            let resp = ureq::get(&city().place_search_url(&query))
                 .set("User-Agent", tiles::USER_AGENT)
                 .timeout(Duration::from_secs(15))
                 .call()
@@ -3286,7 +3371,7 @@ fn save_location(g: &App) {
     if g.loc_later {
         words.push("later");
     }
-    let _ = std::fs::write(g.data_dir.join(LOCATION_FILE), words.join(" "));
+    let _ = std::fs::write(g.base_dir.join(LOCATION_FILE), words.join(" "));
 }
 
 /// The blue circle of how far off your position may be, under the "You" dot.
@@ -3307,7 +3392,7 @@ fn set_me(ui: &AppWindow, me: Option<(LatLon, f64)>, view: &View) {
 /// Opens the Current tab when OpenPinned.java left word that the widget or a notification
 /// about the pinned trip was tapped.
 fn open_pinned_if_asked(ui: &AppWindow, app: &Shared) {
-    let flag = app.lock().unwrap().data_dir.join(OPEN_PINNED_FILE);
+    let flag = app.lock().unwrap().base_dir.join(OPEN_PINNED_FILE);
     if std::fs::remove_file(&flag).is_err() {
         return;
     }
@@ -3336,7 +3421,7 @@ fn location_tick(ui: &AppWindow, app: &Shared) {
     // often as the feed allows while one is tapped. The feed takes 24 calls a minute for
     // metro trains, shared with delays and alerts, so every 3 s leaves room for those.
     let fast = g.picked_train.is_some() && g.positions_slow_until.is_none_or(|t| Instant::now() >= t);
-    let every = Duration::from_secs(if fast { PICKED_POSITIONS_SECS } else { 20 });
+    let every = Duration::from_secs(city().positions_every_secs(fast));
     let positions_due = !g.live_key.is_empty()
         && !g.live_busy
         && !g.positions_busy
@@ -3718,17 +3803,29 @@ fn fetch_live(ui: &AppWindow, app: &Shared) {
 
 /// Only the train positions: for the map while you ride, more often than the rest.
 fn download_positions(key: &str) -> Result<Vec<trainplanner_core::live::Vehicle>, String> {
+    let c = city();
     let mut feed = LiveFeed::default();
-    let bytes = live_get(key, VEHICLE_POSITIONS_URL)?;
-    read_feed(&bytes, &mut feed)?;
-    Ok(feed.vehicles)
+    let mut first_error = None;
+    for (k, f) in c.positions().iter().enumerate() {
+        if k > 0 {
+            std::thread::sleep(Duration::from_millis(c.live_gap_ms()));
+        }
+        if let Err(e) = live_get(key, f.url).and_then(|b| read_feed_prefixed(&b, &mut feed, f.prefixes)) {
+            log::warn!("positions {}: {e}", f.url);
+            first_error.get_or_insert(e);
+        }
+    }
+    match first_error {
+        Some(e) if feed.vehicles.is_empty() => Err(e),
+        _ => Ok(feed.vehicles),
+    }
 }
 
 fn live_get(key: &str, url: &str) -> Result<Vec<u8>, String> {
     let agent = ureq::AgentBuilder::new().timeout(Duration::from_secs(15)).build();
     let mut req = agent.get(url);
-    for h in KEY_HEADERS {
-        req = req.set(h, key);
+    for (h, v) in city().live_headers(key) {
+        req = req.set(h, &v);
     }
     let resp = req.call().map_err(|e| match e {
         ureq::Error::Status(c @ (401 | 403), _) => {
@@ -3743,14 +3840,33 @@ fn live_get(key: &str, url: &str) -> Result<Vec<u8>, String> {
     Ok(bytes)
 }
 
+/// Delays, cancellations and alerts from the city's live feeds, and where its trains are.
+/// The first trip updates feed (the main trains) must load; another part's feed that fails
+/// is left out, unless it turned the key down.
 fn download_live(key: &str) -> Result<LiveFeed, String> {
+    let c = city();
     let mut feed = LiveFeed { fetched_at: update::now_unix(), ..Default::default() };
-    for url in [TRIP_UPDATES_URL, SERVICE_ALERTS_URL] {
-        read_feed(&live_get(key, url)?, &mut feed).map_err(|e| format!("Couldn't read the live feed: {e}"))?;
+    let needed = c.trip_updates().first().map(|f| f.url);
+    let mut asked = 0;
+    for f in c.trip_updates().iter().chain(c.alerts()) {
+        if asked > 0 {
+            std::thread::sleep(Duration::from_millis(c.live_gap_ms()));
+        }
+        asked += 1;
+        let got = live_get(key, f.url)
+            .and_then(|b| read_feed_prefixed(&b, &mut feed, f.prefixes).map_err(|e| format!("Couldn't read the live feed: {e}")));
+        match got {
+            Ok(()) => {}
+            Err(e) if Some(f.url) == needed || e.contains("API key") => return Err(e),
+            Err(e) => log::warn!("live {}: {e}", f.url),
+        }
     }
-    // Train positions are only for the map, so delays still show if this one fails.
-    if let Err(e) = live_get(key, VEHICLE_POSITIONS_URL).and_then(|b| read_feed(&b, &mut feed)) {
-        log::warn!("train positions: {e}");
+    // Train positions are only for the map, so delays still show if these fail.
+    for f in c.positions() {
+        std::thread::sleep(Duration::from_millis(c.live_gap_ms()));
+        if let Err(e) = live_get(key, f.url).and_then(|b| read_feed_prefixed(&b, &mut feed, f.prefixes)) {
+            log::warn!("positions {}: {e}", f.url);
+        }
     }
     Ok(feed)
 }
@@ -3878,7 +3994,8 @@ fn spawn_load(
             let info = update::info_for(&dir, f);
             let stamp = cache_stamp(&dir);
             let stops = Arc::new(StopIndex::from_feed(f));
-            let route_maps = Arc::new([Mode::Bus, Mode::Tram, Mode::Train].into_iter().map(|m| LineMap::from_feed(f, m)).collect::<Vec<_>>());
+            let route_maps =
+                Arc::new([Mode::Bus, Mode::Ferry, Mode::Tram, Mode::Train].into_iter().map(|m| LineMap::from_feed(f, m)).collect::<Vec<_>>());
             (session, warnings, info, stamp, stops, route_maps)
         });
         let (warnings, due) = {
@@ -3913,7 +4030,10 @@ fn spawn_load(
             match feed {
                 Ok(f) => {
                     // A timetable saved before bus lines were kept has none until it's updated.
-                    let old = [Mode::Train, Mode::Tram, Mode::Bus].into_iter().any(|m| f.lines(m).is_empty() && f.routes.iter().any(|r| r.mode == m));
+                    let old = Mode::ALL.into_iter().any(|m| f.lines(m).is_empty() && f.routes.iter().any(|r| r.mode == m));
+                    // The map's buttons for the kinds this timetable has.
+                    ui.set_map_has_trams(f.routes.iter().any(|r| r.mode == Mode::Tram));
+                    ui.set_map_has_ferries(f.routes.iter().any(|r| r.mode == Mode::Ferry));
                     ui.set_line_style_note(if old { "Tap Update now under Timetable once to get all the route lines.".into() } else { "".into() });
                     if fresh {
                         widget::refresh();
@@ -3977,8 +4097,13 @@ fn show_timetable(ui: &AppWindow, app: &Shared) {
     ui.set_timetable_note(freshness::warning(info.as_ref(), today, now, "below").unwrap_or_default().into());
     ui.set_feed_summary(
         match &info {
-            Some(i) => freshness::describe(i, today.add_days(-((now - i.saved).max(0) / 86_400) as i32)),
-            None => "No timetable yet.".to_string(),
+            Some(i) => format!(
+                "{} timetable from {}. {}",
+                city().name(),
+                city().agency(),
+                freshness::describe(i, today.add_days(-((now - i.saved).max(0) / 86_400) as i32))
+            ),
+            None => format!("No {} timetable yet. Tap Update now to download it from {}.", city().name(), city().agency()),
         }
         .into(),
     );
