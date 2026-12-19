@@ -66,6 +66,33 @@ pub struct LiveFeed {
     pub cancelled: HashSet<String>,
     pub alerts: Vec<LiveAlert>,
     pub vehicles: Vec<Vehicle>,
+    /// How full each trip is, where the feed says: Sydney Trains predicts it for each
+    /// carriage at each stop (trip updates), others give the whole train (vehicle positions).
+    pub crowding: HashMap<String, Crowding>,
+}
+
+/// How full a trip is, as GTFS Realtime's OccupancyStatus numbers (0 empty, 1 many seats,
+/// 2 few seats, 3 standing room, 4 crushed, 5 full, 6 not taking passengers).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Crowding {
+    /// Each carriage, front first, as the train leaves each stop (by GTFS stop id).
+    pub by_stop: HashMap<String, Vec<u8>>,
+    /// Each carriage now, front first, from the train's position.
+    pub cars: Vec<u8>,
+    /// The whole train now.
+    pub train: Option<u8>,
+}
+
+/// Words for an OccupancyStatus number, None for "no data".
+pub fn crowding_words(level: u8) -> Option<&'static str> {
+    match level {
+        0 | 1 => Some("Plenty of seats"),
+        2 => Some("Few seats left"),
+        3 => Some("Standing room only"),
+        4 | 5 => Some("Very full"),
+        6 => Some("Not taking passengers"),
+        _ => None,
+    }
 }
 
 /// Where a train is now, from the Vehicle Positions feed.
@@ -81,6 +108,10 @@ pub struct Vehicle {
     pub label: String,
     /// When the position was taken (epoch seconds), 0 if not given.
     pub timestamp: u64,
+    /// How full the whole train is (OccupancyStatus), if given.
+    pub occupancy: Option<u8>,
+    /// How full each carriage is, front first (TfNSW's consist extension), if given.
+    pub cars: Vec<u8>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
@@ -96,6 +127,11 @@ pub enum LiveLevel {
 pub struct LegLive {
     pub note: String,
     pub level: LiveLevel,
+    /// How full each carriage is as it leaves the stop you board at, front first; empty
+    /// when the feed doesn't say per carriage.
+    pub cars: Vec<u8>,
+    /// How full the whole train is, when that's all the feed says.
+    pub full: Option<u8>,
     /// How far the leg's departure is from the timetable, in whole minutes (+3 late, -1
     /// early, 0 on time); None when the feed says nothing about it or it's cancelled.
     pub offset: Option<i32>,
@@ -123,7 +159,7 @@ fn minutes(seconds: i32) -> i32 {
 }
 
 fn leg(note: &str, level: LiveLevel) -> LegLive {
-    LegLive { note: note.to_string(), level, offset: None }
+    LegLive { note: note.to_string(), level, offset: None, cars: Vec::new(), full: None }
 }
 
 /// A delay in seconds as whole minutes against the timetable, keeping its sign.
@@ -250,6 +286,11 @@ pub fn journey_live(j: &Journey, tt: &Timetable, feed: &LiveFeed, times_are_live
                 };
                 if !is_cancelled {
                     news.offset = dep.map(|d| if d.abs() < 60 { 0 } else { offset(d) });
+                    if let Some(c) = ids.iter().find_map(|id| feed.crowding.get(*id)) {
+                        let at = c.by_stop.iter().find(|(stop, _)| tt.stop_station.get(*stop) == Some(&from)).map(|(_, cars)| cars.clone());
+                        news.cars = at.unwrap_or_else(|| c.cars.clone());
+                        news.full = c.train.filter(|_| news.cars.is_empty());
+                    }
                 }
                 legs.push(news);
                 known |= is_cancelled || dep.is_some();
@@ -505,6 +546,7 @@ fn trip_update(b: &[u8], feed: &mut LiveFeed) -> Result<(), String> {
             }
             (2, Field::Bytes(u)) => {
                 let (mut stop, mut d, mut skipped) = (String::new(), None, false);
+                let mut cars: Vec<(u64, u8)> = Vec::new();
                 let mut ur = Reader::new(u);
                 while let Some((f, v)) = ur.next()? {
                     match (f, v) {
@@ -519,8 +561,14 @@ fn trip_update(b: &[u8], feed: &mut LiveFeed) -> Result<(), String> {
                         }
                         (4, Field::Bytes(x)) => stop = text(x),
                         (5, Field::Varint(1)) => skipped = true,
+                        // TfNSW's predicted occupancy for each carriage (an extension).
+                        (1000..=1999, Field::Bytes(c)) => cars.extend(carriage(c)?),
                         _ => {}
                     }
+                }
+                if !cars.is_empty() && !stop.is_empty() && !trip_id.is_empty() {
+                    cars.sort();
+                    feed.crowding.entry(trip_id.clone()).or_default().by_stop.insert(stop.clone(), cars.into_iter().map(|c| c.1).collect());
                 }
                 if let (Some(d), false) = (d, skipped) {
                     delay.next.get_or_insert(d);
@@ -587,10 +635,25 @@ fn alert(b: &[u8]) -> Result<LiveAlert, String> {
     Ok(a)
 }
 
+/// One carriage (TfNSW's CarriageDescriptor): its place from the front and how full it is.
+fn carriage(b: &[u8]) -> Result<Option<(u64, u8)>, String> {
+    let (mut pos, mut occ) = (None, None);
+    let mut r = Reader::new(b);
+    while let Some((f, v)) = r.next()? {
+        match (f, v) {
+            (2, Field::Varint(p)) => pos = Some(p),
+            (3, Field::Varint(o)) => occ = Some(o.min(255) as u8),
+            _ => {}
+        }
+    }
+    Ok(pos.zip(occ))
+}
+
 /// VehiclePosition: the trip, where the train is, and its label. None without a position.
 fn vehicle(b: &[u8]) -> Result<Option<Vehicle>, String> {
     let mut v = Vehicle::default();
     let (mut lat, mut lon) = (None, None);
+    let mut cars: Vec<(u64, u8)> = Vec::new();
     let mut r = Reader::new(b);
     while let Some((f, x)) = r.next()? {
         match (f, x) {
@@ -619,6 +682,12 @@ fn vehicle(b: &[u8]) -> Result<Option<Vehicle>, String> {
                 }
             }
             (5, Field::Varint(t)) => v.timestamp = t,
+            (9, Field::Varint(o)) => v.occupancy = Some(o.min(255) as u8),
+            (1000..=1999, Field::Bytes(c)) => {
+                if let Some(c) = carriage(c)? {
+                    cars.push(c);
+                }
+            }
             (8, Field::Bytes(desc)) => {
                 let mut dr = Reader::new(desc);
                 while let Some((df, dx)) = dr.next()? {
@@ -632,6 +701,8 @@ fn vehicle(b: &[u8]) -> Result<Option<Vehicle>, String> {
             _ => {}
         }
     }
+    cars.sort();
+    v.cars = cars.into_iter().map(|c| c.1).collect();
     match (lat, lon) {
         (Some(a), Some(o)) if a != 0.0 || o != 0.0 => {
             v.lat = a;
@@ -653,6 +724,11 @@ pub fn read_feed(bytes: &[u8], feed: &mut LiveFeed) -> Result<(), String> {
                 (3, Field::Bytes(tu)) => trip_update(tu, feed)?,
                 (4, Field::Bytes(vp)) => {
                     if let Some(v) = vehicle(vp)? {
+                        if !v.trip_id.is_empty() && (v.occupancy.is_some_and(|o| o < 7) || !v.cars.is_empty()) {
+                            let c = feed.crowding.entry(v.trip_id.clone()).or_default();
+                            c.train = v.occupancy.filter(|&o| o < 7);
+                            c.cars = v.cars.clone();
+                        }
                         feed.vehicles.push(v);
                     }
                 }
@@ -687,6 +763,12 @@ pub fn read_feed_prefixed(bytes: &[u8], feed: &mut LiveFeed, prefixes: &[&str]) 
     }
     for trip in part.cancelled {
         feed.cancelled.extend(all(&trip));
+    }
+    for (trip, c) in part.crowding {
+        let by_stop: HashMap<String, Vec<u8>> = c.by_stop.iter().flat_map(|(s, v)| all(s).into_iter().map(move |s| (s, v.clone()))).collect();
+        for t in all(&trip) {
+            feed.crowding.insert(t, Crowding { by_stop: by_stop.clone(), ..c.clone() });
+        }
     }
     for a in part.alerts {
         feed.alerts.push(LiveAlert {
@@ -996,6 +1078,40 @@ pub(crate) mod tests {
         let mut plain = LiveFeed::default();
         read_feed_prefixed(&bytes, &mut plain, &[""]).unwrap();
         assert!(plain.delays.contains_key("T9"));
+    }
+
+    #[test]
+    fn reads_how_full_each_carriage_and_each_train_is() {
+        let f32f = |field: u64, v: f32| {
+            let mut o = Vec::new();
+            varint((field << 3) | 5, &mut o);
+            o.extend_from_slice(&v.to_bits().to_le_bytes());
+            o
+        };
+        let car = |pos: i64, occ: i64| cat(&[int(2, pos), int(3, occ)]);
+        // Sydney Trains: a trip update predicting each carriage at Flinders Street (sent out
+        // of order), and a stop with no carriages.
+        let stu = msg(2, &cat(&[s(4, "FSS-P5"), msg(1007, &car(2, 3)), msg(1007, &car(1, 1)), msg(1007, &car(3, 5))]));
+        let tu = msg(3, &cat(&[msg(1, &s(1, "ufd1")), stu, msg(2, &s(4, "UFD"))]));
+        // Melbourne: a train's position saying how full it is.
+        let vp = msg(4, &cat(&[msg(1, &s(1, "cbe1")), msg(2, &cat(&[f32f(1, -37.9), f32f(2, 145.1)])), int(9, 2)]));
+        let body = cat(&[msg(2, &cat(&[s(1, "e1"), tu])), msg(2, &cat(&[s(1, "e2"), vp]))]);
+        let mut f = LiveFeed::default();
+        read_feed(&body, &mut f).unwrap();
+        assert_eq!(f.crowding["ufd1"].by_stop["FSS-P5"], vec![1, 3, 5]);
+        assert_eq!(f.crowding["cbe1"].train, Some(2));
+        // On the trip: the Upfield train's carriages as it leaves Flinders Street, the
+        // Cranbourne train as a whole.
+        let (tt, j) = network(false);
+        let l = journey_live(&j, &tt, &f, false, true);
+        assert_eq!((l.legs[0].cars.clone(), l.legs[0].full), (vec![], Some(2)));
+        assert_eq!((l.legs[2].cars.clone(), l.legs[2].full), (vec![1, 3, 5], None));
+        assert_eq!(crowding_words(2), Some("Few seats left"));
+        assert_eq!(crowding_words(7), None);
+        // A prefixed part keeps them, under its prefix.
+        let mut g = LiveFeed::default();
+        read_feed_prefixed(&body, &mut g, &["sy:"]).unwrap();
+        assert_eq!(g.crowding["sy:ufd1"].by_stop["sy:FSS-P5"], vec![1, 3, 5]);
     }
 
     #[test]

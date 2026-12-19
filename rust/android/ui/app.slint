@@ -29,6 +29,12 @@ export struct LegRow {
     // The departure against the timetable, as some apps print it beside the time: "+3", "-1",
     // "+0" (on time); empty when the live feed says nothing.
     offset: string,
+    // How full it is as it leaves, from the live feed: each carriage front first (Sydney
+    // Trains), as GTFS Realtime's occupancy numbers (0 empty ... 5 full, 6 not taking
+    // passengers), or the whole train in `full` (-1: not known); `crowd` in words.
+    cars: [int],
+    full: int,
+    crowd: string,
     platform: string, // the platform this train leaves from, or empty
     mins: int, // how long the leg takes, for the bar of coloured legs
     // For the trip timeline: "Cranbourne train to Sunbury" or "Walk 4 min to Town Hall",
@@ -68,6 +74,8 @@ export struct OptionRow {
     live-summary: string,
     live-level: int,
     offset: string, // the first train's `offset` (see LegRow)
+    crowd: string, // the first train's `crowd` (see LegRow), such as "8 carriages, few seats left"
+
     alerts: [AlertRow],
     legs: [LegRow],
     pinned: bool, // this is the trip pinned on the Current tab
@@ -701,6 +709,7 @@ component JourneyRow inherits VerticalLayout {
             property <string> status: (root.r.live-level == 3 ? "Disruption" : root.r.live-level == 2 ? "Running late" : root.r.live-level == 1 ? "On time" : "Timetable")
                 + (root.r.alerts.length > 0 && root.r.live-level < 3 ? " · alerts" : "")
                 + (root.r.platform != "" ? " · Plat " + root.r.platform : "")
+                + (root.r.crowd != "" ? " · " + root.r.crowd : "")
                 + (root.r.label != "" ? " · " + root.r.label : "")
                 + (root.r.wait != "0" && root.r.wait != "" ? " · wait " + root.r.wait : "");
             text: Look.caps ? self.status.to-uppercase() : self.status;
@@ -1416,6 +1425,19 @@ component LegBlock inherits VerticalLayout {
                 }
                 if leg.note != "": Text { text: leg.note; wrap: word-wrap; font-size: 12px; color: Look.accent; }
                 if leg.live != "": Text { text: leg.live; wrap: word-wrap; font-size: 12px; font-weight: 600; color: Tone.level(leg.live-level); }
+                // How full it is: a box for each carriage, front first, as Sydney's apps
+                // draw them, or the whole train in words.
+                if leg.cars.length > 0: HorizontalLayout {
+                    alignment: start;
+                    spacing: 3px;
+                    for c in leg.cars: Rectangle {
+                        width: 16px;
+                        height: 10px;
+                        border-radius: 2px;
+                        background: c <= 1 ? Tone.good : c == 2 ? Tone.good.with-alpha(0.55) : c == 3 ? Tone.late : c <= 6 ? Tone.bad : Look.ink.with-alpha(0.2);
+                    }
+                }
+                if leg.crowd != "": Text { text: leg.crowd; wrap: word-wrap; font-size: 12px; color: Look.ink.with-alpha(0.75); }
                 // Tap to show or hide the stops on the way.
                 Rectangle {
                     height: 26px;

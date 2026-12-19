@@ -198,6 +198,12 @@ there by that time, latest leaving first.
   buses and ferries show only when there's news on them. It needs live info (your key or
   the ATP server) and gets fresh info when you open it, if what's kept is over two minutes
   old.
+- **How full the train is**, where the live feed says: Sydney Trains predicts each carriage,
+  so the trip's timeline shows a coloured box for each carriage, front first (green for
+  seats, amber for standing room, red for very full) and "8 carriages, plenty of seats to
+  standing room only", also beside the trip in the list. Melbourne's feed says how full a
+  whole metro train is, shown in words. Auckland's and Brisbane's open feeds don't say, so
+  nothing shows there.
 - **Share** and **Calendar** (in an option's details) hand the trip to another app: Share
   opens the phone's share sheet with the trip as a message (each train, where to get off and
   when it gets in), Calendar opens your calendar app on a new event for it, in the city's

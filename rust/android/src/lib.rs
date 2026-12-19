@@ -4093,6 +4093,23 @@ fn level(l: trainplanner_core::live::LiveLevel) -> i32 {
     }
 }
 
+/// How full a train is, in words: "8 carriages, few seats left" (the fullest carriage
+/// decides), or the whole train's "Few seats left"; empty when the live feed doesn't say.
+fn crowd_words(l: &trainplanner_core::session::LegView) -> String {
+    use trainplanner_core::live::crowding_words;
+    if !l.cars.is_empty() {
+        let known: Vec<u8> = l.cars.iter().copied().filter(|&c| c < 7).collect();
+        let (most, least) = (known.iter().max().copied(), known.iter().min().copied());
+        let words = match (least.and_then(crowding_words), most.and_then(crowding_words)) {
+            (Some(a), Some(b)) if a != b => format!(", {} to {}", a.to_lowercase(), b.to_lowercase()),
+            (Some(a), _) => format!(", {}", a.to_lowercase()),
+            _ => String::new(),
+        };
+        return format!("{} carriages{words}", l.cars.len());
+    }
+    l.full.and_then(crowding_words).unwrap_or("").to_string()
+}
+
 /// One option for the screen. `now` (seconds after midnight of its day, when it's today)
 /// dims what's already behind you; `key` names it in `open` (the legs with stops opened).
 fn option_row(v: &OptionView, now: Option<i32>, open: &HashSet<(String, usize)>, key: &str, pinned: bool) -> OptionRow {
@@ -4111,6 +4128,7 @@ fn option_row(v: &OptionView, now: Option<i32>, open: &HashSet<(String, usize)>,
         live_summary: v.live_summary.as_str().into(),
         live_level: level(v.live_level),
         offset: v.legs.iter().find(|l| l.kind != "walk").map(|l| l.live_offset.as_str()).unwrap_or("").into(),
+        crowd: v.legs.iter().find(|l| l.kind != "walk").map(crowd_words).unwrap_or_default().into(),
         alerts: ModelRc::new(VecModel::from(
             v.alerts
                 .iter()
@@ -4146,6 +4164,9 @@ fn option_row(v: &OptionView, now: Option<i32>, open: &HashSet<(String, usize)>,
                     live: l.live.as_str().into(),
                     live_level: level(l.live_level),
                     offset: l.live_offset.as_str().into(),
+                    cars: ModelRc::new(VecModel::from(l.cars.iter().map(|&c| c as i32).collect::<Vec<_>>())),
+                    full: l.full.map(|f| f as i32).unwrap_or(-1),
+                    crowd: crowd_words(l).into(),
                     platform: l.platform.as_str().into(),
                     what: l.what.as_str().into(),
                     from: l.from.as_str().into(),
