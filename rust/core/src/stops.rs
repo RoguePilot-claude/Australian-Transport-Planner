@@ -38,6 +38,7 @@ pub struct StopIndex {
     stops: Vec<StopPoint>,
     kx: f64,
     grid: HashMap<(i64, i64), Vec<u32>>,
+    ids: HashMap<String, u32>,
 }
 
 /// What a stop name starts with in the feed decides its kind (see [crate::gtfs::Mode]).
@@ -87,10 +88,11 @@ impl StopIndex {
 
     pub fn new(stops: Vec<StopPoint>) -> StopIndex {
         let kx = geo::m_per_deg_lon(geo::MELBOURNE_LAT);
-        let mut index = StopIndex { stops, kx, grid: HashMap::new() };
+        let mut index = StopIndex { stops, kx, grid: HashMap::new(), ids: HashMap::new() };
         for (i, s) in index.stops.iter().enumerate() {
             let c = index.cell(s.at);
             index.grid.entry(c).or_default().push(i as u32);
+            index.ids.entry(s.id.clone()).or_insert(i as u32);
         }
         index
     }
@@ -109,7 +111,7 @@ impl StopIndex {
 
     /// The stop with the feed's id `id`.
     pub fn find_id(&self, id: &str) -> Option<u32> {
-        self.stops.iter().position(|s| s.id == id).map(|i| i as u32)
+        self.ids.get(id).copied()
     }
 
     fn cell(&self, p: LatLon) -> (i64, i64) {
@@ -163,6 +165,21 @@ impl StopIndex {
         self.on_screen(view, reach)
             .into_iter()
             .map(|(i, sx, sy)| (i, (sx - x).hypot(sy - y)))
+            .filter(|&(_, d)| d <= reach)
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+            .map(|(i, _)| i)
+    }
+
+    /// The drawn stop nearest the screen point (x, y) among `among`, whatever the zoom, if
+    /// one is within `reach` pixels: for the stops on a tapped stop's lines.
+    pub fn at_point_among(&self, view: &View, x: f64, y: f64, reach: f64, among: &[u32]) -> Option<u32> {
+        among
+            .iter()
+            .filter(|&&i| (i as usize) < self.stops.len())
+            .map(|&i| {
+                let (sx, sy) = view.project(self.get(i).at);
+                (i, (sx - x).hypot(sy - y))
+            })
             .filter(|&(_, d)| d <= reach)
             .min_by(|a, b| a.1.total_cmp(&b.1))
             .map(|(i, _)| i)

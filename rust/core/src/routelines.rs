@@ -499,6 +499,8 @@ pub struct LineMap {
     busier: Strokes,
     /// Routes at each stop, by the feed's stop id.
     stop_routes: HashMap<String, Vec<u16>>,
+    /// The stops each route calls at, by the feed's stop id.
+    route_stops: Vec<Vec<String>>,
 }
 
 impl LineMap {
@@ -529,6 +531,9 @@ impl LineMap {
         for (i, mut v) in at.into_iter().enumerate() {
             if !v.is_empty() {
                 v.sort_by(|&x, &y| route_order(&b.names[x as usize], &b.names[y as usize]));
+                for &r in &v {
+                    map.route_stops[r as usize].push(feed.stops[i].id.clone());
+                }
                 map.stop_routes.insert(feed.stops[i].id.clone(), v);
             }
         }
@@ -547,7 +552,8 @@ impl LineMap {
         }
         let shades = Strokes::new(&lines, LineStyle::RouteShades, &palette);
         let busier = Strokes::new(&lines, LineStyle::BusierDarker, &palette);
-        LineMap { mode, palette, lines, grid, names: b.names.clone(), shades, busier, stop_routes: HashMap::new() }
+        let route_stops = vec![Vec::new(); b.names.len()];
+        LineMap { mode, palette, lines, grid, names: b.names.clone(), shades, busier, stop_routes: HashMap::new(), route_stops }
     }
 
     pub fn is_empty(&self) -> bool {
@@ -563,6 +569,21 @@ impl LineMap {
         self.names.get(route as usize).map(String::as_str).unwrap_or("")
     }
 
+    /// Every stop (the feed's id) that any of `routes` calls at.
+    pub fn stops_on(&self, routes: &[u16]) -> Vec<&str> {
+        let mut out: Vec<&str> = routes.iter().filter_map(|&r| self.route_stops.get(r as usize)).flatten().map(String::as_str).collect();
+        out.sort_unstable();
+        out.dedup();
+        out
+    }
+
+    /// Route names, like [LineMap::routes_text] gives them, for a list of routes.
+    pub fn names_text(&self, routes: &[u16]) -> String {
+        let mut sorted = routes.to_vec();
+        sorted.sort_by(|&x, &y| route_order(self.name(x), self.name(y)));
+        self.words(&sorted.iter().map(|&r| self.name(r)).collect::<Vec<_>>())
+    }
+
     pub fn mode(&self) -> Mode {
         self.mode
     }
@@ -571,6 +592,10 @@ impl LineMap {
     /// "" if none stop there.
     pub fn routes_text(&self, stop: &str) -> String {
         let names: Vec<&str> = self.routes_at(stop).iter().map(|&r| self.name(r)).collect();
+        self.words(&names)
+    }
+
+    fn words(&self, names: &[&str]) -> String {
         let list = match names.len() {
             0 => return String::new(),
             1 => names[0].to_string(),
@@ -690,7 +715,7 @@ fn look(style: LineStyle, pal: &Palette, routes: &[u16]) -> (u32, f64) {
 /// The number a route is known by: its short name, or its long name when it has none.
 pub fn route_name(r: &crate::gtfs::Route) -> &str {
     if r.short_name.trim().is_empty() {
-        r.long_name.trim()
+        r.long_name.trim().trim_end_matches(" Line").trim()
     } else {
         r.short_name.trim()
     }
@@ -780,6 +805,37 @@ mod tests {
         let trains = LineMap::new(&lines, Mode::Train);
         view.centre_on(LatLon::new(c.0, c.1), 150.0);
         assert!(!trains.paths(&view, LineStyle::RouteShades, &[]).is_empty());
+    }
+
+    #[test]
+    fn stops_know_their_routes_and_routes_their_stops() {
+        use crate::gtfs::{Route, Stop, StopTime, Trip};
+        let stop = |id: &str| Stop { id: id.into(), name: id.into(), parent: None, location_type: 0, lat: -37.8, lon: 145.0, platform: String::new() };
+        let route = |id: &str, short: &str| Route { id: id.into(), short_name: short.into(), long_name: String::new(), color: None, mode: Mode::Bus };
+        let trip = |route: u32| Trip { id: format!("t{route}"), route, service: 0, headsign: String::new() };
+        let st = |stop: u32| StopTime { stop, arrival: 0, departure: 0 };
+        let mut b = Builder::new();
+        b.add_shape("200", &[at(0.0, 0.0), at(500.0, 0.0)]);
+        b.add_shape("907", &[at(0.0, 300.0), at(500.0, 300.0)]);
+        let feed = crate::Feed {
+            stops: vec![stop("bus:a"), stop("bus:b"), stop("bus:c")],
+            // Two route ids share the number 200.
+            routes: vec![route("r1", "200"), route("r2", "907"), route("r3", "200")],
+            trips: vec![trip(0), trip(1), trip(2)],
+            stop_times: vec![vec![st(0), st(1)], vec![st(1), st(2)], vec![st(0), st(1)]],
+            bus_lines: b.finish(),
+            ..Default::default()
+        };
+        let map = LineMap::from_feed(&feed, Mode::Bus);
+        assert_eq!(map.routes_text("bus:b"), "Buses 200 and 907");
+        assert_eq!(map.routes_text("bus:a"), "Bus 200");
+        assert_eq!(map.routes_text("nowhere"), "");
+        let at_a = map.routes_at("bus:a");
+        assert_eq!(map.stops_on(&at_a), vec!["bus:a", "bus:b"]);
+        assert_eq!(map.stops_on(&map.routes_at("bus:b")), vec!["bus:a", "bus:b", "bus:c"]);
+        assert_eq!(map.names_text(&map.routes_at("bus:c")), "Bus 907");
+        // The tram and train maps of a bus-only feed have nothing.
+        assert!(LineMap::from_feed(&feed, Mode::Tram).routes_at("bus:a").is_empty());
     }
 
     #[test]

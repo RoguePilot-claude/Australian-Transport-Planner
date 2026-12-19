@@ -1499,6 +1499,10 @@ export component AppWindow inherits Window {
     in property <bool> map-has-train;
     // The stop tapped on the map, shown in a card under it.
     in property <string> stop-name;
+    // Two stops on the same lines were tapped: the card plans a trip between them.
+    in property <bool> stop-pair;
+    callback plan-pair();
+    callback swap-pair();
     in property <string> stop-detail;
     // Picking a stop for From (1) or To (2) on the map, or 0.
     in-out property <int> pick-target;
@@ -2488,10 +2492,15 @@ export component AppWindow inherits Window {
                             Btn { text: "Close"; clicked => { root.stop-closed(); } }
                         }
                     }
-                    HorizontalLayout {
+                    if !root.stop-pair: HorizontalLayout {
                         spacing: 8px;
                         Btn { horizontal-stretch: 1; text: "From here"; primary: root.pick-target != 2; clicked => { root.use-stop(1); } }
                         Btn { horizontal-stretch: 1; text: "To here"; primary: root.pick-target == 2; clicked => { root.use-stop(2); } }
+                    }
+                    if root.stop-pair: HorizontalLayout {
+                        spacing: 8px;
+                        Btn { horizontal-stretch: 1; text: "Plan this trip"; primary: true; clicked => { root.plan-pair(); } }
+                        Btn { text: "Swap"; clicked => { root.swap-pair(); } }
                     }
                 }
             }

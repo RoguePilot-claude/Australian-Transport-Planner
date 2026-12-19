@@ -60,6 +60,7 @@ fn main() {
     for mode in [Mode::Train, Mode::Tram] {
         let l = feed.lines(mode);
         println!("bench: {mode:?} lines: {} routes, {} lines, {} points", l.names.len(), l.lines.len(), l.point_count());
+        println!("bench: {mode:?} names: {}", l.names.join(", "));
         let map = LineMap::from_feed(&feed, mode);
         let mut view = View::new(412.0, 700.0);
         view.centre_on(LatLon::new(-37.8136, 144.9631), if mode == Mode::Train { 60.0 } else { 15.0 });

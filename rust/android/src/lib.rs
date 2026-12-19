@@ -208,6 +208,9 @@ struct App {
     /// and which routes call at each stop.
     route_maps: Option<Arc<Vec<LineMap>>>,
     picked: Option<u32>,
+    /// A second stop tapped on the first one's lines: (the first, the second). It counts only
+    /// while the first is still `picked`.
+    pair: Option<(u32, u32)>,
     /// A place found by the map's search, marked on the map.
     place: Option<(LatLon, String)>,
     /// Where the phone was when last asked, and whether it's being asked now (and the map
@@ -359,6 +362,7 @@ pub fn run(data_dir: PathBuf, external_dir: Option<PathBuf>) -> Result<(), slint
         stops: None,
         route_maps: None,
         picked: None,
+        pair: None,
         place: None,
         me: None,
         me_acc: 0.0,
@@ -1259,7 +1263,20 @@ fn wire_map_view(ui: &AppWindow, app: &Shared) {
             }
             g.picked_train = train.clone();
             g.follow = train.clone();
-            g.picked = if train.is_some() { None } else { g.stops.as_ref().and_then(|ix| ix.at_point(&g.view, x as f64, y as f64, 26.0)) };
+            // With a stop open, a tap on another stop on its lines makes a trip between them.
+            let second = match (train.is_none(), g.picked, g.stops.clone()) {
+                (true, Some(p), Some(ix)) if ix.at_point_among(&g.view, x as f64, y as f64, 20.0, &[p]).is_none() => {
+                    let (_, on_lines) = stop_group(&g, p);
+                    ix.at_point_among(&g.view, x as f64, y as f64, 26.0, &on_lines).map(|q| (p, q))
+                }
+                _ => None,
+            };
+            if second.is_some() {
+                g.pair = second;
+            } else {
+                g.pair = None;
+                g.picked = if train.is_some() { None } else { g.stops.as_ref().and_then(|ix| ix.at_point(&g.view, x as f64, y as f64, 26.0)) };
+            }
             keep_followed_in_middle(&mut g);
         }
         show_finds(&ui, &a, Vec::new());
@@ -1317,6 +1334,7 @@ fn wire_location(ui: &AppWindow, app: &Shared) {
         {
             let mut g = a.lock().unwrap();
             g.picked = None;
+            g.pair = None;
             g.place = None;
             g.suggest_near = true;
             g.loc_asked = true;
@@ -1393,6 +1411,7 @@ fn wire_map_picks(ui: &AppWindow, app: &Shared) {
         let at = {
             let mut g = a.lock().unwrap();
             g.picked = None;
+            g.pair = None;
             let id = g.session.stop(selected_date(&ui), &text).map(|r| r.id).unwrap_or_default();
             g.stops.as_ref().and_then(|ix| ix.find_id(&id).map(|i| ix.get(i).at))
         };
@@ -1414,9 +1433,49 @@ fn wire_map_picks(ui: &AppWindow, app: &Shared) {
     let a = app.clone();
     ui.on_stop_closed(move || {
         let ui = weak.unwrap();
-        a.lock().unwrap().picked = None;
+        {
+            let mut g = a.lock().unwrap();
+            g.picked = None;
+            g.pair = None;
+        }
         show_stop(&ui, &a);
         draw_map(&ui, &a);
+    });
+    let weak = ui.as_weak();
+    let a = app.clone();
+    ui.on_swap_pair(move || {
+        let ui = weak.unwrap();
+        {
+            let mut g = a.lock().unwrap();
+            let Some((p, q)) = pair_of(&g) else { return };
+            g.picked = Some(q);
+            g.pair = Some((q, p));
+        }
+        show_stop(&ui, &a);
+        draw_map(&ui, &a);
+    });
+    let weak = ui.as_weak();
+    let a = app.clone();
+    ui.on_plan_pair(move || {
+        let ui = weak.unwrap();
+        let names = {
+            let mut g = a.lock().unwrap();
+            let names = pair_of(&g).and_then(|(p, q)| stop_label(&mut g, p).zip(stop_label(&mut g, q)));
+            g.picked = None;
+            g.pair = None;
+            names
+        };
+        let Some((from, to)) = names else { return };
+        ui.set_from_text(from.into());
+        ui.set_to_text(to.into());
+        hide_box_matches(&ui);
+        ui.set_pick_target(0);
+        ui.set_map_note("".into());
+        show_stop(&ui, &a);
+        ui.set_tab(0);
+        ui.set_arrive_by(false);
+        plan(&ui, &a);
+        show_favourites(&ui, &a);
     });
     let weak = ui.as_weak();
     let a = app.clone();
@@ -1466,6 +1525,7 @@ fn wire_map_picks(ui: &AppWindow, app: &Shared) {
             let mut g = a.lock().unwrap();
             let name = g.picked.and_then(|i| stop_label(&mut g, i));
             g.picked = None;
+            g.pair = None;
             name
         };
         let Some(name) = name else { return };
@@ -2209,10 +2269,17 @@ fn draw_map(ui: &AppWindow, app: &Shared) {
     let picked = g.picked;
     let route_maps = g.route_maps.clone();
     let settings = g.session.settings();
-    let picked_id = match (picked, &stops) {
-        (Some(i), Some(ix)) if (i as usize) < ix.len() => Some(ix.get(i).id.clone()),
-        _ => None,
+    // The tapped stop's lines (and a second stop's, once one is tapped on them).
+    let (highlight, on_lines) = match picked {
+        Some(p) => stop_group(&g, p),
+        None => (Vec::new(), Vec::new()),
     };
+    let pair = pair_of(&g);
+    let highlight = match (pair, &stops) {
+        (Some((_, q)), Some(ix)) => shared_routes(&g, &highlight, &ix.get(q).id),
+        _ => highlight,
+    };
+    let second = pair.map(|p| p.1);
     let street = g.session.settings().street_map;
     let me = g.me.map(|p| (p, g.me_acc));
     drop(g);
@@ -2245,16 +2312,18 @@ fn draw_map(ui: &AppWindow, app: &Shared) {
     let route_rows: Vec<MapLine> = route_maps
         .iter()
         .flat_map(|v| v.iter())
-        .filter(|m| shown(m.mode()))
-        .flat_map(|m| {
-            let picked_routes = picked_id.as_deref().map(|id| m.routes_at(id)).unwrap_or_default();
-            m.paths(&view, settings.line_style, &picked_routes)
+        .enumerate()
+        .flat_map(|(k, m)| {
+            let picked_routes = highlight.get(k).cloned().unwrap_or_default();
+            // A tapped stop's lines show even when their kind is hidden.
+            let style = if shown(m.mode()) { settings.line_style } else { LineStyle::TappedStop };
+            m.paths(&view, style, &picked_routes)
         })
         .map(|p| MapLine { path: p.path.into(), color: slint::Color::from_argb_encoded(p.color), width: p.width as f32 })
         .collect();
     ui.set_map_routes(ModelRc::new(VecModel::from(route_rows)));
     ui.set_map_markers(ModelRc::new(VecModel::from(markers)));
-    ui.set_map_dots(ModelRc::new(VecModel::from(dot_rows(stops.as_deref(), &view, picked))));
+    ui.set_map_dots(ModelRc::new(VecModel::from(dot_rows(stops.as_deref(), &view, picked, &on_lines, second))));
     ui.set_map_scale(scale_text(&view).into());
     ui.set_map_credit(if street { tiles::ATTRIBUTION } else { "" }.into());
     show_tiles(ui, app, true);
@@ -2353,7 +2422,9 @@ fn show_tiles(ui: &AppWindow, app: &Shared, fetch: bool) {
 }
 
 /// The stops to draw at this zoom, the tapped one on top.
-fn dot_rows(stops: Option<&StopIndex>, view: &View, picked: Option<u32>) -> Vec<MapDot> {
+/// `on_lines` are the stops on a tapped stop's lines, drawn at any zoom so the next tap can
+/// find them, and `second` a second stop tapped on them.
+fn dot_rows(stops: Option<&StopIndex>, view: &View, picked: Option<u32>, on_lines: &[u32], second: Option<u32>) -> Vec<MapDot> {
     let Some(stops) = stops else { return Vec::new() };
     let mode = |m: Mode| match m {
         Mode::Train => 0,
@@ -2364,10 +2435,21 @@ fn dot_rows(stops: Option<&StopIndex>, view: &View, picked: Option<u32>) -> Vec<
         .on_screen(view, 20.0)
         .into_iter()
         .rev() // buses under trams under trains
-        .filter(|&(i, _, _)| Some(i) != picked)
+        .filter(|&(i, _, _)| Some(i) != picked && Some(i) != second)
         .map(|(i, x, y)| MapDot { x: x as f32, y: y as f32, mode: mode(stops.get(i).mode), picked: false })
         .collect();
-    if let Some(i) = picked.filter(|&i| (i as usize) < stops.len()) {
+    let drawn: std::collections::HashSet<u32> = stops.on_screen(view, 20.0).into_iter().map(|d| d.0).collect();
+    for &i in on_lines {
+        if (i as usize) >= stops.len() || drawn.contains(&i) || Some(i) == picked || Some(i) == second {
+            continue;
+        }
+        let s = stops.get(i);
+        let (x, y) = view.project(s.at);
+        if x >= -20.0 && y >= -20.0 && x <= view.width + 20.0 && y <= view.height + 20.0 {
+            rows.push(MapDot { x: x as f32, y: y as f32, mode: mode(s.mode), picked: false });
+        }
+    }
+    for i in [picked, second].into_iter().flatten().filter(|&i| (i as usize) < stops.len()) {
         let s = stops.get(i);
         let (x, y) = view.project(s.at);
         rows.push(MapDot { x: x as f32, y: y as f32, mode: mode(s.mode), picked: true });
@@ -2500,11 +2582,13 @@ fn move_map(ui: &AppWindow, app: &Shared) {
                 g.stops.clone(),
                 g.picked,
                 g.me.map(|p| (p, g.me_acc)),
+                g.picked.map(|p| stop_group(&g, p).1).unwrap_or_default(),
+                pair_of(&g).map(|p| p.1),
             )),
             _ => None,
         }
     };
-    let Some((drawn, view, map, extras, stops, picked, me)) = quick else {
+    let Some((drawn, view, map, extras, stops, picked, me, on_lines, second)) = quick else {
         draw_map(ui, app);
         return;
     };
@@ -2516,7 +2600,7 @@ fn move_map(ui: &AppWindow, app: &Shared) {
     let markers = place_markers(map.as_ref(), &extras, &view);
     ui.set_map_markers(ModelRc::new(VecModel::from(markers)));
     show_vehicles(ui, &app.lock().unwrap(), &view);
-    ui.set_map_dots(ModelRc::new(VecModel::from(dot_rows(stops.as_deref(), &view, picked))));
+    ui.set_map_dots(ModelRc::new(VecModel::from(dot_rows(stops.as_deref(), &view, picked, &on_lines, second))));
     ui.set_map_scale(scale_text(&view).into());
     set_me(ui, me, &view);
     show_tiles(ui, app, false);
@@ -2657,6 +2741,72 @@ fn centre_map(ui: &AppWindow, app: &Shared, p: LatLon, mpp: f64) {
     draw_map(ui, app);
 }
 
+/// The stops counted with a tapped one: itself, stops of its kind within 60 m (the other
+/// side of the road) and other kinds within 200 m (a station's bus bays and tram stop).
+const SAME_KIND_NEAR_M: f64 = 60.0;
+const OTHER_KIND_NEAR_M: f64 = 200.0;
+
+/// The routes at a tapped stop and the stops near it (by route map, as `route_maps` lists
+/// them), and every stop on those routes.
+fn stop_group(g: &App, p: u32) -> (Vec<Vec<u16>>, Vec<u32>) {
+    let (Some(ix), Some(maps)) = (g.stops.as_ref(), g.route_maps.as_ref()) else { return (Vec::new(), Vec::new()) };
+    if (p as usize) >= ix.len() {
+        return (Vec::new(), Vec::new());
+    }
+    let here = ix.get(p);
+    let near: Vec<&str> = ix
+        .near(here.at, OTHER_KIND_NEAR_M, 60)
+        .into_iter()
+        .filter(|&(i, d)| i == p || ix.get(i).mode != here.mode || d <= SAME_KIND_NEAR_M)
+        .map(|(i, _)| ix.get(i).id.as_str())
+        .chain([here.id.as_str()])
+        .collect();
+    let mut routes: Vec<Vec<u16>> = Vec::new();
+    let mut on_lines: Vec<u32> = Vec::new();
+    for m in maps.iter() {
+        let mut r: Vec<u16> = near.iter().flat_map(|id| m.routes_at(id)).collect();
+        r.sort_unstable();
+        r.dedup();
+        on_lines.extend(m.stops_on(&r).into_iter().filter_map(|id| ix.find_id(id)).filter(|&i| i != p));
+        routes.push(r);
+    }
+    on_lines.sort_unstable();
+    on_lines.dedup();
+    (routes, on_lines)
+}
+
+/// Of a group's routes, those that call at stop `q`; all of them when none does (the second
+/// stop is on a line of a stop near the first).
+fn shared_routes(g: &App, group: &[Vec<u16>], q: &str) -> Vec<Vec<u16>> {
+    let Some(maps) = g.route_maps.as_ref() else { return group.to_vec() };
+    let shared: Vec<Vec<u16>> = maps
+        .iter()
+        .zip(group)
+        .map(|(m, r)| {
+            let at = m.routes_at(q);
+            r.iter().copied().filter(|x| at.contains(x)).collect()
+        })
+        .collect();
+    if shared.iter().all(Vec::is_empty) {
+        group.to_vec()
+    } else {
+        shared
+    }
+}
+
+/// "Craigieburn line; Buses 200 and 207" for routes by route map, trains first.
+fn routes_words(g: &App, routes: &[Vec<u16>]) -> String {
+    let Some(maps) = g.route_maps.as_ref() else { return String::new() };
+    let mut parts: Vec<String> = maps.iter().zip(routes).filter(|(_, r)| !r.is_empty()).map(|(m, r)| m.names_text(r)).collect();
+    parts.reverse();
+    parts.join("; ")
+}
+
+/// The second stop tapped on the first one's lines, while the first is still open.
+fn pair_of(g: &App) -> Option<(u32, u32)> {
+    g.pair.filter(|&(p, _)| Some(p) == g.picked)
+}
+
 /// The tapped stop's card under the map, or none.
 fn show_stop(ui: &AppWindow, app: &Shared) {
     let g = app.lock().unwrap();
@@ -2666,10 +2816,22 @@ fn show_stop(ui: &AppWindow, app: &Shared) {
         ui.set_stop_detail("".into());
         return;
     };
+    if let (Some((p, q)), Some(ix)) = (pair_of(&g), &g.stops) {
+        // A trip between two stops on the same lines.
+        let (group, _) = stop_group(&g, p);
+        let shared = shared_routes(&g, &group, &ix.get(q).id);
+        let on = routes_words(&g, &shared);
+        ui.set_stop_name(format!("{} to {}", ix.get(p).name, ix.get(q).name).into());
+        ui.set_stop_detail(if on.is_empty() { "Plan a trip between these stops.".into() } else { format!("On {on}.").into() });
+        ui.set_stop_pair(true);
+        return;
+    }
+    ui.set_stop_pair(false);
     let mut detail = stops::kind_label(stop.mode).to_string();
-    let routes = g.route_maps.as_ref().and_then(|v| v.iter().map(|m| m.routes_text(&stop.id)).find(|t| !t.is_empty())).unwrap_or_default();
+    let (group, _) = stop_group(&g, g.picked.unwrap_or(0));
+    let routes = routes_words(&g, &group);
     if !routes.is_empty() {
-        detail = format!("{detail}: {routes}");
+        detail = format!("{detail}. Here: {routes}");
     }
     if let (Some(me), Some(ix)) = (g.me, &g.stops) {
         let m = ix.metres(me, stop.at);
@@ -2677,6 +2839,9 @@ fn show_stop(ui: &AppWindow, app: &Shared) {
     }
     if !g.session.settings().modes.list().contains(&stop.mode) {
         detail += ". Planning leaves these out: change \"Plan with\" in Settings to plan from it.";
+    }
+    if !routes.is_empty() {
+        detail += ". Tap another stop on these lines to plan a trip there.";
     }
     ui.set_stop_name(stop.name.into());
     ui.set_stop_detail(detail.into());
@@ -2899,6 +3064,7 @@ fn find_picked(ui: &AppWindow, app: &Shared, i: usize) {
                 let mut g = app.lock().unwrap();
                 g.place = Some((p.at, p.name.clone()));
                 g.picked = None;
+                g.pair = None;
             }
             ui.invoke_release_search();
             show_stop(ui, app);
@@ -2919,6 +3085,7 @@ fn open_found_stop(ui: &AppWindow, app: &Shared, s: u32, drop_place: bool) {
     let at = {
         let mut g = app.lock().unwrap();
         g.picked = Some(s);
+        g.pair = None;
         if drop_place {
             g.place = None;
         }
@@ -3647,6 +3814,7 @@ fn spawn_load(
                     g.stops = Some(stops);
                     g.route_maps = Some(route_maps);
                     g.picked = None;
+                    g.pair = None;
                     refresh_saved_stops(&mut g);
                     let due = g.session.settings().auto_update && freshness::needs_update(g.timetable.as_ref(), update::now_unix());
                     (warnings, due)
@@ -3765,6 +3933,7 @@ fn search_address(ui: &AppWindow, app: &Shared, target: i32, query: String) {
     {
         let mut g = app.lock().unwrap();
         g.picked = None;
+        g.pair = None;
         g.place = None;
     }
     show_stop(ui, app);
@@ -3790,6 +3959,7 @@ fn suggest_stops_near(ui: &AppWindow, app: &Shared, at: LatLon, near_what: &str,
         let name = {
             let mut g = app.lock().unwrap();
             g.picked = Some(first);
+            g.pair = None;
             g.stops.as_ref().map(|ix| ix.get(first).name.clone()).unwrap_or_default()
         };
         show_stop(ui, app);

@@ -227,7 +227,12 @@ follow the real track; trams and buses are drawn stop to stop.
 
 - **Stops:** every station shows as a blue dot; tram stops (green) appear once you zoom in a
   little and bus stops (orange) closer still. Tap a stop for its card, then **From here** or
-  **To here** to plan with it. A bus stop's card lists the bus routes that call there.
+  **To here** to plan with it. The card lists every train line, tram and bus route at the
+  stop and the stops just around it (the other side of the road, and a station's tram stop
+  and bus bays within 200 m), and the map draws those routes brighter, with all their stops,
+  whatever the zoom or the side buttons. Tap a second stop on one of them and the card
+  becomes "A to B" with **Plan this trip** (plans it on the Trip tab, at the time and day
+  already there) and **Swap**.
 - **Route lines:** train, tram and bus routes show as thin, light lines along their tracks
   and roads, in the colour of their stops (blue, green, red), and routes that share a track or
   road are merged into one line. Train lines always show; tram and bus lines show once you
@@ -236,7 +241,7 @@ follow the real track; trams and buses are drawn stop to stop.
   under a planned trip). **Settings > Train, tram and bus lines on the map** picks how they
   look: *A shade for each route* (shared stretches a little deeper), *Deeper where more
   routes run*, or *Only the routes of a tapped stop*. Tapping a stop draws its routes
-  brighter on a white edge, at any zoom, and fades the rest; its card lists them. The lines
+  brighter on a white edge, at any zoom, and fades the rest. The lines
   come from each part's `shapes.txt` and are kept with the timetable, so a timetable saved
   by an older build needs **Update now** once to get them.
 - **Pick a stop:** the **Map** button beside From and To opens the map at the stop already in
