@@ -715,7 +715,10 @@ impl Feed {
         if with_shapes || !route_shapes.is_empty() {
             let mut track = TrackReader::default();
             // One builder per mode, by Mode::code.
-            let mut builders: [crate::routelines::Builder; 4] = std::array::from_fn(|_| crate::routelines::Builder::new());
+            let mut builders: [crate::routelines::Builder; 4] = std::array::from_fn(|m| match Mode::from_code(m as u8) {
+                Mode::Train | Mode::Ferry => crate::routelines::Builder::new().long_straights(),
+                _ => crate::routelines::Builder::new(),
+            });
             let mut used = [false; 4];
             read_shape_rows(zip, |id, pts| {
                 // A part of one mode gives its whole track; a mixed zip leaves out the shapes

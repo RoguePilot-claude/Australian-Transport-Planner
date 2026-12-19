@@ -116,6 +116,8 @@ pub struct Builder {
     edges: QuickMap<(u32, u32), Vec<u16>>,
     /// Shapes already added, per route, so copies are skipped.
     seen: std::collections::HashSet<(u16, u64)>,
+    /// A jump between two shape points longer than this is a gap in the shape, not a road.
+    max_jump_m: f64,
 }
 
 impl Default for Builder {
@@ -134,7 +136,15 @@ impl Builder {
             grid: QuickMap::default(),
             edges: QuickMap::default(),
             seen: Default::default(),
+            max_jump_m: 2000.0,
         }
+    }
+
+    /// For trains and ferries: country railways and open water run straight for many
+    /// kilometres between shape points, so only a jump of more than 30 km is a gap.
+    pub fn long_straights(mut self) -> Builder {
+        self.max_jump_m = 30_000.0;
+        self
     }
 
     fn cell(x: f64, y: f64) -> (i32, i32) {
@@ -209,8 +219,8 @@ impl Builder {
         for (k, w) in xy.windows(2).enumerate() {
             let ((x0, y0), (x1, y1)) = (w[0], w[1]);
             let len = (x1 - x0).hypot(y1 - y0);
-            // A jump of more than 2 km is a gap in the shape, not a road.
-            if len > 2000.0 {
+            // A long jump is a gap in the shape, not a road (2 km; 30 km for trains and ferries).
+            if len > self.max_jump_m {
                 prev = None;
                 continue;
             }
@@ -944,6 +954,20 @@ mod tests {
         assert_eq!(shared.points.len(), 2);
         let len = geo::metres(LatLon::new(shared.points[0].0, shared.points[0].1), LatLon::new(shared.points[1].0, shared.points[1].1));
         assert!((len - 600.0).abs() < 30.0, "{len}");
+    }
+
+    #[test]
+    fn long_straight_railways_stay_whole() {
+        // A country railway with 5 km between shape points: a gap for a bus road, track for trains.
+        let shape = [at(0.0, 0.0), at(5000.0, 0.0), at(10_000.0, 0.0)];
+        let mut bus = Builder::new();
+        bus.add_shape("1", &shape);
+        assert!(bus.finish().lines.is_empty());
+        let mut train = Builder::new().long_straights();
+        train.add_shape("Ballarat", &shape);
+        let lines = train.finish();
+        let len: f64 = lines.lines.iter().flat_map(|l| l.points.windows(2)).map(|w| geo::metres(LatLon::new(w[0].0, w[0].1), LatLon::new(w[1].0, w[1].1))).sum();
+        assert!((len - 10_000.0).abs() < 100.0, "{len}");
     }
 
     #[test]
