@@ -1,3 +1,5 @@
+# Optional self-host (NOT deployed; Rogue scrapped home hosting on 19 Dec 2026, the
+# Cloudflare Worker is the server). Kept as an example: see docs/SERVER.md.
 # A user service (no root): ~/.config/systemd/user/atp-feeds.service
 # Not installed. To install (ask Rogue first):
 #   systemctl --user daemon-reload && systemctl --user enable --now atp-feeds

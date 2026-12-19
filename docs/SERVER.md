@@ -1,20 +1,22 @@
 # ATP's own feed server (atp-feeds)
 
-19 December 2026 (Lin). Nothing is deployed yet and no real key has been used.
+19 December 2026 (Lin).
 
-**The plan (Rogue, 19 Dec):** live data through a **Cloudflare Worker on the free plan** first;
-**Rogue's Linux box** behind a Cloudflare Tunnel as the fallback; and people can still choose
-**their own key** in Settings (the app already falls back to it when the server fails). The
-big open timetable zips stay direct downloads from each agency.
+**The server is the Cloudflare Worker at `https://atp-feeds.rogue-api.workers.dev`**
+(deployed 19 Dec from main, free plan). It is the only ATP server, and the app uses it by
+default. People can still choose **their own key** in Settings, and the app falls back to
+it when the server doesn't answer. Big open timetable zips go straight from each agency.
 
-Both servers are written and pass the same local test (`rust/feeds/test/e2e.sh`, against
-a fake agency, fake keys, loopback only):
+The Rust server in `rust/feeds/src/` is **kept as an optional self-host** (for a VPS, or if
+we ever leave Cloudflare), but it is **not deployed anywhere**. It ran on Rogue's PC behind
+a Cloudflare quick tunnel for part of 19 Dec, then Rogue scrapped home hosting. Both
+servers pass the same local test (`rust/feeds/test/e2e.py`, fake agency, fake keys):
 
-- `rust/feeds/worker/`: the Cloudflare Worker and its Durable Object (TypeScript).
-- `rust/feeds/src/`: the home-box server (Rust).
+- `rust/feeds/worker/`: the Cloudflare Worker and its Durable Object (TypeScript). Live.
+- `rust/feeds/src/`: the same server in Rust. Optional, not deployed.
 
 They serve the same paths and follow the same rules, so the app can't tell them apart.
-**To deploy and add keys, see "Deploying" at the end.**
+**Keys and deploying: see "Deploying" at the end.**
 
 ## Why
 
@@ -51,7 +53,7 @@ listens on a second address, `127.0.0.1:8788`, which is never published.
 whether the key is needed), straight from the core crate. The Worker ships that file, so it
 gets the same allowlist without a hand-kept copy.
 
-## First choice: a Cloudflare Worker
+## The server: a Cloudflare Worker
 
 Cloudflare's limits below were read from developers.cloudflare.com on 19 Dec 2026 (pages
 dated 13 Nov to 17 Dec 2026).
@@ -78,7 +80,7 @@ phone ──> Worker (any Cloudflare data centre) ──> one Durable Object "fe
   busy all day is 86,400 s × 0.125 GB = 10,800 GB-s, under the limit; three would be 32,400.
 - **Fetch when asked, no timer.** Cron Triggers can't go below a minute, and an alarm every
   15 s would keep the object awake (and billed) all day even with no phones. Instead the
-  object does what the home server does: a phone asks, and if the feed is older than its
+  object does what the Rust server does: a phone asks, and if the feed is older than its
   interval and the budget allows, one fetch goes to the agency while other phones wait for
   it. Nobody asking means no calls and no billed time.
 - **The same rules as the Rust server:** intervals, per-minute, gap and daily budget with the
@@ -167,18 +169,18 @@ Three ways to stretch it, smallest first:
 - **Uptime:** Workers run across Cloudflare's network. A Durable Object restart only loses
   the cache, which refills on the next request.
 
-### One address for both servers
+### The address
 
-The app holds one server address and falls back to the person's own key. For the home box to
-be a real fallback, the address should be a name on **a domain of Rogue's on Cloudflare**
-(say `atp.<domain>`): routed to the Worker normally, switched to the tunnel if the Worker is
-down or over quota. The `*.workers.dev` address works for testing, but it's tied to the
-Worker. A custom domain also makes the Cache API usable as an optional edge layer, which
-`workers.dev` may not be. The other way is a second server address in the app's Settings.
+The app's default server address is `https://atp-feeds.rogue-api.workers.dev`
+(Settings can change it). Before launch, a domain of Rogue's on Cloudflare would give a
+name that doesn't depend on the account (say `atp.<domain>`), routed to the same Worker. A
+custom domain also makes the Cache API usable as an optional edge layer, which
+`workers.dev` may not be. There is no second server to fail over to: when the Worker
+doesn't answer, the app uses the person's own key if they have one.
 
-## Live feeds: polling and caching (both servers)
+## Live feeds: polling and caching (Worker and self-host)
 
-The Worker's Durable Object follows these rules too; the numbers are the home server's
+The Worker's Durable Object follows these rules too; the numbers are the Rust server's
 `feeds.example.toml`, and the Worker uses the same ones.
 
 - **Only while asked.** A feed is fetched only if a phone asked for it in the last 10
@@ -214,7 +216,7 @@ The app asks for positions every 3 s while a train is tapped (Melbourne). Throug
 those are cache hits, fresh every 10 s; harmless, but the app could slow down to the
 `Cache-Control: max-age` the server sends.
 
-## Protobuf passthrough (both servers)
+## Protobuf passthrough (Worker and self-host)
 
 The server never decodes and re-encodes: phones get the agency's own bytes, so the app's
 reader, id prefixes and tests stay exactly as they are. Each answer carries
@@ -227,7 +229,7 @@ Not done yet: gzip. The phone's ureq is built without its `gzip` feature, so com
 would gain nothing today. Turning it on in the app, and keeping one gzipped copy per poll on
 the server, should shrink feeds several times.
 
-## Timetable zips (home box)
+## Timetable zips (self-host)
 
 The Worker's way is under "Timetables through the Worker" above.
 
@@ -242,7 +244,7 @@ The Worker's way is under "Timetables through the Worker" above.
 - Sydney's bundle sizes are unknown until we have a key; buses will be the big one. That
   is the server's main bandwidth cost.
 
-## Keys out of git (home box)
+## Keys out of git (self-host)
 
 - Keys live in one env file outside the repo, `~/.config/atp-feeds/keys.env`, mode 600
   (the server warns if anyone else can read it): `MELBOURNE_KEY=`, `SYDNEY_KEY=`,
@@ -254,52 +256,44 @@ The Worker's way is under "Timetables through the Worker" above.
   a key. A city without a key starts anyway and its feeds answer 503.
 - The real settings file goes in `~/.config/atp-feeds/feeds.toml`, also outside git.
 
-## Fallback: the home box
+## Optional: self-hosting the Rust server
 
-The Rust server in `rust/feeds`: one binary, a few MB of memory, idle almost all the time.
-It keeps the same paths, and its own copy of everything (including Sydney's zips), so
-it doesn't depend on Cloudflare's quotas.
+**Not deployed.** The Rust server in `rust/feeds/src` is one binary, a few MB of memory,
+idle almost all the time. It serves the same paths with the same rules, and keeps its own
+copy of keyed timetable zips, so it doesn't depend on Cloudflare's quotas. It's kept in case
+the app moves off Cloudflare (a small VPS in Sydney would be the place), not for a home PC.
 
-Set up on Rogue's PC on 19 Dec 2026:
+History: on 19 Dec it ran on Rogue's PC as two user services (`atp-feeds`, and
+`atp-tunnel`, a Cloudflare quick tunnel) and served live feeds from outside, then Rogue
+scrapped home hosting the same day. Everything was removed from the PC; its keys file had
+never held a key. The unit files `rust/feeds/atp-feeds.service` and
+`rust/feeds/atp-tunnel.service` stay as examples.
 
-1. **Server:** `~/.local/bin/atp-feeds`, settings in `~/.config/atp-feeds/feeds.toml`,
-   keys in `~/.config/atp-feeds/keys.env` (mode 600, empty until Rogue fills it in). It
-   runs as the user service `atp-feeds` (`rust/feeds/atp-feeds.service`): two cores,
-   nice 10, 512 MB cap, restart on failure, and linger starts it at boot. After adding or
-   changing keys: `systemctl --user restart atp-feeds` (keys are read at start).
-2. **Tunnel:** `~/.local/bin/cloudflared` (2026.12.2, checksum checked against the release
-   notes) runs as the user service `atp-tunnel` (`rust/feeds/atp-tunnel.service`). It only
-   connects outwards: no router port is open, and the home address stays hidden. It
-   carries the phone port only, so `/status` stays on this PC.
-   - **No domain yet, so it's a quick tunnel:** a random `https://<words>.trycloudflare.com`
-     address that changes every time the tunnel restarts (a reboot included). Cloudflare
-     offers quick tunnels for testing, with no uptime promise. Today's address:
-     `journalctl --user -u atp-tunnel -o cat | grep -o 'https://[a-z0-9-]*\.trycloudflare\.com' | tail -1`
-   - **With a domain on Cloudflare:** `cloudflared tunnel login`, `cloudflared tunnel create
-     atp`, route `atp.<domain>` to it, and change the service to `tunnel run atp`. The
-     address then stays the same.
-3. **Checked from outside:** `/healthz` gives ok, an unknown path 404, `/status` 404, and
-   live feeds 503 until the keys are in.
-4. **Safety from outside:**
-   - The same path allowlist, GET only, and phone headers dropped.
-   - Agency calls are set by the budget whatever the traffic, so a flood can't get our
-     keys blocked.
-   - A per-address limit, `per_ip_per_minute` (300), by `CF-Connecting-IP`: behind the
-     tunnel every request comes from loopback, so Cloudflare's header names the phone.
-     The `X-ATP-Client` check is still Worker-only.
-5. **Uptime:** systemd restarts it on a crash and linger starts it at boot. While the PC is
-   off or rebooting the app falls back to the person's own key, or, with the shared domain,
-   Rogue points the name at the Worker. A home PC isn't something to sell a service on; if
-   the Worker plan falls through, the same binary and config move to a small VPS in Sydney
-   (three files to copy).
+If it's ever run again:
+
+1. **Service:** `atp-feeds.service` as a user service (no root): two cores, nice 10,
+   512 MB cap, restart on failure. Keys in `~/.config/atp-feeds/keys.env`, mode 600, read
+   at start, so restart it after changing them.
+2. **Reachable without open ports:** a Cloudflare Tunnel (`cloudflared`) only connects
+   outwards, so no router port opens and the server's address stays hidden. A quick tunnel
+   (`trycloudflare.com`) changes address on every restart, so it's for tests only. A lasting
+   one needs a domain on Cloudflare: `cloudflared tunnel login`, `cloudflared tunnel create
+   atp`, route `atp.<domain>` to it, and run `tunnel run atp`. Carry only the phone port;
+   `/status` stays on its own loopback port.
+3. **Safety from outside:**
+   - The same path allowlist, GET only, phone headers dropped.
+   - Agency calls are set by the budget whatever the traffic.
+   - A per-address limit (`per_ip_per_minute`, 300) by `CF-Connecting-IP`, since behind a
+     tunnel every request comes from loopback.
+   - The `X-ATP-Client` check is still Worker-only.
 
 ## Still to do
 
 On the servers:
 
 - gzip: one gzipped copy per poll, sent to phones that ask for it.
-- An `X-ATP-Client` check in the home server (the Worker has it as `REQUIRE_CLIENT`, off
-  until the app sends the header). Both servers have a per-address limit.
+- An `X-ATP-Client` check in the self-host server, if it's ever used (the Worker has it as
+  `REQUIRE_CLIENT`, off until the app sends the header).
 - Try every path with real keys: the Sydney v2 light rail, alerts and positions paths, and
   whether Auckland's combined feed exists, are still unconfirmed (see DATA_SOURCES.md).
   Also Sydney's bundle sizes and whether NSW honours `Range`.
@@ -311,7 +305,7 @@ the person's own key when the server fails):
   positions in Melbourne. This is the biggest saving on the free plan.
 - Send `X-ATP-Client`, send `If-None-Match` for live feeds (as `tiles_store.rs` already does
   for map tiles), and turn on ureq's `gzip` feature.
-- Maybe later: bundle paths (one request per city and kind), and a second server address.
+- Maybe later: bundle paths (one request per city and kind).
 
 Before selling:
 - Each agency's terms for commercial use and passing data on. Victoria's is CC BY 4.0
@@ -319,27 +313,36 @@ Before selling:
   paid app aren't checked yet.
 - Workers Paid (US$5 a month) with a usage alert.
 
-## Testing both servers locally
+## Testing locally (Worker and self-host)
 
 ```sh
 cd rust/feeds
 cargo test                       # budget, feed check, routes, and that worker/src/routes.json is current
-python3 test/fake_agency.py &    # a stand-in agency on 127.0.0.1:9790
+python3 test/fake_agency.py &    # a stand-in agency on 127.0.0.1:9790 (its calls at /_calls)
 
-# Home server: a config with upstream_override = "http://127.0.0.1:9790" and fake keys
+# Fake keys for both: MELBOURNE_KEY=fake-vic, SYDNEY_KEY=fake-nsw, and none for Auckland
+# (its feeds must answer 503).
+
+# Self-host server: feeds.example.toml with upstream_override = "http://127.0.0.1:9790",
+# ports 8797/8798 and a test keys file
 cargo run -- my-test.local.toml &
-test/e2e.sh http://127.0.0.1:8787 http://127.0.0.1:8788/status
+test/e2e.py http://127.0.0.1:8797 http://127.0.0.1:8798/status
 
-# Worker: worker/.dev.vars (gitignored) holds fake keys and the stand-in's address:
-#   MELBOURNE_KEY=fake-vic  SYDNEY_KEY=fake-nsw  STATUS_TOKEN=test-token
-#   UPSTREAM_OVERRIDE=http://127.0.0.1:9790      (one per line)
+# Worker: worker/.dev.vars (gitignored) holds the fake keys, STATUS_TOKEN=test-token and
+# UPSTREAM_OVERRIDE=http://127.0.0.1:9790, one per line
 cd worker && npm ci && npx wrangler dev --ip 127.0.0.1 --port 8790 &
-../test/e2e.sh http://127.0.0.1:8790 http://127.0.0.1:8790/status test-token
+../test/e2e.py http://127.0.0.1:8790 http://127.0.0.1:8790/status test-token
 ```
 
-Results on 19 Dec 2026: both servers pass the 12 checks (11 on the home server, whose
-status is on its own port). On the Worker, 50 phones asking at once for one feed made 1
-agency call, and a feed answering HTML was tried 2 times in 35 s, not 35.
+`e2e.py` reads the 46 routes from `worker/src/routes.json` and checks every city. It asks
+the fake agency what it received, so it checks the headers too: Melbourne's two key headers,
+Sydney's `apikey`, Canberra's Basic `id:secret`, and no key at all for Brisbane and Adelaide.
+
+Results on 19 Dec 2026, on main 60813d8 (45 routes): the self-host server passes 32
+checks and the Worker 33 (it has the extra status-token check). Canberra's 3 checks are
+skipped while it's left out of the app. On the Worker, 50 phones asking at once for one
+feed made 1 agency call, and a feed answering HTML was tried 2 times in 35 s, not 35. The
+deployed Worker answered a real Brisbane feed (open, 89 KB) on 19 Dec.
 
 When `city.rs` gains or changes a feed, redo the Worker's list
 (`cargo run -- --routes > worker/src/routes.json`); `cargo test` fails until it is.
@@ -353,22 +356,21 @@ When `city.rs` gains or changes a feed, redo the Worker's list
 | `MELBOURNE_KEY` | Transport Victoria API key | opendata.transport.vic.gov.au: sign in, My Account, Profile, API tokens |
 | `SYDNEY_KEY` | Transport for NSW API key | opendata.transport.nsw.gov.au: sign in, add an application, copy its API key |
 | `AUCKLAND_KEY` | Auckland Transport subscription key | dev-portal.at.govt.nz: sign up, subscribe to the realtime product, copy the key |
+| `STATUS_TOKEN` | Any long random text, for `/status` | make one: `openssl rand -hex 24` |
 
 Brisbane (Translink) and Adelaide (Adelaide Metro) feeds are open, so they need no secret;
 their routes have `"key": false` and the server fetches them without one. Perth and Hobart
 are timetables only (open zips, redirected). Canberra is left out of the app for now (its
 current timetable needs developer access Transport Canberra gives to businesses), so no
 `CANBERRA_KEY` is needed.
-| `STATUS_TOKEN` | Any long random text, for `/status` | make one: `openssl rand -hex 24` |
 
 The bare key goes in, with nothing in front of it: no `apikey` (the server adds that for
 Sydney). A city without its key still works for the others; its live feeds answer 503 and
 the app falls back to the person's own key.
 
-**Keys never go in chat, in git or in `wrangler.toml`.** Rogue adds them in one of two
-places:
+**Keys never go in chat, in git or in `wrangler.toml`.** Rogue adds them as Worker secrets:
 
-**In the Worker (Cloudflare dashboard), once the Worker exists:**
+**In the Cloudflare dashboard:**
 1. dash.cloudflare.com, then Workers & Pages, then `atp-feeds`.
 2. Settings, then Variables and Secrets, then Add.
 3. Type: **Secret**. Name: `MELBOURNE_KEY`. Value: the key. Save (or Deploy).
@@ -378,10 +380,13 @@ The Worker picks secrets up straight away; nothing else to redeploy. Alternative
 terminal in `rust/feeds/worker`: `npx wrangler secret put SYDNEY_KEY`, which asks for the
 value without showing it.
 
-**On the home box:** `~/.config/atp-feeds/keys.env`, the same first three names, one
-`NAME=value` a line, then `chmod 600 ~/.config/atp-feeds/keys.env`.
+(Only for the optional self-host server: the same first three names go in
+`~/.config/atp-feeds/keys.env`, one `NAME=value` a line, mode 600.)
 
 ### The Worker (for whoever deploys)
+
+Deployed on 19 Dec at `https://atp-feeds.rogue-api.workers.dev` (account subdomain
+`rogue-api`). To deploy again, from an up-to-date main:
 
 ```sh
 cd rust/feeds/worker
@@ -394,7 +399,7 @@ npx wrangler deploy       # creates the Worker and its Durable Object (first dep
 2. Rogue adds the secrets (above).
 3. Check it: `curl https://atp-feeds.<…>.workers.dev/healthz` should answer `ok`, then
    `curl -H "Authorization: Bearer <STATUS_TOKEN>" https://atp-feeds.<…>.workers.dev/status`.
-4. In the app: Settings, ATP server, that address.
+4. The app uses that address by default (Settings can change it).
 5. Watch the Workers request count in the dashboard for the first days (free plan: 100,000
    a day).
 
@@ -408,7 +413,7 @@ Nothing in `wrangler.toml` is secret. `REQUIRE_CLIENT` is `"0"` until the app se
 - **Cloudflare doesn't give domains away.** It sells them at cost through Cloudflare
   Registrar (no markup). A `.com` is roughly US$10 to 11 a year, but check the current
   price there. It is then on Cloudflare already, ready for `atp.<domain>` to point at the
-  Worker or the home box's tunnel.
+  Worker.
 - **Truly free domains:** the old Freenom free domains are gone. A few free subdomain
   services can be added to Cloudflare (eu.org, for one, though approval can take weeks).
   They're fine for tinkering but not for an app that's being sold: the service can
@@ -416,7 +421,9 @@ Nothing in `wrangler.toml` is secret. `REQUIRE_CLIENT` is `"0"` until the app se
 - **The suggestion:** stay on `workers.dev` while testing, and buy a cheap domain through
   Cloudflare before launch, once the app has its final name.
 
-## Running the home server
+## Running the self-host server
+
+Not deployed; for a VPS or a test.
 
 
 ```sh
