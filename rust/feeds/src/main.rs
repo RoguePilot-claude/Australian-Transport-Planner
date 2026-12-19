@@ -165,7 +165,11 @@ fn build(conf: Config) -> Result<App, String> {
             feeds.len(),
             st.len(),
             cc.timetable,
-            if key.is_some() { "set" } else { "missing" }
+            match (&key, (city.has_live() && city.live_needs_key()) || city.timetable_needs_key()) {
+                (_, false) => "not needed",
+                (Some(_), true) => "set",
+                (None, true) => "missing",
+            }
         );
         cities.push(CityRt {
             city,

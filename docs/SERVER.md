@@ -7,7 +7,7 @@
 **their own key** in Settings (the app already falls back to it when the server fails). The
 big open timetable zips stay direct downloads from each agency.
 
-Both servers are written and pass the same local test (`rust/feeds/test/e2e.sh`, against
+Both servers are written and pass the same local test (`rust/feeds/test/e2e.py`, against
 a fake agency, fake keys, loopback only):
 
 - `rust/feeds/worker/`: the Cloudflare Worker and its Durable Object (TypeScript).
@@ -324,22 +324,30 @@ Before selling:
 ```sh
 cd rust/feeds
 cargo test                       # budget, feed check, routes, and that worker/src/routes.json is current
-python3 test/fake_agency.py &    # a stand-in agency on 127.0.0.1:9790
+python3 test/fake_agency.py &    # a stand-in agency on 127.0.0.1:9790 (its calls at /_calls)
 
-# Home server: a config with upstream_override = "http://127.0.0.1:9790" and fake keys
+# Fake keys for both: MELBOURNE_KEY=fake-vic, SYDNEY_KEY=fake-nsw,
+# CANBERRA_KEY=fakeid:fakesecret, and none for Auckland (its feeds must answer 503).
+
+# Home server: feeds.example.toml with upstream_override = "http://127.0.0.1:9790", test
+# ports (8797/8798, so it doesn't clash with the installed service) and a test keys file
 cargo run -- my-test.local.toml &
-test/e2e.sh http://127.0.0.1:8787 http://127.0.0.1:8788/status
+test/e2e.py http://127.0.0.1:8797 http://127.0.0.1:8798/status
 
-# Worker: worker/.dev.vars (gitignored) holds fake keys and the stand-in's address:
-#   MELBOURNE_KEY=fake-vic  SYDNEY_KEY=fake-nsw  STATUS_TOKEN=test-token
-#   UPSTREAM_OVERRIDE=http://127.0.0.1:9790      (one per line)
+# Worker: worker/.dev.vars (gitignored) holds the fake keys, STATUS_TOKEN=test-token and
+# UPSTREAM_OVERRIDE=http://127.0.0.1:9790, one per line
 cd worker && npm ci && npx wrangler dev --ip 127.0.0.1 --port 8790 &
-../test/e2e.sh http://127.0.0.1:8790 http://127.0.0.1:8790/status test-token
+../test/e2e.py http://127.0.0.1:8790 http://127.0.0.1:8790/status test-token
 ```
 
-Results on 19 Dec 2026: both servers pass the 12 checks (11 on the home server, whose
-status is on its own port). On the Worker, 50 phones asking at once for one feed made 1
-agency call, and a feed answering HTML was tried 2 times in 35 s, not 35.
+`e2e.py` reads the 46 routes from `worker/src/routes.json` and checks every city. It asks
+the fake agency what it received, so it checks the headers too: Melbourne's two key headers,
+Sydney's `apikey`, Canberra's Basic `id:secret`, and no key at all for Brisbane and Adelaide.
+
+Results on 19 Dec 2026, main 5208fa9: the home server passes 35 checks and the Worker 36
+(it has the extra status-token check). On the Worker, 50 phones asking at once for one
+feed made 1 agency call, and a feed answering HTML was tried 2 times in 35 s, not 35. The
+deployed Worker answered a real Brisbane feed (open, 89 KB) on 19 Dec.
 
 When `city.rs` gains or changes a feed, redo the Worker's list
 (`cargo run -- --routes > worker/src/routes.json`); `cargo test` fails until it is.
