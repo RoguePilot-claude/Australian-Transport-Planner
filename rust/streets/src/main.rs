@@ -145,6 +145,13 @@ fn walk_flags(tags: &HashMap<&str, &str>) -> Option<u8> {
         return None;
     }
     let mut f = 0u8;
+    if matches!(
+        highway,
+        "living_street" | "residential" | "service" | "unclassified" | "tertiary" | "tertiary_link" | "secondary" | "secondary_link"
+            | "primary" | "primary_link" | "trunk" | "trunk_link" | "motorway" | "motorway_link" | "road"
+    ) {
+        f |= streets::ROAD;
+    }
     if highway == "steps" {
         f |= streets::STEPS;
     }
@@ -434,13 +441,13 @@ mod tests {
         assert_eq!(walk_flags(&t(&[("highway", "motorway")])), None);
         assert_eq!(walk_flags(&t(&[("highway", "residential"), ("foot", "no")])), None);
         assert_eq!(walk_flags(&t(&[("highway", "service"), ("access", "private")])), None);
-        assert_eq!(walk_flags(&t(&[("highway", "service"), ("access", "private"), ("foot", "yes")])), Some(0));
+        assert_eq!(walk_flags(&t(&[("highway", "service"), ("access", "private"), ("foot", "yes")])), Some(streets::ROAD));
         assert_eq!(walk_flags(&t(&[("highway", "path"), ("wheelchair", "no")])), Some(streets::NO_WHEELCHAIR));
         assert_eq!(walk_flags(&t(&[("highway", "trunk")])), None);
-        assert_eq!(walk_flags(&t(&[("highway", "trunk"), ("sidewalk", "both")])), Some(0));
+        assert_eq!(walk_flags(&t(&[("highway", "trunk"), ("sidewalk", "both")])), Some(streets::ROAD));
         assert_eq!(walk_flags(&t(&[("railway", "platform")])), Some(0));
         assert_eq!(walk_flags(&t(&[("highway", "service"), ("service", "driveway")])), None);
-        assert_eq!(walk_flags(&t(&[("highway", "service"), ("service", "parking_aisle")])), Some(0));
+        assert_eq!(walk_flags(&t(&[("highway", "service"), ("service", "parking_aisle")])), Some(streets::ROAD));
         assert_eq!(walk_flags(&t(&[("highway", "track")])), None);
         assert_eq!(walk_flags(&t(&[("highway", "track"), ("foot", "designated")])), Some(0));
         assert_eq!(walk_flags(&t(&[("highway", "path"), ("incline", "-12%")])), Some(streets::STEEP));
