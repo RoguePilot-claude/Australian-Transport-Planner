@@ -212,6 +212,59 @@ Rows are sorted by arrival, then number of changes, then label (so the order is 
 `compare` returns "Fastest" first, then one row per interchange sorted by arrival; a
 row identical to the fastest trip is kept and flagged so you still see it.
 
+### Walks along the streets (the walking map)
+
+Walks between stops used to be guesses: 1.3 times the straight line at 1.2 m/s plus a
+minute. With the city's **walking map** they are measured along the streets, and drawn on
+the map the way you would walk.
+
+- **Where it comes from**: OpenStreetMap. `.github/workflows/streets.yml` downloads
+  Geofabrik's Australia and New Zealand extracts each month, cuts out each city's area
+  (`City::viewbox`) with osmium, and `rust/streets` (`make-streets`) keeps the ways a person
+  can walk on (footpaths, paths, steps, pedestrian streets and ordinary streets; not
+  motorways, foot=no or private ways), joins them at junctions, simplifies each stretch's
+  shape to 1.5 m for drawing and drops pieces cut off from everything else. The files go on
+  the `streets` pre-release as `<city>.streets.zip`.
+- **Why offline, not a routing service**: a plan looks at hundreds of walks between stops,
+  every walk is needed again on each plan, and the app must work without a signal; a free
+  online router (OSRM's demo, openrouteservice) would mean thousands of requests per
+  timetable, rate limits, a key and terms to agree to, and no answer underground. The file
+  is a few MB to tens of MB per city (see the workflow's summary for each), downloaded once a
+  month with the timetable.
+- **Format** (`core/src/streets.rs`): junctions in millionths of a degree, each stretch's
+  two ends, length, flags (steps, wheelchair=no, wheelchair=yes, rough surface, incline over
+  8%) and drawing points, stored as differences with varint bincode in a deflated zip.
+- **On the phone** (`android/src/walking.rs`): downloaded with a timetable that was just
+  downloaded (and by the background job when it is a month old), or from Settings > Map.
+  Once per timetable, `StreetWalks::compute` searches out from every stop (Dijkstra over
+  the junctions, reusing its lists between searches) to the stops within 400 m in a straight
+  line, and keeps the street distance up to 1 km, and the step-free one, in `walks.cache`.
+  The timetable builder then times those walks as 60 s + metres / 1.2 m/s (plus two minutes
+  between platforms for two train stations); a pair over 1 km apart by street (a river or a
+  freeway between) gets no walk. Without the map, the old guess stays.
+- Walks on the map, and the walk from a place found or from you to a tapped stop, are found
+  with one search each (`streets::walk_between`), and the Nearest list sorts by walk.
+- OpenStreetMap's licence (ODbL) asks for credit, which Settings > Map gives, and for the
+  street map files themselves to be offered under the ODbL, which the release says.
+
+### Step-free trips
+
+The Step-free chip on the Trip tab, or Settings > Trips > Step-free trips, plans with a
+copy of the day's timetable built for it (`BuildOptions::step_free`):
+
+- trips the timetable marks `wheelchair_accessible = 2` are left out;
+- stations marked `wheelchair_boarding = 2` (the station's own value, or its platforms' when
+  they agree) can't be got on or off at, though trains still run through them
+  (`Timetable::blocked`, checked by the router where it boards and alights, and in
+  `latest_times`); the trip's own start and end are allowed and said;
+- walks take the step-free way (no steps, nothing marked wheelchair=no), or none.
+
+Each option then says plainly what the timetable doesn't know: "Step-free access not known
+at …", "Not known if the Tram 86 is step-free", or that the city's timetable has no
+step-free data at all. A live alert on the trip about a lift, escalator or ramp (how
+Melbourne's lift outages come) is named in the same note. Walking links written by hand
+(the Metro Tunnel concourses) and the timetable's own transfers are kept as they are.
+
 ### Later improvements
 
 - **Fewest changes as an option**: the router already keeps labels per number of trains,
