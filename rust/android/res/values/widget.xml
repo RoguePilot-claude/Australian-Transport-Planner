@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="widget_description">Your pinned trip step by step, or the next trains for a saved trip</string>
-    <string name="widget_next_description">The next train for a saved trip, big, or your pinned trip\'s next step</string>
-    <string name="widget_board_description">The next six trains for a saved trip, or your pinned trip step by step</string>
+    <string name="widget_description">Your pinned trip step by step, or the next departures for a saved trip</string>
+    <string name="widget_next_description">The next departure for a saved trip, big, or your pinned trip\'s next step</string>
+    <string name="widget_board_description">The next six departures for a saved trip, or your pinned trip step by step</string>
 
     <!-- The colours here are the Old look's; TripWidgetBase.java sets the chosen look's. -->
 

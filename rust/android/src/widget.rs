@@ -78,19 +78,28 @@ pub fn load_shared(cache: &Path) -> Result<Arc<Feed>, String> {
 
 /// The last live info the widget downloaded, kept briefly: a pinned trip redraws the widget
 /// every minute, and the feeds don't need fetching that often.
-static LIVE: Mutex<Option<(Instant, trainplanner_core::city::City, LiveFeed)>> = Mutex::new(None);
+static LIVE: Mutex<Option<(Instant, trainplanner_core::city::City, bool, LiveFeed)>> = Mutex::new(None);
 const LIVE_KEEP_SECS: u64 = 110;
 
-fn live_info(key: &str) -> Result<LiveFeed, ()> {
+/// The city's live info, kept for a couple of minutes. `buses`: the big bus feeds too (see
+/// [trainplanner_core::city::City::bus_trip_updates]), for a pinned trip that rides a bus.
+fn live_info(key: &str, buses: bool) -> Result<LiveFeed, ()> {
     let mut kept = LIVE.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some((at, c, feed)) = kept.as_ref() {
-        if at.elapsed().as_secs() < LIVE_KEEP_SECS && *c == city() {
+    if let Some((at, c, had_buses, feed)) = kept.as_ref() {
+        if at.elapsed().as_secs() < LIVE_KEEP_SECS && *c == city() && (*had_buses || !buses) {
             return Ok(feed.clone());
         }
     }
-    let feed = download_live(key, false).map_err(|e| log::warn!("widget: live info: {e}"))?;
-    *kept = Some((Instant::now(), city(), feed.clone()));
+    let feed = download_live(key, buses).map_err(|e| log::warn!("widget: live info: {e}"))?;
+    *kept = Some((Instant::now(), city(), buses, feed.clone()));
     Ok(feed)
+}
+
+/// Whether a pinned trip rides a bus, by its trips' ids ("bus:" in Melbourne and Sydney;
+/// a city whose buses share the trains' ids isn't told apart, and goes without bus delays
+/// on the widget).
+fn rides_bus(trip: &CurrentTrip) -> bool {
+    trip.trips.iter().any(|t| trainplanner_core::gtfs::Mode::of_id(t) == trainplanner_core::gtfs::Mode::Bus)
 }
 
 /// The timetable for the widget and the pinned trip's alerts, loaded when `wanted` and the
@@ -147,7 +156,7 @@ pub fn alerts_text(base: &Path) -> String {
         return PinNews { refresh_in, ..Default::default() }.encode_with(&g);
     }
     let when = pinned_news(session, &trip, date, now, None);
-    let feed = if when.refresh_in == WATCH_EVERY { Some(live_info(&key)) } else { None };
+    let feed = if when.refresh_in == WATCH_EVERY { Some(live_info(&key, rides_bus(&trip))) } else { None };
     let news = match &feed {
         None => when,
         Some(Ok(feed)) => pinned_news(session, &trip, date, now, Some(feed)),
@@ -218,7 +227,7 @@ pub fn saved_alerts_text(base: &Path) -> String {
     let mut empty = Session::default();
     let session = loaded.as_mut().map(|l| &mut l.1).unwrap_or(&mut empty);
     session.set_settings(settings);
-    let news = match live_info(&key) {
+    let news = match live_info(&key, false) {
         Ok(feed) => saved_news(session, &trips, back, date, now, &feed),
         Err(()) => PinNews { key: "keep".into(), refresh_in: trainplanner_core::savedwatch::WATCH_EVERY, ..Default::default() },
     };
@@ -274,7 +283,8 @@ pub fn widget_text(base: &Path, reverse: bool, rows: usize) -> String {
         Some(c) => (0..=1).contains(&(date.0 - c.date.0)),
         None => !favs.is_empty(),
     };
-    let live = if !live_on() || !live_wanted || !session.has_feed() { None } else { Some(live_info(&key)) };
+    let buses = pinned.as_ref().is_some_and(rides_bus);
+    let live = if !live_on() || !live_wanted || !session.has_feed() { None } else { Some(live_info(&key, buses)) };
     let state = match &live {
         None => LiveState::Off,
         Some(Err(())) => LiveState::Failed,
@@ -305,7 +315,7 @@ pub extern "system" fn Java_au_trainplanner_rust_Widgets_nativeView<'l>(
     };
     let rows = rows.clamp(1, trainplanner_core::widget::ROWS_BOARD as jint) as usize;
     let text = std::panic::catch_unwind(|| widget_text(Path::new(&dir), reverse != 0, rows))
-        .unwrap_or_else(|_| "ATP\u{1e}\u{1e}0\u{1e}\u{1e}0\u{1e}message\u{1e}Something went wrong working out the trains.".into());
+        .unwrap_or_else(|_| "ATP\u{1e}\u{1e}0\u{1e}\u{1e}0\u{1e}message\u{1e}Something went wrong working out the next departures.".into());
     env.new_string(text).map(|s| s.into_raw()).unwrap_or(std::ptr::null_mut())
 }
 

@@ -233,7 +233,7 @@ pub fn widget_view(
     let Some(fav) = favs.get(choice).or(favs.first()) else {
         return WidgetView::message(
             "ATP".into(),
-            "Set home and work in the app's Settings, or save a trip, to see its next trains here.",
+            "Set home and work in the app's Settings, or save a trip, to see its next departures here.",
             false,
         );
     };
@@ -274,7 +274,7 @@ pub fn widget_view(
     }
     trains.truncate(wanted);
     if trains.is_empty() {
-        return WidgetView::message(title, "No more trains today in the timetable.", true);
+        return WidgetView::message(title, "No more services today in the timetable.", true);
     }
     let shown = trains
         .iter()
@@ -697,7 +697,7 @@ mod tests {
         // A cancelled train is left out of live plans.
         feed.cancelled.insert("u1".into());
         let w = widget_view(&mut s, &favs, 0, false, ROWS, d, 7 * 3600 + 55 * 60, LiveState::Loaded(&feed));
-        assert_eq!(message(&w), "No more trains today in the timetable.");
+        assert_eq!(message(&w), "No more services today in the timetable.");
 
         // The way back has no trains in this tiny timetable.
         let back = widget_view(&mut s, &favs, 0, true, ROWS, d, 7 * 3600, LiveState::Failed);

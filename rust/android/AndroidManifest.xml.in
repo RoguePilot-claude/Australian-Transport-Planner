@@ -52,7 +52,7 @@
         <receiver
             android:name=".NextTrainWidget"
             android:exported="false"
-            android:label="Next train (ATP)">
+            android:label="Next departure (ATP)">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
             </intent-filter>
@@ -64,7 +64,7 @@
         <receiver
             android:name=".TripWidget"
             android:exported="false"
-            android:label="Next trains (ATP)">
+            android:label="Next departures (ATP)">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
             </intent-filter>

@@ -388,12 +388,18 @@ follow the real track; trams and buses are drawn stop to stop.
 Long-press the home screen, tap **Widgets**, find **ATP** and drag one of its three
 sizes onto the screen:
 
-- **Next train** (small, 2 × 1, stretches to 3 × 2): the next train's time, big, with how long
-  until it leaves, when it gets in, the platform and the train after.
-- **Next trains** (medium, 4 × 2): the next three trains, one row each: when it leaves and
+- **Next departure** (small, 2 × 1, stretches to 3 × 2, once called Next train): the next
+  train, tram, bus or ferry's time, big, with how long until it leaves, when it gets in, the
+  platform and the one after.
+- **Next departures** (medium, 4 × 2, once called Next trains): the next three, one row each: when it leaves and
   gets in, the quickest way to change, the platform, and a badge with how long until it leaves.
-- **Departure board** (large, 4 × 4, or 4 × 3 showing fewer): the next six trains, as Next
-  trains shows them.
+- **Departure board** (large, 4 × 4, or 4 × 3 showing fewer): the next six, as Next
+  departures shows them.
+
+The widgets work in every city: they use the city chosen in Settings, its timetable, its
+clock and its live info (a pinned trip's bus delays too, where the city's bus ids say
+they're buses). Each city keeps its own saved trips, so after switching city the widgets
+show that city's home and work or saved trip.
 
 Badges turn green, amber or red with live news when a key is set. The widgets show home to
 work once they're set in Settings; **Trip it shows** there picks a saved trip instead. They
@@ -413,7 +419,7 @@ While you have a trip pinned, the widgets follow that trip instead: what to do n
 and when to board, or where to get off and the next stop), when it leaves or gets in, and
 where you change after that. From half an hour before it leaves until it arrives, it updates
 about every minute (Android may hold these back a little to save battery). Once the trip is
-over, or you unpin it, the widgets go back to the saved trip. Next train shows only when
+over, or you unpin it, the widgets go back to the saved trip. Next departure shows only when
 the trip leaves or gets in and the next step.
 Tapping a widget while a trip is pinned opens the app on the **Current** tab, whichever
 tab you had open last.
