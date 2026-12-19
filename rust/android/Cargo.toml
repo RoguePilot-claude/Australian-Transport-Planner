@@ -17,6 +17,9 @@ log = "0.4"
 android_logger = "0.14"
 # Already in the build through Slint's Android backend; used for the home-screen widget.
 jni = "0.21"
+# Slint's element search, from its testing crate: how src/access.rs finds what's on screen for
+# TalkBack. Slint's internal crate, so it's pinned to the same version as slint.
+i-slint-backend-testing = "=1.19.1"
 
 [build-dependencies]
 slint-build = "1.19.1"

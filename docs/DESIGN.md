@@ -339,3 +339,17 @@ address in build 67). `rust/ui-test` taps every box in every look to keep it tha
   on the phone only; it is never in the repository, CI or the APK.
 - Walking links are in `rust/core/src/links.rs`; the command-line check takes
   `--links my_links.txt` to try others.
+
+## TalkBack
+
+Slint draws every screen itself and its Android backend tells Android nothing about them, so
+on its own TalkBack finds nothing to read. `rust/android/src/access.rs` walks Slint's elements
+(the app is built with Slint's debug info for this) for the accessible roles and labels in
+`app.slint`, and every half second while a screen reader is on sends Android the list when it
+has changed. `AccessBridge.java` gives it to TalkBack as virtual views of the window, so
+swiping moves between them; a double tap comes back as a tap at the element's middle, and
+TalkBack's scroll actions scroll the part of the screen they're in. An overlay that covers the
+screen sets `accessible-id: "modal"` so what's under it isn't read. Touching the screen to hear
+what's under your finger isn't supported: the app gets its touches straight from Android's
+input queue, which TalkBack's hover events don't reach as views. The UI tests check the list
+and the actions on the computer (`talkback` in rust/ui-test).

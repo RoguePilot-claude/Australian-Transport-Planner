@@ -738,3 +738,90 @@ mod big_text {
     }
 
 }
+
+#[cfg(test)]
+#[path = "../../android/src/access.rs"]
+mod access;
+
+#[cfg(test)]
+mod talkback {
+    //! What TalkBack is told about the screens (android/src/access.rs), and that its double
+    //! taps and scrolls work.
+    use super::access::{self, Action};
+    use super::*;
+    use slint::ComponentHandle;
+    use std::time::Duration;
+
+    const W: f32 = 411.;
+    const H: f32 = 914.;
+
+    fn tick() {
+        for _ in 0..6 {
+            i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(50));
+            slint::platform::update_timers_and_animations();
+        }
+    }
+
+    #[test]
+    fn talkback_reads_the_screen_in_order_and_acts_on_it() {
+        i_slint_backend_testing::init_no_event_loop();
+        let app = AppWindow::new().unwrap();
+        app.window().set_size(slint::LogicalSize::new(W, H));
+        app.set_ready(true);
+        app.show().unwrap();
+        app.set_city_choices(std::rc::Rc::new(slint::VecModel::from(vec![slint::SharedString::from("Melbourne"), "Sydney".into()])).into());
+        app.set_tab(3);
+        tick();
+        let (nodes, elements) = access::walk(&app, W, H);
+        assert_eq!(nodes.len(), elements.len());
+        assert!(nodes.len() > 10, "{nodes:#?}");
+        // The tabs at the bottom are read, once each, after the page.
+        let saved = nodes.iter().position(|n| n.kind == "tab" && n.label == "Saved").expect("the Saved tab");
+        assert!(!nodes.iter().any(|n| n.kind == "text" && n.label == "Saved"), "the tab's own writing isn't read twice");
+        let city = nodes.iter().position(|n| n.kind == "combo" && n.label == "City").expect("the City box");
+        assert!(city < saved, "top to bottom");
+        assert_eq!(nodes[city].value, "Melbourne");
+        // Settings scrolls, so the City box is in a scrolling part.
+        let scroll = nodes[city].parent.expect("in the scrolling part");
+        assert_eq!(nodes[scroll].kind, "scroll");
+        // Nothing below the screen.
+        assert!(nodes.iter().all(|n| n.rect[1] < H));
+        // Parents come before their children.
+        assert!(nodes.iter().enumerate().all(|(i, n)| n.parent.is_none_or(|p| p < i)));
+        let text = access::encode(7, &nodes, 2.0);
+        assert!(text.starts_with("ATP-A11Y 7\n"));
+        assert_eq!(text.lines().count(), nodes.len() + 1);
+        assert!(text.lines().all(|l| l.starts_with("ATP") || l.split('\t').count() == 10));
+
+        // A scroll moves the page on.
+        let before = nodes[city].rect[1];
+        access::act(app.window(), &elements[scroll], Action::Forward);
+        tick();
+        let (after, _) = access::walk(&app, W, H);
+        let moved = access::find(&after, "combo", "City").map(|n| n.rect[1]);
+        assert!(moved.is_none_or(|y| y < before), "scrolled forward: {before} -> {moved:?}");
+        access::act(app.window(), &access::walk(&app, W, H).1[scroll], Action::Backward);
+        tick();
+
+        // A double tap on the Saved tab opens it.
+        let (nodes, elements) = access::walk(&app, W, H);
+        let saved = nodes.iter().position(|n| n.kind == "tab" && n.label == "Saved").unwrap();
+        access::act(app.window(), &elements[saved], Action::Click);
+        tick();
+        assert_eq!(app.get_tab(), 2);
+    }
+
+    #[test]
+    fn a_dialog_hides_what_is_under_it() {
+        i_slint_backend_testing::init_no_event_loop();
+        let app = AppWindow::new().unwrap();
+        app.window().set_size(slint::LogicalSize::new(W, H));
+        app.set_ready(true);
+        app.show().unwrap();
+        app.set_ask_home(true);
+        tick();
+        let (nodes, _) = access::walk(&app, W, H);
+        assert!(access::find(&nodes, "button", "Later").is_some() || nodes.iter().any(|n| n.label == "Later"), "{nodes:#?}");
+        assert!(!nodes.iter().any(|n| n.kind == "tab"), "the tabs under the dialog aren't read: {nodes:#?}");
+    }
+}

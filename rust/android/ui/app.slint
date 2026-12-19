@@ -3743,6 +3743,9 @@ export component AppWindow inherits Window {
     if Chooser.open: Rectangle {
         x: 0; y: 0; width: root.width; height: root.height;
         background: #000000a0;
+        // TalkBack reads only what's on the dialog (see src/access.rs).
+        accessible-role: groupbox;
+        accessible-id: "modal";
         TouchArea { clicked => { Chooser.open = false; } }
         Card {
             property <length> room: root.height - root.top-inset - root.bottom-inset - 48px;
@@ -3801,6 +3804,9 @@ export component AppWindow inherits Window {
     if root.ask-home: Rectangle {
         x: 0; y: 0; width: root.width; height: root.height;
         background: #000000a0;
+        // TalkBack reads only what's on the dialog (see src/access.rs).
+        accessible-role: groupbox;
+        accessible-id: "modal";
         TouchArea { }
         Card {
             solid: true;

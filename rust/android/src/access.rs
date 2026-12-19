@@ -1,0 +1,292 @@
+//! TalkBack for the app's own screens. Slint draws every screen itself, and its Android
+//! backend tells Android nothing about what's on them, so TalkBack found nothing to read. This
+//! walks Slint's elements for the accessible roles and labels app.slint gives its buttons,
+//! tabs, boxes and text, and writes them as a list ([encode]) that AccessBridge.java turns
+//! into virtual views for TalkBack. A double tap or a scroll there comes back to [act].
+//!
+//! It has nothing Android-only in it, so the UI tests (rust/ui-test) run it on the screens too.
+
+use i_slint_backend_testing::{AccessibleRole, ElementHandle, ElementRoot};
+use std::collections::HashSet;
+use std::ops::ControlFlow;
+
+/// Set as `accessible-id` on an overlay that covers the screen (a dialog): what's under it
+/// isn't listed while it shows, as TalkBack would read it otherwise.
+pub const MODAL: &str = "modal";
+
+/// One thing TalkBack can read or act on.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Node {
+    /// What it is, for Android's class name: button, tab, combo, check, switch, edit, text,
+    /// image, progress, list, or scroll (a scrolling part of the screen holding others).
+    pub kind: &'static str,
+    pub label: String,
+    /// A box's choice or what's typed in it; empty for most.
+    pub value: String,
+    /// x, y, width and height in the window's logical pixels.
+    pub rect: [f32; 4],
+    /// Ticked or not, for a check box or switch.
+    pub checked: Option<bool>,
+    pub enabled: bool,
+    /// The scroll node it's in, by its place in the list.
+    pub parent: Option<usize>,
+}
+
+impl Node {
+    fn acts(&self) -> bool {
+        matches!(self.kind, "button" | "tab" | "combo" | "check" | "switch" | "edit")
+    }
+}
+
+fn kind(role: AccessibleRole) -> Option<&'static str> {
+    Some(match role {
+        AccessibleRole::Button | AccessibleRole::RadioButton => "button",
+        AccessibleRole::Tab => "tab",
+        AccessibleRole::Combobox | AccessibleRole::Spinbox => "combo",
+        AccessibleRole::Checkbox => "check",
+        AccessibleRole::Switch => "switch",
+        AccessibleRole::TextInput => "edit",
+        AccessibleRole::Text => "text",
+        AccessibleRole::Image => "image",
+        AccessibleRole::ProgressIndicator | AccessibleRole::Slider => "progress",
+        AccessibleRole::ListItem => "text",
+        _ => return None,
+    })
+}
+
+fn rect_of(e: &ElementHandle) -> [f32; 4] {
+    let (p, s) = (e.absolute_position(), e.size());
+    [p.x, p.y, s.width, s.height]
+}
+
+fn overlaps(a: [f32; 4], b: [f32; 4]) -> bool {
+    a[0] < b[0] + b[2] && b[0] < a[0] + a[2] && a[1] < b[1] + b[3] && b[1] < a[1] + a[3]
+}
+
+fn inside(a: [f32; 4], b: [f32; 4]) -> bool {
+    a[0] >= b[0] - 0.5 && a[1] >= b[1] - 0.5 && a[0] + a[2] <= b[0] + b[2] + 0.5 && a[1] + a[3] <= b[1] + b[3] + 0.5
+}
+
+/// What tells one element from another across two walks of the same screen.
+type Print = (String, String, [i32; 4]);
+
+fn print(e: &ElementHandle) -> Print {
+    let r = rect_of(e);
+    (
+        e.type_name().unwrap_or_default().to_string(),
+        e.accessible_label().unwrap_or_default().to_string(),
+        [r[0].round() as i32, r[1].round() as i32, r[2].round() as i32, r[3].round() as i32],
+    )
+}
+
+/// Everything on screen TalkBack should know about, `width` by `height` logical pixels, in
+/// reading order (top to bottom, then left to right; what's in a scrolling part follows it),
+/// with the element each came from.
+pub fn walk(root: &impl ElementRoot, width: f32, height: f32) -> (Vec<Node>, Vec<ElementHandle>) {
+    let window = [0.0, 0.0, width, height];
+    let mut all = Vec::new();
+    root.root_element().visit_descendants(|e| {
+        all.push(e);
+        ControlFlow::<()>::Continue(())
+    });
+    let mut found: Vec<(Node, Option<ElementHandle>)> = Vec::new();
+    // The scrolling parts so far: their place in `found` and what's inside them.
+    let mut scrolls: Vec<(usize, HashSet<Print>)> = Vec::new();
+    for e in all {
+        let ty = e.type_name().unwrap_or_default();
+        if e.accessible_id().is_some_and(|id| id == MODAL) || ty.contains("PopupWindow") || e.bases().is_some_and(|mut b| b.any(|t| t.contains("PopupWindow"))) {
+            // A dialog over the screen: only what's on it counts now.
+            found.clear();
+            scrolls.clear();
+            continue;
+        }
+        let r = rect_of(&e);
+        if r[2] < 1.0 || r[3] < 1.0 || !overlaps(r, window) || e.computed_opacity() < 0.05 {
+            continue;
+        }
+        let parent = scrolls.iter().rev().find(|(_, inner)| inner.contains(&print(&e))).map(|&(i, _)| i);
+        if let Some(p) = parent {
+            // Scrolled out of its part of the screen.
+            if !overlaps(r, found[p].0.rect) {
+                continue;
+            }
+        }
+        if ty == "Flickable" {
+            let inner: HashSet<Print> = e.query_descendants().match_descendants().find_all().iter().map(print).collect();
+            let node = Node { kind: "scroll", label: String::new(), value: String::new(), rect: r, checked: None, enabled: true, parent };
+            scrolls.push((found.len(), inner));
+            found.push((node, Some(e)));
+            continue;
+        }
+        let Some(kind) = e.accessible_role().and_then(kind) else { continue };
+        let label = e.accessible_label().unwrap_or_default().trim().to_string();
+        let value = e.accessible_value().unwrap_or_default().trim().to_string();
+        if label.is_empty() && value.is_empty() && kind != "edit" {
+            continue;
+        }
+        let checked = if matches!(kind, "check" | "switch") { e.accessible_checked() } else { None };
+        let enabled = e.accessible_enabled().unwrap_or(true);
+        found.push((Node { kind, label, value, rect: r, checked, enabled, parent }, Some(e)));
+    }
+    tidy(&mut found);
+    order(found)
+}
+
+/// Writing inside a button (or tab, box…) is read as part of it, so it goes; a text box with
+/// no label of its own takes the writing just above it ("From"), which goes too.
+fn tidy(found: &mut Vec<(Node, Option<ElementHandle>)>) {
+    let mut gone = vec![false; found.len()];
+    for i in 0..found.len() {
+        let n = &found[i].0;
+        if n.kind == "text" && found.iter().any(|(a, _)| a.acts() && !a.label.is_empty() && inside(n.rect, a.rect)) {
+            gone[i] = true;
+        }
+    }
+    for i in 0..found.len() {
+        if found[i].0.kind != "edit" || !found[i].0.label.is_empty() {
+            continue;
+        }
+        let r = found[i].0.rect;
+        let above = (0..found.len())
+            .filter(|&j| !gone[j] && found[j].0.kind == "text" && found[j].0.parent == found[i].0.parent)
+            .filter(|&j| {
+                let t = found[j].0.rect;
+                let gap = r[1] - (t[1] + t[3]);
+                (-1.0..30.0).contains(&gap) && t[0] < r[0] + r[2] && r[0] < t[0] + t[2]
+            })
+            .min_by(|&a, &b| (r[1] - found[a].0.rect[1]).total_cmp(&(r[1] - found[b].0.rect[1])));
+        if let Some(j) = above {
+            found[i].0.label = found[j].0.label.clone();
+            gone[j] = true;
+        }
+    }
+    // Remove from the end, numbering the parents again for what's left.
+    let mut new_index = vec![None; found.len()];
+    let mut kept = 0;
+    for i in 0..found.len() {
+        if !gone[i] {
+            new_index[i] = Some(kept);
+            kept += 1;
+        }
+    }
+    let old = std::mem::take(found);
+    for (i, (mut n, e)) in old.into_iter().enumerate() {
+        if gone[i] {
+            continue;
+        }
+        n.parent = n.parent.and_then(|p| new_index[p]);
+        found.push((n, e));
+    }
+}
+
+/// Puts the nodes in reading order, each scrolling part's nodes right after it, drops empty
+/// scrolling parts, and numbers the parents again.
+fn order(found: Vec<(Node, Option<ElementHandle>)>) -> (Vec<Node>, Vec<ElementHandle>) {
+    let kids = |p: Option<usize>| {
+        let mut k: Vec<usize> = (0..found.len()).filter(|&i| found[i].0.parent == p).collect();
+        k.sort_by(|&a, &b| {
+            let (ra, rb) = (found[a].0.rect, found[b].0.rect);
+            // Rows a few pixels apart read as one line, left to right.
+            if (ra[1] - rb[1]).abs() < 4.0 { ra[0].total_cmp(&rb[0]) } else { ra[1].total_cmp(&rb[1]) }
+        });
+        k
+    };
+    fn has_any(found: &[(Node, Option<ElementHandle>)], i: usize) -> bool {
+        found.iter().enumerate().any(|(j, (n, _))| n.parent == Some(i) && (n.kind != "scroll" || has_any(found, j)))
+    }
+    fn emit(
+        found: &[(Node, Option<ElementHandle>)],
+        kids: &dyn Fn(Option<usize>) -> Vec<usize>,
+        from: Option<usize>,
+        new_parent: Option<usize>,
+        out: &mut Vec<(Node, ElementHandle)>,
+    ) {
+        for i in kids(from) {
+            if found[i].0.kind == "scroll" && !has_any(found, i) {
+                continue;
+            }
+            let mut n = found[i].0.clone();
+            n.parent = new_parent;
+            let at = out.len();
+            out.push((n, found[i].1.clone().expect("every node has its element")));
+            if found[i].0.kind == "scroll" {
+                emit(found, kids, Some(i), Some(at), out);
+            }
+        }
+    }
+    let mut out: Vec<(Node, ElementHandle)> = Vec::new();
+    emit(&found, &kids, None, None, &mut out);
+    out.into_iter().unzip()
+}
+
+/// The list for AccessBridge.java: a first line `ATP-A11Y <generation>`, then a line for each
+/// node with its kind, label, value, x, y, width and height in the phone's pixels (`scale` to
+/// a logical pixel), checked (-1 not a check box, 0, 1), enabled (0, 1) and parent (-1 none),
+/// split by tabs.
+pub fn encode(generation: u64, nodes: &[Node], scale: f32) -> String {
+    let clean = |s: &str| s.replace(['\t', '\n', '\r'], " ");
+    let mut out = format!("ATP-A11Y {generation}\n");
+    for n in nodes {
+        let px = |v: f32| (v * scale).round() as i32;
+        out += &format!(
+            "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\n",
+            n.kind,
+            clean(&n.label),
+            clean(&n.value),
+            px(n.rect[0]),
+            px(n.rect[1]),
+            px(n.rect[2]),
+            px(n.rect[3]),
+            n.checked.map(|c| c as i32).unwrap_or(-1),
+            n.enabled as i32,
+            n.parent.map(|p| p as i32).unwrap_or(-1),
+        );
+    }
+    out
+}
+
+/// What TalkBack asked for.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Action {
+    /// A double tap: a tap at the middle of the element.
+    Click,
+    /// Scroll a scrolling part on by most of its height, or back.
+    Forward,
+    Backward,
+}
+
+impl Action {
+    #[allow(dead_code)] // used on Android
+    pub fn from_code(code: i32) -> Option<Action> {
+        match code {
+            0 => Some(Action::Click),
+            1 => Some(Action::Forward),
+            2 => Some(Action::Backward),
+            _ => None,
+        }
+    }
+}
+
+/// Does `action` on `e`, in `window`.
+pub fn act(window: &slint::Window, e: &ElementHandle, action: Action) {
+    use slint::platform::{PointerEventButton, WindowEvent};
+    let r = rect_of(e);
+    match action {
+        Action::Click => {
+            let position = slint::LogicalPosition::new(r[0] + r[2] / 2.0, r[1] + r[3] / 2.0);
+            let button = PointerEventButton::Left;
+            window.dispatch_event(WindowEvent::PointerMoved { position });
+            window.dispatch_event(WindowEvent::PointerPressed { position, button });
+            window.dispatch_event(WindowEvent::PointerReleased { position, button });
+            window.dispatch_event(WindowEvent::PointerExited);
+        }
+        Action::Forward => e.scroll(0.0, -r[3] * 0.8),
+        Action::Backward => e.scroll(0.0, r[3] * 0.8),
+    }
+}
+
+/// The elements matching `label` and `kind` in `nodes`, for tests.
+#[allow(dead_code)] // for the UI tests
+pub fn find<'a>(nodes: &'a [Node], kind: &str, label: &str) -> Option<&'a Node> {
+    nodes.iter().find(|n| n.kind == kind && n.label == label)
+}

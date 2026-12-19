@@ -45,6 +45,7 @@ use std::collections::HashSet;
 
 slint::include_modules!();
 
+mod access;
 mod appcheck;
 mod location;
 mod tiles_store;
@@ -684,12 +685,111 @@ pub fn run(base_dir: PathBuf, external_dir: Option<PathBuf>) -> Result<(), slint
         location_tick(ui, app);
     });
     let glide_timer = every(&ui, &app, Duration::from_millis(80), glide_tick);
+    // TalkBack: whether it's on every few seconds, and while it is, what's on screen.
+    let talkback_timer = every(&ui, &app, Duration::from_millis(500), |ui, _| talkback_tick(ui));
 
     let result = ui.run();
     drop(glide_timer);
+    drop(talkback_timer);
     drop(loc_timer);
     drop(ticker);
     result
+}
+
+thread_local! {
+    /// TalkBack: whether it's on (with the tick it was last asked), the elements of the list
+    /// last sent to Android, that list's number and its text, and the window they're in.
+    static TALKBACK: std::cell::RefCell<Talkback> = std::cell::RefCell::new(Talkback::default());
+}
+
+#[derive(Default)]
+struct Talkback {
+    on: bool,
+    ticks: u32,
+    generation: u64,
+    elements: Vec<i_slint_backend_testing::ElementHandle>,
+    sent: String,
+    window: Option<slint::Weak<AppWindow>>,
+}
+
+/// Every half second: every 6th asks Android whether TalkBack (or another screen reader) is
+/// on, which also sets up AccessBridge.java the first time; while it's on, sends what's on
+/// screen when it has changed (see access.rs).
+fn talkback_tick(ui: &AppWindow) {
+    let ask = TALKBACK.with(|t| {
+        let mut t = t.borrow_mut();
+        t.ticks = t.ticks.wrapping_add(1);
+        t.ticks % 6 == 1
+    });
+    if ask {
+        let on = widget::call_static_string("au.trainplanner.rust.AccessBridge", "wanted").is_ok_and(|s| s.trim() == "1");
+        TALKBACK.with(|t| {
+            let mut t = t.borrow_mut();
+            if t.on != on {
+                log::info!("talkback: {}", if on { "on" } else { "off" });
+                t.sent.clear();
+            }
+            t.on = on;
+            t.window = Some(ui.as_weak());
+        });
+    }
+    if TALKBACK.with(|t| t.borrow().on) {
+        talkback_send(ui);
+    }
+}
+
+/// Sends Android the list of what's on screen, when it's changed since the last one.
+fn talkback_send(ui: &AppWindow) {
+    let size = ui.window().size();
+    let scale = ui.window().scale_factor().max(0.1);
+    let (nodes, elements) = access::walk(ui, size.width as f32 / scale, size.height as f32 / scale);
+    let body = access::encode(0, &nodes, scale);
+    let text = TALKBACK.with(|t| {
+        let mut t = t.borrow_mut();
+        if t.sent == body {
+            return None;
+        }
+        t.generation += 1;
+        t.sent = body;
+        t.elements = elements;
+        Some(access::encode(t.generation, &nodes, scale))
+    });
+    if let Some(text) = text {
+        if let Err(e) = widget::call_static_text("au.trainplanner.rust.AccessBridge", "update", &text) {
+            log::warn!("talkback: {e}");
+        }
+    }
+}
+
+/// A double tap or a scroll from TalkBack, on the list numbered `generation`: done on the
+/// UI's thread, then the screen is sent again.
+fn talkback_action(generation: u64, index: usize, code: i32) {
+    let Some(action) = access::Action::from_code(code) else { return };
+    let _ = slint::invoke_from_event_loop(move || {
+        let (element, ui) = TALKBACK.with(|t| {
+            let t = t.borrow();
+            let element = if t.generation == generation { t.elements.get(index).cloned() } else { None };
+            (element, t.window.as_ref().and_then(|w| w.upgrade()))
+        });
+        let (Some(element), Some(ui)) = (element, ui) else { return };
+        access::act(ui.window(), &element, action);
+        talkback_send(&ui);
+    });
+}
+
+/// Called by AccessBridge.nativeAction(int generation, int index, int action) on Android's
+/// own thread: 0 a double tap, 1 scroll on, 2 scroll back.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_au_trainplanner_rust_AccessBridge_nativeAction(
+    _env: jni::JNIEnv,
+    _class: jni::objects::JClass,
+    generation: jni::sys::jint,
+    index: jni::sys::jint,
+    action: jni::sys::jint,
+) {
+    if let (Ok(g), Ok(i)) = (u64::try_from(generation), usize::try_from(index)) {
+        talkback_action(g, i, action);
+    }
 }
 
 /// Downloading or importing a timetable.
