@@ -523,7 +523,17 @@ impl<'a> Walker<'a> {
     /// Every junction within `limit_m` metres of walking from `from`; a step-free search
     /// leaves out steps and parts marked not for wheelchairs.
     pub fn search(&mut self, from: Snap, limit_m: f64, step_free: bool) {
+        self.search_for(from, limit_m, step_free, &[]);
+    }
+
+    /// [Walker::search], stopping early once the ends of every edge in `targets` are settled
+    /// (their walks are then known); an empty list searches out to the limit.
+    pub fn search_for(&mut self, from: Snap, limit_m: f64, step_free: bool, targets: &[Snap]) {
         self.reset();
+        let mut waiting: Vec<u32> = targets.iter().flat_map(|t| [self.s.ea[t.edge as usize], self.s.eb[t.edge as usize]]).collect();
+        waiting.sort_unstable();
+        waiting.dedup();
+        let early = !waiting.is_empty();
         self.from = Some(from);
         let s = self.s;
         let e = from.edge as usize;
@@ -535,6 +545,14 @@ impl<'a> Walker<'a> {
         while let Some(Reverse((d, v))) = self.heap.pop() {
             if d > self.dist[v as usize] {
                 continue;
+            }
+            if early {
+                if let Ok(k) = waiting.binary_search(&v) {
+                    waiting.remove(k);
+                    if waiting.is_empty() {
+                        break;
+                    }
+                }
             }
             let rough = self.rough[v as usize];
             let (lo, hi) = (s.adj_start[v as usize] as usize, s.adj_start[v as usize + 1] as usize);
@@ -660,7 +678,7 @@ pub fn walk_between(s: &Streets, a: LatLon, b: LatLon, limit_m: f64, step_free: 
     const SNAP_M: f64 = 250.0;
     let (sa, sb) = (s.snap(a, SNAP_M, step_free)?, s.snap(b, SNAP_M, step_free)?);
     let mut w = Walker::new(s);
-    w.search(sa, limit_m, step_free);
+    w.search_for(sa, limit_m, step_free, &[sb]);
     w.walk_to(a, &sb, b)
 }
 
@@ -669,9 +687,11 @@ pub fn walk_between(s: &Streets, a: LatLon, b: LatLon, limit_m: f64, step_free: 
 pub fn walk_metres_to_many(s: &Streets, from: LatLon, to: &[LatLon], limit_m: f64, step_free: bool) -> Vec<Option<f64>> {
     const SNAP_M: f64 = 250.0;
     let Some(start) = s.snap(from, SNAP_M, step_free) else { return vec![None; to.len()] };
+    let snaps: Vec<Option<Snap>> = to.iter().map(|&p| s.snap(p, SNAP_M, step_free)).collect();
+    let targets: Vec<Snap> = snaps.iter().flatten().copied().collect();
     let mut w = Walker::new(s);
-    w.search(start, limit_m, step_free);
-    to.iter().map(|&p| s.snap(p, SNAP_M, step_free).and_then(|t| w.metres_to(&t))).collect()
+    w.search_for(start, limit_m, step_free, &targets);
+    snaps.iter().map(|t| t.and_then(|t| w.metres_to(&t))).collect()
 }
 
 /// Street walks between stops close together, worked out once for a timetable and a street
@@ -769,7 +789,8 @@ impl StreetWalks {
             }
             // Pairs that can't both reach a street are left out (the straight estimate stays).
             let Some(from) = snaps[i] else { continue };
-            walker.search(from, limit_m, false);
+            let targets: Vec<Snap> = near.iter().filter_map(|&j| snaps[j]).collect();
+            walker.search_for(from, limit_m, false, &targets);
             let mut need_free = false;
             let mut found: Vec<(usize, Option<f64>)> = Vec::new();
             for &j in &near {
@@ -783,7 +804,8 @@ impl StreetWalks {
             let mut free: HashMap<usize, Option<f64>> = HashMap::new();
             if need_free {
                 if let Some(ff) = free_snaps[i] {
-                    walker.search(ff, limit_m, true);
+                    let targets: Vec<Snap> = found.iter().filter_map(|&(j, _)| free_snaps[j]).collect();
+                    walker.search_for(ff, limit_m, true, &targets);
                     for &(j, _) in &found {
                         if let Some(to) = free_snaps[j] {
                             free.insert(j, walker.metres_to(&to));
