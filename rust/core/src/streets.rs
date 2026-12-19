@@ -447,7 +447,7 @@ impl Streets {
     pub fn name_near(&self, p: LatLon, max_m: f64) -> Option<String> {
         let info = self.bikes.as_ref()?;
         let snap = self.snap_any(p, max_m, |e| info.name(e).is_some())?;
-        info.name(snap.edge).map(str::to_string)
+        info.name(snap.edge).and_then(crate::guidance::tidy_name)
     }
 
     pub(crate) fn snap_any(&self, p: LatLon, max_m: f64, keep: impl Fn(u32) -> bool) -> Option<Snap> {

@@ -2051,6 +2051,8 @@ fn wire_location(ui: &AppWindow, app: &Shared) {
     ui.on_tab_shown(move |tab| {
         let ui = weak.unwrap();
         location_tick(&ui, &a);
+        // Lists under the From and To boxes close when another page opens.
+        hide_box_matches(&ui);
         // Plan shows trains and Ride shows rides: a plan of the other kind goes.
         if tab == 0 || tab == 6 {
             let other = {
@@ -2179,6 +2181,8 @@ fn wire_map_picks(ui: &AppWindow, app: &Shared) {
     let a = app.clone();
     ui.on_pick_on_map(move |target| {
         let ui = weak.unwrap();
+        // The recent places under the box close: the map picks instead.
+        hide_box_matches(&ui);
         ui.set_pick_target(target);
         ui.set_map_note("".into());
         show_finds(&ui, &a, Vec::new());
@@ -3224,7 +3228,7 @@ fn show_selected_map(ui: &AppWindow, app: &Shared) {
         let selected = if g.route_hidden { None } else { g.maps.get(g.selected) };
         match pinned.as_ref().or(selected) {
             Some(e) => match &e.map {
-                Some(m) => (e.title.clone(), e.subtitle.clone(), legend_rows(m), m.is_empty()),
+                Some(m) => (e.title.clone(), e.subtitle.clone(), legend_rows(m, g.session.settings().vehicle.noun()), m.is_empty()),
                 None => (e.title.clone(), e.subtitle.clone(), Vec::new(), true),
             },
             None => (String::new(), String::new(), Vec::new(), true),
@@ -3394,7 +3398,8 @@ fn ride_tick(ui: &AppWindow, app: &Shared) {
     nav_tick(ui, app);
 }
 
-fn legend_rows(m: &JourneyMap) -> Vec<LegendRow> {
+/// The map's key; `ridden` names what bike routes are ridden on ("Bike", "Scooter").
+fn legend_rows(m: &JourneyMap, ridden: &str) -> Vec<LegendRow> {
     let mut seen: HashSet<String> = HashSet::new();
     m.legs
         .iter()
@@ -3407,7 +3412,7 @@ fn legend_rows(m: &JourneyMap) -> Vec<LegendRow> {
                     Some(what) => format!("{what} (dashed)").into(),
                     None => "Walk (dashed)".into(),
                 },
-                MapLegKind::Bike => format!("Bike: {}", l.line.as_deref().unwrap_or("ride").to_lowercase()).into(),
+                MapLegKind::Bike => format!("{ridden}: {}", l.line.as_deref().unwrap_or("ride").to_lowercase()).into(),
                 MapLegKind::Bus => {
                     let line = l.line.as_deref().unwrap_or("bus");
                     format!("Replacement bus: {} (orange, dashed)", line.strip_suffix(" replacement bus").unwrap_or(line)).into()

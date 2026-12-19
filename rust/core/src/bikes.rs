@@ -1116,13 +1116,18 @@ impl<'m, 'a> Search<'m, 'a> {
             v.dedup_by(|a, b| geo::metres(*a, *b) < 0.3);
         }
         let (climb_m, descent_m) = if m.has_heights() && heights.len() >= 2 {
+            // Counted only once a rise or fall passes a few metres, so the heights' own
+            // wobble from junction to junction (and a bridge's deck) adds no climbing.
+            const STEP: f64 = 3.0;
             let (mut up, mut down) = (0.0, 0.0);
-            for w in heights.windows(2) {
-                let d = w[1] - w[0];
-                if d > 0.0 {
-                    up += d;
-                } else {
-                    down -= d;
+            let mut base = heights[0];
+            for &h in &heights[1..] {
+                if h >= base + STEP {
+                    up += h - base;
+                    base = h;
+                } else if h <= base - STEP {
+                    down += base - h;
+                    base = h;
                 }
             }
             (Some(up), Some(down))

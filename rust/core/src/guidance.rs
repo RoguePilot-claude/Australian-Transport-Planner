@@ -155,6 +155,38 @@ pub struct Guide {
     pub metres: f64,
 }
 
+/// A street's name as it's said: the first of a list ("A Trail;B Trail"), capitals where the
+/// map has none, a last word written short said in full ("Smith St" as "Smith Street"), and
+/// nothing for a name that's only a number or a code.
+pub fn tidy_name(raw: &str) -> Option<String> {
+    let first = raw.split(';').next().unwrap_or("").trim();
+    if first.is_empty() || !first.chars().any(|c| c.is_alphabetic()) {
+        return None;
+    }
+    let mut words: Vec<String> = first.split_whitespace().map(str::to_string).collect();
+    if first.chars().all(|c| !c.is_uppercase()) {
+        for w in &mut words {
+            let mut c = w.chars();
+            if let Some(f) = c.next() {
+                *w = f.to_uppercase().collect::<String>() + c.as_str();
+            }
+        }
+    }
+    const SHORT: [(&str, &str); 18] = [
+        ("St", "Street"), ("Rd", "Road"), ("Ave", "Avenue"), ("Av", "Avenue"), ("Hwy", "Highway"), ("Pde", "Parade"),
+        ("Cres", "Crescent"), ("Ct", "Court"), ("Dr", "Drive"), ("Pl", "Place"), ("Tce", "Terrace"), ("Gr", "Grove"),
+        ("Bvd", "Boulevard"), ("Blvd", "Boulevard"), ("Cl", "Close"), ("Ln", "Lane"), ("Hwy.", "Highway"), ("St.", "Street"),
+    ];
+    if words.len() > 1 {
+        if let Some(last) = words.last_mut() {
+            if let Some((_, full)) = SHORT.iter().find(|(s, _)| s == last) {
+                *last = full.to_string();
+            }
+        }
+    }
+    Some(words.join(" "))
+}
+
 /// Degrees clockwise from north, from `a` to `b`.
 fn bearing(a: LatLon, b: LatLon) -> f64 {
     let dx = (b.lon - a.lon) * geo::m_per_deg_lon(a.lat);
@@ -248,11 +280,21 @@ impl Guide {
                 _ => 0.0,
             }
         };
-        let name = |e: u32| info.name(e).map(str::to_string);
+        let name = |e: u32| info.name(e).and_then(tidy_name);
         let off_road = |p: Part| matches!(p, Part::Path | Part::Footpath | Part::Walk);
         let road_stress = |e: u32| {
             let b = info.edge[e as usize];
             if kind_of(b) == KIND_ROAD { stress_of(b) } else { 0 }
+        };
+        // Traffic lights here: the map marks junctions within 25 m of a signal, so a lane
+        // beside a signalled corner is marked too. Said only at a real intersection: four
+        // ways or more, or three roads that aren't lanes.
+        let lights_at = |v: u32| {
+            if !bm.has_lights(v) {
+                return false;
+            }
+            let ways: Vec<u32> = (s.adj_start[v as usize]..s.adj_start[v as usize + 1]).map(|k| s.adj[k as usize]).collect();
+            ways.len() >= 4 || (ways.len() == 3 && ways.iter().all(|&e| road_stress(e) >= 2))
         };
         let mut raw: Vec<Raw> = Vec::new();
         for i in 0..route.path.len() {
@@ -306,7 +348,7 @@ impl Guide {
                 let st = road_stress(e);
                 // Off the road, every road crossed; on it, only one busier than yours.
                 let wanted = off_road(part_in) || off_road(part_out) || st > riding_stress || st >= 3;
-                wanted.then(|| Crossing { name: name(e), lights: bm.has_lights(v), stress: st })
+                wanted.then(|| Crossing { name: name(e), lights: lights_at(v), stress: st })
             });
             raw.push(Raw {
                 at: node_at(v),
@@ -320,7 +362,7 @@ impl Guide {
                 name_out,
                 part_in,
                 part_out,
-                lights: bm.has_lights(v),
+                lights: lights_at(v),
             });
         }
         // Junctions within 20 m of each other (a roundabout, the islands of a big
@@ -328,7 +370,7 @@ impl Guide {
         let mut groups: Vec<Raw> = Vec::new();
         for r in raw {
             match groups.last_mut() {
-                Some(g) if r.along - g.along < 20.0 => {
+                Some(g) if r.along - g.along < 30.0 => {
                     g.b_out = r.b_out;
                     g.choice |= r.choice;
                     g.straighter |= r.straighter;
@@ -706,6 +748,12 @@ impl Navigator {
                 self.near[i] = true;
                 self.far[i] = true;
                 up.speak.push(self.guide.words(m, None));
+                // The next thing close behind this one: no "In 50 metres" for it straight after.
+                if let Some(n) = self.guide.maneuvers.get(i + 1) {
+                    if n.along_m - m.along_m < 80.0 {
+                        self.far[i + 1] = true;
+                    }
+                }
             } else if !self.far[i] && d <= far_at && d > near_at + 30.0 {
                 self.far[i] = true;
                 up.speak.push(self.guide.words(m, Some(d)));
@@ -800,6 +848,16 @@ mod tests {
     }
 
     #[test]
+    fn names_are_said_tidily() {
+        assert_eq!(tidy_name("Capital City Trail;Main Yarra Trail").as_deref(), Some("Capital City Trail"));
+        assert_eq!(tidy_name("smith st").as_deref(), Some("Smith Street"));
+        assert_eq!(tidy_name("Hoddle Hwy").as_deref(), Some("Hoddle Highway"));
+        assert_eq!(tidy_name("St Kilda Road").as_deref(), Some("St Kilda Road"));
+        assert_eq!(tidy_name("123").as_deref(), None);
+        assert_eq!(tidy_name(" ").as_deref(), None);
+    }
+
+    #[test]
     fn the_riding_screen_shows_the_next_thing_and_whats_left() {
         let (g, _) = guide();
         let total = g.total_m();
@@ -810,7 +868,7 @@ mod tests {
         assert!(v.cross);
         assert_eq!(v.street, "Merri Creek Trail");
         assert!(v.text.starts_with("Cross Main Road at the lights, then turn left"), "{}", v.text);
-        assert!((v.to_next_m - 330.0).abs() < 5.0, "{}", v.to_next_m);
+        assert!((300.0..=331.0).contains(&v.to_next_m), "{}", v.to_next_m);
         assert!((v.heading - 0.0).abs() < 5.0 || (v.heading - 360.0).abs() < 5.0, "north: {}", v.heading);
         // Past the turn: on Quiet Street, heading west, the end next.
         let p = point_at(&nav.guide.points, &nav.guide.cum, 400.0);

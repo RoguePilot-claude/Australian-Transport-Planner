@@ -28,6 +28,11 @@ const STATION_RIDE_S: f64 = 40.0 * 60.0;
 const PARK_S: Seconds = 120;
 const BOARD_S: Seconds = 60;
 
+/// A ride shorter than this to or from a station isn't shown as a leg.
+const MIN_LEG_M: f64 = 30.0;
+/// Riding to a station this close isn't worth the bike: it's a walk.
+const MIN_PARK_RIDE_M: f64 = 250.0;
+
 /// A spot this close to a station is walked from there when the train ends nearer it.
 const WALK_ON_M: f64 = 1200.0;
 
@@ -105,14 +110,18 @@ pub fn plan(inp: &Input) -> Result<Vec<OptionView>, String> {
         return Err("From and To are the same place.".into());
     }
     let mut out: Vec<OptionView> = Vec::new();
-    let mut lengths: Vec<f64> = Vec::new();
+    let mut found: Vec<BikeRoute> = Vec::new();
     for p in Profile::ALL {
         let Some(r) = bm.route(pa, pb, rider(inp, p), straight * 2.5 + 5000.0) else { continue };
         // Two kinds that find the same way show once, under the first.
-        if lengths.iter().any(|m| (m - r.metres).abs() < 15.0) {
+        if found.iter().any(|f| same_way(f, &r)) {
             continue;
         }
-        lengths.push(r.metres);
+        // Riding a little and walking the bike the rest isn't a ride.
+        if r.metres_on(Part::Walk) > 0.5 * r.metres {
+            continue;
+        }
+        found.push(r.clone());
         if r.range_m() > limit {
             out.push(too_far(inp, &r));
             continue;
@@ -143,6 +152,23 @@ pub fn plan(inp: &Input) -> Result<Vec<OptionView>, String> {
         v.plan_order = i;
     }
     Ok(out)
+}
+
+/// Whole minutes, rounded, at least one: the same as each leg's own minutes.
+fn mins(seconds: Seconds) -> Seconds {
+    ((seconds + 30) / 60).max(1)
+}
+
+/// Whether two routes go the same way: nearly all of each one's riding on the other's
+/// streets.
+fn same_way(a: &BikeRoute, b: &BikeRoute) -> bool {
+    let shared = |x: &BikeRoute, y: &BikeRoute| {
+        let edges: std::collections::HashSet<u32> = y.path.iter().map(|r| r.edge).collect();
+        let total: f64 = x.path.iter().map(|r| r.metres).sum();
+        let on: f64 = x.path.iter().filter(|r| edges.contains(&r.edge)).map(|r| r.metres).sum();
+        total <= 0.0 || on / total >= 0.95
+    };
+    (a.metres - b.metres).abs() < 15.0 || (shared(a, b) && shared(b, a))
 }
 
 /// A route over the longest ride allowed: listed, saying so, with no times.
@@ -202,7 +228,7 @@ fn bike_only(inp: &Input, r: &BikeRoute, start: Seconds, pa: LatLon, pb: LatLon)
     OptionView {
         label: label_of(inp, r),
         arrive: clock(end),
-        minutes: ((end - start) / 60).max(1).to_string(),
+        minutes: mins(end - start).to_string(),
         changes: "0".into(),
         wait: "0".into(),
         walk: r.walk_minutes().to_string(),
@@ -268,7 +294,8 @@ fn with_train(
     let first = j.legs[0].from();
     let first_name = tt.station(first).name.clone();
     let (r0, start0, ending) = before;
-    let mut legs = vec![bike_leg(inp, r0, start0, &from_name, &first_name, ending)];
+    // A ride of a few metres (starting at the station) isn't a leg of its own.
+    let mut legs = if r0.metres >= MIN_LEG_M { vec![bike_leg(inp, r0, start0, &from_name, &first_name, ending)] } else { Vec::new() };
     legs.extend(j.legs.iter().map(|l| leg_view(tt, l)));
     let mut end = j.arrival();
     let mut map = map_with_walks(j, tt, inp.shapes, Some(inp.streets), false);
@@ -286,12 +313,14 @@ fn with_train(
     } else {
         format!("You're at {first_name}. Park the {thing} there.")
     };
-    let mut rides = vec![(r0.clone(), at_first)];
+    let mut rides = if r0.metres >= MIN_LEG_M { vec![(r0.clone(), at_first)] } else { Vec::new() };
     if let (Some((r1, start1)), Some(pb)) = (after, pb) {
         let last = j.legs.last().unwrap().to();
         let to_name = inp.to.name.clone();
-        legs.push(bike_leg(inp, r1, start1, &tt.station(last).name, &to_name, ""));
-        if let Some(first) = legs.first_mut() {
+        if r1.metres >= MIN_LEG_M {
+            legs.push(bike_leg(inp, r1, start1, &tt.station(last).name, &to_name, ""));
+        }
+        if let Some(first) = legs.first_mut().filter(|l| l.kind == "bike") {
             first.note.push_str(&format!(". Riding {:.1} km in all", (r0.ridden_m() + r1.ridden_m()) / 1000.0));
         }
         end = start1 + r1.seconds.round() as Seconds;
@@ -322,7 +351,7 @@ fn with_train(
         train_part,
         label,
         arrive: clock(end),
-        minutes: ((end - start0) / 60).max(1).to_string(),
+        minutes: mins(end - start0).to_string(),
         changes: j.changes().to_string(),
         wait: (j.wait_seconds() / 60).to_string(),
         walk: (j.walk_seconds() / 60 + walk_mins).to_string(),
@@ -377,7 +406,7 @@ fn park_and_ride(inp: &Input, bm: &BikeMap, pa: LatLon) -> Vec<OptionView> {
             .filter_map(|(j, e)| j.map(|j| (j.arrival() + walk_s(&e.1), j, e)))
             .min_by_key(|x| x.0);
         let Some((done, j, (_, walk))) = best else { continue };
-        if backtracks(tt, &j, pa) {
+        if backtracks(tt, &j, pa) || route.metres < MIN_PARK_RIDE_M || on_replacement_bus(tt, &j) {
             continue;
         }
         let label = format!("Ride to {} and park", tt.station(*s).name);
@@ -405,6 +434,14 @@ fn train_ends(inp: &Input) -> Vec<(u32, Option<crate::streets::Walk>)> {
             .filter_map(|(t, p)| Some((t, Some(crate::streets::walk_between(inp.streets, p, inp.to.at, 2.0 * WALK_ON_M, inp.settings.step_free)?))))
             .collect(),
     }
+}
+
+/// Whether journey `j` takes a replacement bus (no place for a bike, and a slow way to go).
+fn on_replacement_bus(tt: &Timetable, j: &Journey) -> bool {
+    j.rides().any(|l| match *l {
+        crate::timetable::Leg::Ride { trip, .. } => is_replacement_bus(tt.line_name(tt.trips[trip as usize].line)),
+        _ => false,
+    })
 }
 
 /// Whether journey `j` rides back past where the trip starts (`start`): ridden away from it
@@ -505,7 +542,7 @@ fn walk_on(inp: &Input, v: &mut OptionView, from: String, w: &crate::streets::Wa
     }
     v.arrive_at = end;
     v.arrive = clock(end);
-    v.minutes = ((end - v.depart_at) / 60).max(1).to_string();
+    v.minutes = mins(end - v.depart_at).to_string();
     v.walk = (v.walk.parse::<i32>().unwrap_or(0) + w.minutes()).to_string();
 }
 
@@ -649,6 +686,12 @@ mod tests {
         let train = views.iter().find(|v| v.label == "Train from S").unwrap_or_else(|| panic!("{labels:?}"));
         assert!(train.legs.iter().all(|l| l.kind != "bike"));
         assert_eq!(train.train_part.as_ref().map(|t| t.0.as_str()), Some("S"));
+        // No ride of a few metres shown as a leg (getting on at S, where the trip starts).
+        for v in &views {
+            for l in v.legs.iter().filter(|l| l.kind == "bike") {
+                assert!(!l.detail.contains(" 0 m") && !l.detail.contains("0.0 km"), "{}: {}", v.label, l.detail);
+            }
+        }
         // Riding back to A to get on a train through S isn't offered.
         assert!(!labels.iter().any(|l| l.contains("from A") || l.starts_with("Ride to A")), "{labels:?}");
     }
