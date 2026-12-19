@@ -431,7 +431,8 @@ impl Feed {
         let mut on_road: Vec<bool> = Vec::new();
         read_csv(zip, "routes.txt", true, |h, r| {
             let rt = h.get(r, "route_type");
-            on_road.push(rt == "3" || (rt.len() == 3 && rt.starts_with('7')));
+            let replacement = h.get(r, "route_short_name").eq_ignore_ascii_case("Replacement Bus");
+            on_road.push(replacement || rt == "3" || (rt.len() == 3 && rt.starts_with('7')));
             let id = h.get(r, "route_id").to_string();
             route_ix.insert(id.clone(), feed.routes.len() as u32);
             let short = h.get(r, "route_short_name");
@@ -828,6 +829,31 @@ mod tests {
         assert_eq!(Mode::from_route_type("3", "Replacement Bus"), Mode::Train);
         assert_eq!(Mode::from_route_type("3", "903"), Mode::Bus);
         assert_eq!(Mode::from_route_type("", "Upfield"), Mode::Train);
+    }
+
+    #[test]
+    fn route_lines_leave_out_replacement_buses_and_are_cached() {
+        let files: &[(&str, &[u8])] = &[
+            ("stops.txt", b"stop_id,stop_name,stop_lat,stop_lon\nA,Alpha,-37.8,144.9\n"),
+            ("routes.txt", b"route_id,route_short_name,route_long_name,route_type\nCBE,Cranbourne,Cranbourne Line,2\nRB,Replacement Bus,Upfield,714\nRB2,Replacement Bus,Upfield,2\nB9,903,Altona - Mordialloc,3\n"),
+            ("trips.txt", b"route_id,service_id,trip_id,shape_id\nCBE,S,t1,a\nRB,S,t2,b\nRB2,S,t3,b\nB9,S,t4,c\n"),
+            ("stop_times.txt", b"trip_id,stop_id,arrival_time,departure_time,stop_sequence\n"),
+            ("shapes.txt", b"shape_id,shape_pt_lat,shape_pt_lon,shape_pt_sequence\n\
+a,-37.80,144.90,1\na,-37.80,144.92,2\n\
+b,-37.85,144.90,1\nb,-37.85,144.92,2\n\
+c,-37.90,144.90,1\nc,-37.90,144.92,2\n"),
+        ];
+        let feed = Feed::read_zip(Cursor::new(zip_of(files))).unwrap();
+        assert_eq!(feed.train_lines.names, vec!["Cranbourne"]);
+        assert_eq!(feed.bus_lines.names, vec!["903"]);
+        assert!(feed.tram_lines.is_empty());
+        let dir = std::env::temp_dir().join(format!("route-lines-cache-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("feed.cache");
+        feed.save_cache(&path).unwrap();
+        let back = Feed::load_cache(&path).unwrap();
+        assert_eq!((back.train_lines.clone(), back.bus_lines.clone()), (feed.train_lines.clone(), feed.bus_lines.clone()));
+        let _ = std::fs::remove_file(&path);
     }
 
     #[test]
