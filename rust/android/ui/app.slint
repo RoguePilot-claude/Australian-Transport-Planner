@@ -35,6 +35,9 @@ export struct LegRow {
     cars: [int],
     full: int,
     crowd: string,
+    // After a change: the next one if you miss it ("the next one leaves at 08:55, 15 min
+    // later, and gets to Upfield at 09:25"); empty otherwise.
+    backup: string,
     platform: string, // the platform this train leaves from, or empty
     mins: int, // how long the leg takes, for the bar of coloured legs
     // For the trip timeline: "Cranbourne train to Sunbury" or "Walk 4 min to Town Hall",
@@ -532,8 +535,10 @@ component BrokenTrip inherits Rectangle {
             spacing: 8px;
             alignment: start;
             padding-top: 4px;
-            Btn { text: "Pin the new way"; primary: true; enabled: root.enabled && root.fix != "" && !root.fix-is-none; clicked => { root.pin-best(); } }
-            Btn { text: "See all options"; enabled: root.enabled; clicked => { root.see-all(); } }
+            // The choices first, as on the Trip tab (every way to change, sorted as you like),
+            // from where you'll be; or the one suggested above pinned in one tap.
+            Btn { text: "Choose a new way"; primary: true; enabled: root.enabled; clicked => { root.see-all(); } }
+            Btn { text: "Pin the suggested way"; enabled: root.enabled && root.fix != "" && !root.fix-is-none; clicked => { root.pin-best(); } }
         }
     }
     property <bool> fix-is-none: root.fix == "No other way found today.";
@@ -1438,6 +1443,8 @@ component LegBlock inherits VerticalLayout {
                     }
                 }
                 if leg.crowd != "": Text { text: leg.crowd; wrap: word-wrap; font-size: 12px; color: Look.ink.with-alpha(0.75); }
+                // The backup for a change, as the cities' apps give it.
+                if leg.backup != "": Text { text: "If you miss it, " + leg.backup + "."; wrap: word-wrap; font-size: 12px; color: Look.ink.with-alpha(0.7); }
                 // Tap to show or hide the stops on the way.
                 Rectangle {
                     height: 26px;

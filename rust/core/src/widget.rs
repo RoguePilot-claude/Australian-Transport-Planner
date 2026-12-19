@@ -93,6 +93,14 @@ pub fn trouble(v: &OptionView, now_on: Seconds) -> Option<Trouble> {
     } else {
         format!("You may miss the {} {} from {}: the train before is running late", clock(l.start), l.what, l.from)
     };
+    // The next one on the same way, if there is one: you may only lose a few minutes.
+    let what = if l.backup.is_empty() {
+        what
+    } else if l.live == "Cancelled" {
+        format!("{what}. Same way: {}", l.backup)
+    } else {
+        format!("{what}. If you do, {}", l.backup)
+    };
     // You get to that station on the leg before it, if you're not past it yet.
     let reach = v.legs[..i].iter().rev().find(|p| p.kind != "walk").map_or(Seconds::MIN, |p| p.end);
     // A walk to it is part of the new plan, so plan from where the walk starts.
@@ -487,7 +495,8 @@ pub fn pinned_news(session: &mut Session, trip: &CurrentTrip, today: Date, now: 
             if l.live_level == LiveLevel::Problem {
                 key.push(format!("{i}:{}", l.live));
             }
-            lines.push(format!("{} from {} at {}: {}", l.what, l.from, clock(l.start), first_sentence(&l.live)));
+            let backup = if l.live_level == LiveLevel::Problem && !l.backup.is_empty() { format!(" If you miss it, {}.", l.backup) } else { String::new() };
+            lines.push(format!("{} from {} at {}: {}{backup}", l.what, l.from, clock(l.start), first_sentence(&l.live)));
         }
     }
     if !lines.is_empty() {

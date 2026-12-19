@@ -441,6 +441,29 @@ impl Timetable {
         (a, b)
     }
 
+    /// The first service after `after` that goes from station `from` to station `to`
+    /// without a change: when it leaves and when it gets in, the earliest to leave (then the
+    /// earliest in). The backup for a change: the next one if you miss yours.
+    pub fn next_ride(&self, from: u32, to: u32, after: Seconds) -> Option<(Seconds, Seconds)> {
+        let mut best: Option<(Seconds, Seconds)> = None;
+        for &t in self.station_trips.get(from as usize)? {
+            let mut dep = None;
+            for &ci in &self.trip_connections[t as usize] {
+                let c = &self.connections[ci as usize];
+                if dep.is_none() && c.from == from && c.departure > after {
+                    dep = Some(c.departure);
+                }
+                if let (Some(d), true) = (dep, c.to == to) {
+                    if best.is_none_or(|b| (d, c.arrival) < b) {
+                        best = Some((d, c.arrival));
+                    }
+                    break;
+                }
+            }
+        }
+        best
+    }
+
     pub fn station(&self, i: u32) -> &Station {
         &self.stations[i as usize]
     }

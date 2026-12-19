@@ -982,7 +982,11 @@ fn wire_plans(ui: &AppWindow, app: &Shared) {
         ui.set_tab(0);
         let then: Option<AfterPlan> = pin_best.then(|| -> AfterPlan {
             Box::new(|ui: &AppWindow, app: &Shared| {
-                let best = app.lock().unwrap().views.iter().position(|v| v.has_journey);
+                // The one suggested on the card: the soonest in, whatever order the list is in.
+                let best = {
+                    let g = app.lock().unwrap();
+                    g.views.iter().enumerate().filter(|(_, v)| v.has_journey).min_by_key(|(_, v)| (v.arrive_at, v.changes.parse::<i32>().unwrap_or(0))).map(|(i, _)| i)
+                };
                 if let Some(i) = best {
                     pin(ui, app, i as i32);
                 }
@@ -4167,6 +4171,7 @@ fn option_row(v: &OptionView, now: Option<i32>, open: &HashSet<(String, usize)>,
                     cars: ModelRc::new(VecModel::from(l.cars.iter().map(|&c| c as i32).collect::<Vec<_>>())),
                     full: l.full.map(|f| f as i32).unwrap_or(-1),
                     crowd: crowd_words(l).into(),
+                    backup: l.backup.as_str().into(),
                     platform: l.platform.as_str().into(),
                     what: l.what.as_str().into(),
                     from: l.from.as_str().into(),

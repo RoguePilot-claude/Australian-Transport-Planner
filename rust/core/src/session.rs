@@ -40,6 +40,9 @@ pub struct LegView {
     pub full: Option<u8>,
     /// The platform this train leaves from ("1", "2A"), empty when not known or not a train.
     pub platform: String,
+    /// For a ride you change onto: the next one if you miss it ("the next one leaves at
+    /// 08:55, 15 min later, and gets to Upfield at 09:25"); empty otherwise.
+    pub backup: String,
     /// "Cranbourne train to Sunbury via Metro Tunnel", or "Walk 4 min".
     pub what: String,
     /// Where the leg starts and ends, when, and the platform it arrives at.
@@ -791,6 +794,20 @@ impl Session {
                     v.wait = (j.wait_seconds() / 60).to_string();
                     v.walk = (j.walk_seconds() / 60).to_string();
                     v.legs = j.legs.iter().map(|l| leg_view(tt, l)).collect();
+                    // After a change: the next one if you miss it.
+                    for (k, l) in j.legs.iter().enumerate() {
+                        if let (Leg::Ride { from, to, start, .. }, true) = (*l, j.legs[..k].iter().any(|p| p.is_ride())) {
+                            if let Some((dep, arr)) = tt.next_ride(from, to, start) {
+                                v.legs[k].backup = format!(
+                                    "the next one leaves at {}, {} min later, and gets to {} at {}",
+                                    clock(dep),
+                                    (dep - start) / 60,
+                                    tt.station(to).name,
+                                    clock(arr)
+                                );
+                            }
+                        }
+                    }
                     v.platform = v.legs.iter().find(|l| l.kind != "walk").map(|l| l.platform.clone()).unwrap_or_default();
                     v.depart_at = j.departure();
                     v.arrive_at = j.arrival();
@@ -1333,6 +1350,13 @@ pub(crate) mod tests {
         let mut rows = rows;
         s.apply_live(&mut rows, Some(&crate::live::LiveFeed::default()));
         assert!(s.train_pick(rows.len() - 1).is_some());
+        // After each change, the next one if you miss it (none on the first train).
+        for r in &rows {
+            let first = r.legs.iter().position(|l| l.kind != "walk");
+            assert!(first.is_none_or(|f| r.legs[f].backup.is_empty()), "{r:?}");
+        }
+        let backups: Vec<&str> = rows.iter().flat_map(|r| r.legs.iter().map(|l| l.backup.as_str())).filter(|b| !b.is_empty()).collect();
+        assert!(!backups.is_empty() && backups.iter().all(|b| b.starts_with("the next one leaves at ") && b.contains(" min later, and gets to ")), "{backups:?}");
         // Sorted by changes: each train's ways with the fewest first, and back again.
         let planned = rows.clone();
         let ch = |v: &OptionView| v.changes.parse::<i32>().unwrap_or(0);

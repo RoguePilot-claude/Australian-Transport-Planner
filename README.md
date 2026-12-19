@@ -423,8 +423,15 @@ When a train still ahead of you is cancelled, or delays mean you'd miss a change
 no longer works. The notification says the trip needs a new plan, the widget gets a thick red
 border and a warning, and the Current tab shows a red **This trip needs a new plan** card
 with the best new way, found by itself from where the trip broke (the station of that
-train, from when you'll be there). **Pin the new way** pins it in one tap; **See all
-options** plans it on the Trip tab.
+train, from when you'll be there). **Choose a new way** plans it on the Trip tab from there,
+with every way to change and the Soonest, Fastest, Fewer changes and Less walking choices,
+as for any trip; **Pin the suggested way** pins the one on the card in one tap. The card
+and the notification also say when the next train on the same way leaves, if you miss the
+change and wait for it.
+
+Every change on a trip shows its backup too: under the train you change onto, the
+timeline says "If you miss it, the next one leaves at 08:55, 15 min later, and gets to
+Upfield at 09:25".
 
 ### Get-off alert
 
