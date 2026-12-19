@@ -1774,6 +1774,8 @@ export component AppWindow inherits Window {
     in-out property <int> change-index;
     in-out property <int> walk-index;
     in-out property <int> live-auto-index;
+    // Settings > Get-off alert: 2, 3 or 5 min before each stop you get off at, or off.
+    in-out property <int> get-off-index;
     in property <[string]> modes-choices;
     in-out property <int> modes-index;
     in-out property <int> auto-update-index;
@@ -2797,6 +2799,13 @@ export component AppWindow inherits Window {
                     choices: ["On, every 2 min for an hour", "Off, only on Plan or Refresh"];
                     index <=> root.live-auto-index;
                     chosen(i) => { root.setting-choose(3, i); }
+                }
+
+                SettingChoice {
+                    title: "Get-off alert on the pinned trip";
+                    choices: ["2 min before each stop you get off at", "3 min before", "5 min before", "Off"];
+                    index <=> root.get-off-index;
+                    chosen(i) => { root.setting-choose(13, i); }
                 }
 
                 SettingChoice {

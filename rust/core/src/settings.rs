@@ -13,6 +13,9 @@ pub const CUTOFF_CHOICES: [i32; 4] = [15, 30, 45, 60];
 pub const EXTRA_CHANGE_CHOICES: [i32; 3] = [0, 2, 5];
 /// Walking pace as a percentage of the timetable's walking times (125 = a quarter slower).
 pub const WALK_CHOICES: [i32; 3] = [100, 125, 150];
+/// Minutes before each stop you get off at that the get-off alert comes (0 = no alert), in
+/// the order the Settings tab lists them.
+pub const GET_OFF_CHOICES: [i32; 4] = [2, 3, 5, 0];
 
 /// What to plan with.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -82,6 +85,9 @@ pub struct Settings {
     /// settings, [crate::city::DEFAULT_SERVER] until another is saved) instead of from the
     /// agencies with your own API key. On unless "my own API key" is chosen in Settings.
     pub use_server: bool,
+    /// Minutes before each stop you get off at on the pinned trip that a notification says
+    /// so (0 = no get-off alerts). One of [GET_OFF_CHOICES].
+    pub get_off_minutes: i32,
 }
 
 /// Hours [Settings::way_back_from] can take (0 = never).
@@ -89,7 +95,7 @@ pub const WAY_BACK_CHOICES: [i32; 6] = [0, 11, 12, 13, 14, 15];
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { cutoff_minutes: 30, extra_change_minutes: 0, walk_percent: 100, live_auto: true, modes: Modes::All, auto_update: true, street_map: true, car_park_alerts: true, way_back_from: 0, app_update_check: true, line_style: LineStyle::default(), map_trains: true, map_trams: true, map_buses: true, map_ferries: true, use_server: true }
+        Settings { cutoff_minutes: 30, extra_change_minutes: 0, walk_percent: 100, live_auto: true, modes: Modes::All, auto_update: true, street_map: true, car_park_alerts: true, way_back_from: 0, app_update_check: true, line_style: LineStyle::default(), map_trains: true, map_trams: true, map_buses: true, map_ferries: true, use_server: true, get_off_minutes: 2 }
     }
 }
 
@@ -116,7 +122,7 @@ impl Settings {
 
     pub fn encode(&self) -> String {
         format!(
-            "cutoff_minutes={}\nextra_change_minutes={}\nwalk_percent={}\nlive_auto={}\nmodes={}\nauto_update={}\nstreet_map={}\ncar_park_alerts={}\nway_back_from={}\napp_update_check={}\nline_style={}\nmap_trains={}\nmap_trams={}\nmap_buses={}\nmap_ferries={}\nfeed_source={}\n",
+            "cutoff_minutes={}\nextra_change_minutes={}\nwalk_percent={}\nlive_auto={}\nmodes={}\nauto_update={}\nstreet_map={}\ncar_park_alerts={}\nway_back_from={}\napp_update_check={}\nline_style={}\nmap_trains={}\nmap_trams={}\nmap_buses={}\nmap_ferries={}\nfeed_source={}\nget_off_minutes={}\n",
             self.cutoff_minutes,
             self.extra_change_minutes,
             self.walk_percent,
@@ -132,7 +138,8 @@ impl Settings {
             self.map_trams,
             self.map_buses,
             self.map_ferries,
-            if self.use_server { "server" } else { "own_key" }
+            if self.use_server { "server" } else { "own_key" },
+            self.get_off_minutes
         )
     }
 
@@ -165,6 +172,7 @@ impl Settings {
                 ("map_buses", _) if v == "true" || v == "false" => s.map_buses = v == "true",
                 ("map_ferries", _) if v == "true" || v == "false" => s.map_ferries = v == "true",
                 ("feed_source", _) if v == "server" || v == "own_key" => s.use_server = v == "server",
+                ("get_off_minutes", Some(n)) if GET_OFF_CHOICES.contains(&n) => s.get_off_minutes = n,
                 // Builds 66 and 67 wrote use_server=false whether or not anyone chose their own
                 // key, so only a true is kept; the rest move to the ATP server, now the default.
                 ("use_server", _) if v == "true" => s.use_server = true,
@@ -231,12 +239,15 @@ mod tests {
             map_buses: false,
             map_ferries: false,
             use_server: true,
+            get_off_minutes: 5,
         };
         assert_eq!(Settings::decode(&s.encode()), s);
         assert!(!s.way_back_at(11 * 3600 + 59 * 60) && s.way_back_at(12 * 3600) && s.way_back_at(23 * 3600));
         assert_eq!((s.way_switched_at(9 * 3600), s.way_switched_at(15 * 3600)), (0, 12 * 3600));
         assert!(!Settings::default().way_back_at(20 * 3600));
         assert_eq!(Settings::decode(""), Settings::default());
+        assert_eq!(Settings::decode("get_off_minutes=0").get_off_minutes, 0);
+        assert_eq!(Settings::decode("get_off_minutes=4").get_off_minutes, 2);
         assert_eq!(Settings::decode("bus_lines=tapped").line_style, LineStyle::TappedStop);
         assert_eq!(Settings::decode("bus_lines=off").line_style, LineStyle::RouteShades);
         let odd = Settings::decode("cutoff_minutes=7\nwalk_percent=abc\nlive_auto=maybe\nother=1\nextra_change_minutes=2\nmodes=boats");

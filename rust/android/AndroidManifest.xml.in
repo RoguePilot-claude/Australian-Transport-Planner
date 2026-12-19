@@ -20,6 +20,10 @@
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
     <!-- Delays and alerts on the pinned trip (PinAlerts.java): asked when you first pin a trip. -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- Get-off alerts on time (PinAlerts.java): used when the phone allows it (Settings >
+         Apps > Special app access > Alarms and reminders); otherwise Android may run them a
+         few minutes late while the screen is off. -->
+    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
     <!-- Installing a newer build the app downloaded (AppInstaller.java). Android still asks
          once to allow installs from this app, and confirms every install itself. -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />

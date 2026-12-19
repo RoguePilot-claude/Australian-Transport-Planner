@@ -36,7 +36,7 @@ use trainplanner_core::home::{self, HomeWork};
 use trainplanner_core::look::LOOKS;
 use trainplanner_core::names::StopRef;
 use trainplanner_core::recent;
-use trainplanner_core::settings::{Modes, Settings, CUTOFF_CHOICES, EXTRA_CHANGE_CHOICES, WALK_CHOICES, WAY_BACK_CHOICES};
+use trainplanner_core::settings::{Modes, Settings, CUTOFF_CHOICES, EXTRA_CHANGE_CHOICES, GET_OFF_CHOICES, WALK_CHOICES, WAY_BACK_CHOICES};
 use trainplanner_core::motion::Motion;
 use trainplanner_core::session::{OptionView, Session, TrainInfo};
 use trainplanner_core::{clock, entered_time, parse_clock, time_entry, Date as Day, Feed};
@@ -1145,12 +1145,17 @@ fn wire_settings_choices(ui: &AppWindow, app: &Shared) {
                 9 => s.way_back_from = WAY_BACK_CHOICES.get(index.max(0) as usize).copied().unwrap_or(0),
                 10 => s.app_update_check = index == 0,
                 11 => s.line_style = LineStyle::CHOICES.get(index.max(0) as usize).copied().unwrap_or_default(),
+                13 => s.get_off_minutes = pick(&GET_OFF_CHOICES, index, s.get_off_minutes),
                 _ => s.auto_update = index == 0,
             }
             g.session.set_settings(s);
             let _ = std::fs::write(g.base_dir.join(SETTINGS_FILE), s.encode());
             (s, freshness::needs_update(g.timetable.as_ref(), update::now_unix()))
         };
+        if which == 13 && a.lock().unwrap().current.is_some() {
+            // Work out the pinned trip's next alert with the new timing.
+            widget::pin_alerts(true, s.get_off_minutes > 0);
+        }
         if which == 6 {
             update::schedule(s.auto_update);
             if s.auto_update && due {
@@ -1810,6 +1815,7 @@ fn show_settings(ui: &AppWindow, s: &Settings) {
     ui.set_change_index(index(&EXTRA_CHANGE_CHOICES, s.extra_change_minutes));
     ui.set_walk_index(index(&WALK_CHOICES, s.walk_percent));
     ui.set_live_auto_index(if s.live_auto { 0 } else { 1 });
+    ui.set_get_off_index(GET_OFF_CHOICES.iter().position(|&m| m == s.get_off_minutes).unwrap_or(0) as i32);
     ui.set_modes_choices(strings(Modes::CHOICES.iter().map(|m| m.label().to_string()).collect()));
     ui.set_modes_index(Modes::CHOICES.iter().position(|&m| m == s.modes).unwrap_or(0) as i32);
     ui.set_auto_update_index(if s.auto_update { 0 } else { 1 });

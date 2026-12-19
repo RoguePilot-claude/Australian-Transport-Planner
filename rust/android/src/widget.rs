@@ -27,7 +27,7 @@ use trainplanner_core::look::{look_from, widget_look, LOOKS};
 use trainplanner_core::{favourites, freshness};
 use trainplanner_core::session::Session;
 use trainplanner_core::settings::Settings;
-use trainplanner_core::widget::{pinned_news, pinned_view, widget_view, LiveState, PinNews, WATCH_EVERY};
+use trainplanner_core::widget::{get_off, pinned_news, pinned_view, widget_view, GetOff, LiveState, PinNews, WATCH_EVERY};
 use trainplanner_core::Feed;
 
 /// The timetable loaded for the widget, kept while the app's process lives, with the time
@@ -74,41 +74,46 @@ fn loaded_session(dir: &Path, wanted: bool) -> std::sync::MutexGuard<'static, Op
     loaded
 }
 
-/// What a notification about the pinned trip should say now, encoded as
-/// [trainplanner_core::widget::PinNews::encode] describes. The key is "keep" when the live
-/// info didn't load, so a notification already showing stays as it is. `base` is the app's
-/// own folder; the pinned trip is in the city's.
+/// What the notifications about the pinned trip should say now, encoded as
+/// [trainplanner_core::widget::PinNews::encode_with] describes: the live news (its key is
+/// "keep" when the live info didn't load, so a notification already showing stays as it is),
+/// then the get-off alert, which needs no API key. `base` is the app's own folder; the pinned
+/// trip is in the city's.
 pub fn alerts_text(base: &Path) -> String {
     let city_dir = use_city(base);
     let dir = city_dir.as_path();
     let read = |name: &str| std::fs::read_to_string(dir.join(name)).unwrap_or_default();
     let key = read(LIVE_KEY_FILE).trim().to_string();
     let Some(trip) = CurrentTrip::decode(&read(CURRENT_FILE)) else {
-        return PinNews::default().encode();
+        return PinNews::default().encode_with(&GetOff::default());
     };
     let (date, now) = local_now();
     if drop_ended_pin(dir, &trip, date, now) {
-        return PinNews::default().encode();
+        return PinNews::default().encode_with(&GetOff::default());
     }
-    if !live_on(&key) {
-        // No live news without a key: only come back to take the pin off once it's over.
-        let refresh_in = till_unpin(&trip, date, now);
-        return PinNews { refresh_in, ..Default::default() }.encode();
-    }
+    let settings = Settings::decode(&std::fs::read_to_string(base.join(SETTINGS_FILE)).unwrap_or_default());
+    let before = settings.get_off_minutes * 60;
     let mut loaded = loaded_session(dir, true);
     let mut empty = Session::default();
     let session = loaded.as_mut().map(|l| &mut l.1).unwrap_or(&mut empty);
-    session.set_settings(Settings::decode(&std::fs::read_to_string(base.join(SETTINGS_FILE)).unwrap_or_default()));
-    let when = pinned_news(session, &trip, date, now, None);
-    if when.refresh_in != WATCH_EVERY {
-        return when.encode();
+    session.set_settings(settings);
+    if !live_on(&key) {
+        // No live news without a key: only the get-off alerts, on timetable times, and a look
+        // once the trip is over to take the pin off.
+        let refresh_in = till_unpin(&trip, date, now);
+        let g = get_off(session, &trip, date, now, None, before);
+        return PinNews { refresh_in, ..Default::default() }.encode_with(&g);
     }
-    let news = match live_info(&key) {
-        Ok(feed) => pinned_news(session, &trip, date, now, Some(&feed)),
-        Err(()) => PinNews { key: "keep".into(), ..when },
+    let when = pinned_news(session, &trip, date, now, None);
+    let feed = if when.refresh_in == WATCH_EVERY { Some(live_info(&key)) } else { None };
+    let news = match &feed {
+        None => when,
+        Some(Ok(feed)) => pinned_news(session, &trip, date, now, Some(feed)),
+        Some(Err(())) => PinNews { key: "keep".into(), ..when },
     };
-    log::info!("pin alerts: {:?} {}", news.key, news.title);
-    news.encode()
+    let g = get_off(session, &trip, date, now, feed.as_ref().and_then(|f| f.as_ref().ok()), before);
+    log::info!("pin alerts: {:?} {} / {:?}", news.key, news.title, g.key);
+    news.encode_with(&g)
 }
 
 /// Seconds until the pinned `trip` comes off, half an hour after it arrives, plus a minute.
@@ -145,7 +150,7 @@ pub extern "system" fn Java_au_trainplanner_rust_PinAlerts_nativeCheck<'l>(mut e
         Ok(s) => s.into(),
         Err(_) => return std::ptr::null_mut(),
     };
-    let text = std::panic::catch_unwind(|| alerts_text(Path::new(&dir))).unwrap_or_else(|_| PinNews::default().encode());
+    let text = std::panic::catch_unwind(|| alerts_text(Path::new(&dir))).unwrap_or_else(|_| PinNews::default().encode_with(&GetOff::default()));
     env.new_string(text).map(|s| s.into_raw()).unwrap_or(std::ptr::null_mut())
 }
 

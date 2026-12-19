@@ -515,6 +515,77 @@ pub fn pinned_news(session: &mut Session, trip: &CurrentTrip, today: Date, now: 
     news
 }
 
+/// The get-off alert for the pinned trip: a notification a few minutes before each stop
+/// where you get off (to change, or at the end), as the cities' own apps give.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct GetOff {
+    /// Which stop it's about ("getoff:2"); empty when none is due now.
+    pub key: String,
+    pub title: String,
+    pub text: String,
+    /// Seconds until it's worth looking again for the next one (0: no more to come).
+    pub next_in: Seconds,
+}
+
+/// How long after a train is due at the stop the get-off alert stays up.
+const GET_OFF_AFTER: Seconds = 90;
+
+/// The get-off alert for the pinned `trip` at `now` on `today`, `before` seconds ahead of
+/// each stop you get off at. Uses the live feed's word on how late each train runs, when
+/// there is one; the timetable otherwise.
+pub fn get_off(session: &mut Session, trip: &CurrentTrip, today: Date, now: Seconds, feed: Option<&LiveFeed>, before: Seconds) -> GetOff {
+    const DAY: Seconds = 24 * 3600;
+    let now_on = now + (today.0 - trip.date.0) * DAY;
+    let out = GetOff::default();
+    if before <= 0 || now_on >= trip.arrive_at + GET_OFF_AFTER || !session.has_feed() {
+        return out;
+    }
+    let Some(v) = session.find_pinned(trip.date, &trip.from, &trip.to, trip.depart_at, &trip.label, &trip.trips, feed) else {
+        return out;
+    };
+    get_off_in(&v, now_on, before)
+}
+
+/// [get_off] for the pinned trip's view `v`, `now_on` seconds after midnight of its day.
+pub fn get_off_in(v: &OptionView, now_on: Seconds, before: Seconds) -> GetOff {
+    let mut out = GetOff::default();
+    let rides: Vec<usize> = (0..v.legs.len()).filter(|&i| v.legs[i].kind != "walk").collect();
+    for (n, &i) in rides.iter().enumerate() {
+        let l = &v.legs[i];
+        let late: Seconds = l.live_offset.parse::<i32>().unwrap_or(0) * 60;
+        let due = l.end + late;
+        let from = due - before;
+        if now_on >= due + GET_OFF_AFTER {
+            continue;
+        }
+        if now_on < from {
+            out.next_in = from - now_on;
+            return out;
+        }
+        let last = n + 1 == rides.len();
+        let then = match v.legs.get(i + 1) {
+            Some(next) if !last || next.kind == "walk" => format!(" Then {}.", lower_first(&next.what)),
+            _ => String::new(),
+        };
+        let platform = if l.to_platform.is_empty() { String::new() } else { format!(", platform {}", l.to_platform) };
+        let soon = if now_on >= due { "now".to_string() } else { format!("in about {}", minutes(due - now_on)) };
+        out.key = format!("getoff:{i}");
+        out.title = if last { format!("Your stop is next: {}", l.to) } else { format!("Get off at {} to change", l.to) };
+        out.text = format!("{}: get off at {}{platform} {soon}, at {}.{then}", l.what, l.to, clock(due));
+        out.next_in = due + GET_OFF_AFTER - now_on + 1;
+        return out;
+    }
+    out
+}
+
+fn lower_first(s: &str) -> String {
+    let mut c = s.chars();
+    match c.next() {
+        Some(f) => f.to_lowercase().collect::<String>() + c.as_str(),
+        None => String::new(),
+    }
+}
+
 impl PinNews {
     /// As one string for the notification's Java code, split by U+001E: the seconds until the
     /// next look, the key, the title and the text.
@@ -522,6 +593,18 @@ impl PinNews {
         [self.refresh_in.max(0).to_string(), self.key.clone(), self.title.clone(), self.text.clone()]
             .map(|s| s.replace('\u{1e}', " "))
             .join("\u{1e}")
+    }
+
+    /// [PinNews::encode] with the get-off alert after it: its key, title and text, and the
+    /// next look brought forward to when the next one is due.
+    pub fn encode_with(&self, g: &GetOff) -> String {
+        let mut n = self.clone();
+        if g.next_in > 0 && (n.refresh_in <= 0 || g.next_in < n.refresh_in) {
+            n.refresh_in = g.next_in;
+        }
+        let head = n.encode();
+        let tail = [g.key.clone(), g.title.clone(), g.text.clone()].map(|s| s.replace('\u{1e}', " ")).join("\u{1e}");
+        format!("{head}\u{1e}{tail}")
     }
 }
 
@@ -731,5 +814,49 @@ mod tests {
         let t = trouble(&v, 7 * 3600 + 30 * 60).unwrap();
         assert!(t.from == "Arden" && t.at > 8 * 3600, "{t:?}");
         assert_eq!(gone.encode().split('\u{1e}').count(), 4);
+    }
+
+    #[test]
+    fn get_off_alerts_come_before_each_stop_you_leave_the_train_at() {
+        use crate::session::LegView;
+        let ride = |what: &str, to: &str, start: Seconds, end: Seconds, plat: &str| LegView {
+            kind: "ride",
+            what: what.into(),
+            to: to.into(),
+            start,
+            end,
+            to_platform: plat.into(),
+            ..Default::default()
+        };
+        let walk = LegView { kind: "walk", what: "Walk 4 min to North Melbourne".into(), start: 8 * 3600 + 20 * 60, end: 8 * 3600 + 24 * 60, ..Default::default() };
+        let v = OptionView {
+            legs: vec![
+                ride("Pakenham train to Sunbury", "Arden", 8 * 3600, 8 * 3600 + 20 * 60, "2"),
+                walk,
+                ride("Upfield train to Upfield", "Upfield", 8 * 3600 + 30 * 60, 9 * 3600, ""),
+            ],
+            ..Default::default()
+        };
+        // Before: nothing yet, look again when the first alert is due.
+        let g = get_off_in(&v, 8 * 3600, 120);
+        assert_eq!((g.key.as_str(), g.next_in), ("", 18 * 60));
+        // Two minutes out: get off to change, with the platform and the walk next.
+        let g = get_off_in(&v, 8 * 3600 + 18 * 60, 120);
+        assert_eq!(g.key, "getoff:0");
+        assert_eq!(g.title, "Get off at Arden to change");
+        assert_eq!(g.text, "Pakenham train to Sunbury: get off at Arden, platform 2 in about 2 min, at 08:20. Then walk 4 min to North Melbourne.");
+        // After the change, the last stop.
+        let g = get_off_in(&v, 8 * 3600 + 58 * 60, 120);
+        assert_eq!((g.key.as_str(), g.title.as_str()), ("getoff:2", "Your stop is next: Upfield"));
+        // Running 3 min late: the alert waits for the train.
+        let mut late = v.clone();
+        late.legs[2].live_offset = "+3".into();
+        assert_eq!(get_off_in(&late, 8 * 3600 + 58 * 60, 120).next_in, 3 * 60);
+        // Over.
+        assert_eq!(get_off_in(&v, 9 * 3600 + 2 * 60, 120), GetOff::default());
+        // The next look comes when the alert is due, sooner than the pin's own.
+        let news = PinNews { refresh_in: 3600, ..Default::default() };
+        let text = news.encode_with(&get_off_in(&v, 8 * 3600, 120));
+        assert!(text.starts_with(&format!("{}\u{1e}", 18 * 60)) && text.split('\u{1e}').count() == 7, "{text:?}");
     }
 }

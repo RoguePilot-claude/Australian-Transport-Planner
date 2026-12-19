@@ -24,16 +24,25 @@ import android.os.SystemClock;
  * delay, a cancellation, a new alert), not when a delay goes up by a minute, and goes away
  * when the news clears. Tapping it opens the app on the pinned trip. Without an API key it
  * only wakes once, half an hour after the trip arrives, to take the pin off.
+ *
+ * <p>It also gives the get-off alert, with or without a key: a second notification a few
+ * minutes (Settings > Get-off alert) before each stop where you leave a train, to change or
+ * at the end, on live times when there are some. For those it wakes at the moment they're
+ * due, on time where Android allows exact alarms.
  */
 public class PinAlerts extends BroadcastReceiver {
     private static final String ACTION = "au.trainplanner.rust.PIN_ALERTS";
     private static final String CHANNEL = "pinned_trip";
     private static final int NOTIFICATION = 1;
+    private static final String GET_OFF_CHANNEL = "get_off";
+    private static final int GET_OFF = 2;
+    private static final String GET_OFF_KEY = "get_off_key";
     private static final String PREFS = "pin_alerts";
     private static final String KEY = "key";
 
     /** Fields split by U+001E: seconds until the next look ("0": stop), the news's key ("" for
-     *  none, "keep" when live info didn't load), the title and the text. */
+     *  none, "keep" when live info didn't load), the title and the text; then the get-off
+     *  alert's key ("" for none), title and text. */
     private static native String nativeCheck(String dataDir);
 
     /** Looks now, and then as often as the Rust side asks. */
@@ -45,6 +54,7 @@ public class PinAlerts extends BroadcastReceiver {
     public static void stop(Context context) {
         schedule(context, 0);
         clear(context);
+        getOff(context, "", "", "");
     }
 
     /** Asks to show notifications, on Android 13 and later, when not allowed yet. */
@@ -82,6 +92,7 @@ public class PinAlerts extends BroadcastReceiver {
         }
         String key = f.length > 1 ? f[1] : "";
         schedule(context, next);
+        getOff(context, f.length > 4 ? f[4] : "", f.length > 5 ? f[5] : "", f.length > 6 ? f[6] : "");
         if (next == 0) {
             // Nothing more to watch: the trip is over (and its pin may just have come off), so
             // let the widget go back to the saved trip.
@@ -129,6 +140,44 @@ public class PinAlerts extends BroadcastReceiver {
         nm.notify(NOTIFICATION, n);
     }
 
+    /** Shows the get-off alert once for each stop (with sound), or takes it away. */
+    private static void getOff(Context context, String key, String title, String body) {
+        NotificationManager nm = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
+        if (nm == null) return;
+        SharedPreferences p = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+        if (key.isEmpty()) {
+            if (!p.getString(GET_OFF_KEY, "").isEmpty()) {
+                p.edit().remove(GET_OFF_KEY).apply();
+                nm.cancel(GET_OFF);
+            }
+            return;
+        }
+        if (Build.VERSION.SDK_INT >= 33
+                && context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            return;
+        }
+        boolean fresh = !key.equals(p.getString(GET_OFF_KEY, ""));
+        p.edit().putString(GET_OFF_KEY, key).apply();
+        NotificationChannel channel = new NotificationChannel(GET_OFF_CHANNEL, "Get-off alerts", NotificationManager.IMPORTANCE_HIGH);
+        channel.setDescription("A few minutes before each stop where you get off the pinned trip's train");
+        channel.enableVibration(true);
+        channel.setVibrationPattern(new long[] { 0, 400, 200, 400, 200, 400 });
+        nm.createNotificationChannel(channel);
+        Intent open = new Intent(context, OpenPinned.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        Notification n = new Notification.Builder(context, GET_OFF_CHANNEL)
+                .setSmallIcon(android.R.drawable.ic_dialog_info)
+                .setContentTitle(title)
+                .setContentText(body)
+                .setStyle(new Notification.BigTextStyle().bigText(body))
+                .setContentIntent(PendingIntent.getActivity(context, 1, open,
+                        PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE))
+                .setOnlyAlertOnce(!fresh)
+                .setCategory(Notification.CATEGORY_REMINDER)
+                .setAutoCancel(true)
+                .build();
+        nm.notify(GET_OFF, n);
+    }
+
     private static void clear(Context context) {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().remove(KEY).apply();
         NotificationManager nm = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
@@ -143,7 +192,17 @@ public class PinAlerts extends BroadcastReceiver {
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
         alarms.cancel(pi);
         if (seconds > 0) {
-            alarms.setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, SystemClock.elapsedRealtime() + seconds * 1000L, pi);
+            long at = SystemClock.elapsedRealtime() + seconds * 1000L;
+            // On time for the get-off alert where the phone allows exact alarms.
+            boolean exact = Build.VERSION.SDK_INT < 31 || alarms.canScheduleExactAlarms();
+            try {
+                if (exact) {
+                    alarms.setExactAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, at, pi);
+                    return;
+                }
+            } catch (SecurityException ignored) {
+            }
+            alarms.setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, at, pi);
         }
     }
 }

@@ -400,6 +400,18 @@ with the best new way, found by itself from where the trip broke (the station of
 train, from when you'll be there). **Pin the new way** pins it in one tap; **See all
 options** plans it on the Trip tab.
 
+### Get-off alert
+
+Pinning a trip also sets a get-off alert, with or without an API key: a notification that
+buzzes a few minutes before each stop where you leave a train, to change or at the end of
+the trip ("Get off at Arden to change", with the platform and what comes next, or "Your
+stop is next"). It follows the live times when there are some, so a late train's alert
+waits for it. Settings > **Get-off alert on the pinned trip** picks 2, 3 or 5 minutes
+before, or Off. It's worked out from times, not your location. To come on the minute
+while the screen is off, the phone has to allow the app exact alarms (Settings > Apps >
+Special app access > Alarms and reminders); without that Android can hold it back a few
+minutes.
+
 ## 4. Build it yourself
 
 Desktop check (needs [rustup](https://rustup.rs)):
