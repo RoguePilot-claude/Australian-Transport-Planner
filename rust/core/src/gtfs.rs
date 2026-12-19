@@ -353,6 +353,14 @@ pub struct Feed {
     /// Ferry routes, kept after the train lines.
     #[serde(skip)]
     pub ferry_lines: crate::routelines::RouteLines,
+    /// Each stop's wheelchair_boarding (0 not known, 1 step-free, 2 not), same index as
+    /// [Feed::stops], and each trip's wheelchair_accessible, same index as [Feed::trips].
+    /// Kept after the ferry lines; older caches have none, and every stop and trip reads as
+    /// not known.
+    #[serde(skip)]
+    pub stop_access: Vec<u8>,
+    #[serde(skip)]
+    pub trip_access: Vec<u8>,
 }
 
 #[derive(Debug)]
@@ -550,6 +558,23 @@ impl Feed {
         self.tram_lines.absorb(other.tram_lines);
         self.train_lines.absorb(other.train_lines);
         self.ferry_lines.absorb(other.ferry_lines);
+        // Step-free access, padded with "not known" where a part has none.
+        self.stop_access.resize(stops0 as usize, 0);
+        self.stop_access.extend(other.stop_access);
+        self.stop_access.resize(self.stops.len(), 0);
+        self.trip_access.resize(trips0 as usize, 0);
+        self.trip_access.extend(other.trip_access);
+        self.trip_access.resize(self.trips.len(), 0);
+    }
+
+    /// A stop's wheelchair_boarding: 0 not known, 1 step-free, 2 not.
+    pub fn stop_access(&self, stop: u32) -> u8 {
+        self.stop_access.get(stop as usize).copied().unwrap_or(0)
+    }
+
+    /// A trip's wheelchair_accessible: 0 not known, 1 step-free, 2 not.
+    pub fn trip_access(&self, trip: u32) -> u8 {
+        self.trip_access.get(trip as usize).copied().unwrap_or(0)
     }
 
     /// How many trips of each mode: (trains, trams, buses, ferries).
@@ -576,6 +601,7 @@ impl Feed {
             stop_ix.insert(id.clone(), feed.stops.len() as u32);
             parents.push(Some(h.get(r, "parent_station").to_string()).filter(|s| !s.is_empty()));
             let name = h.get(r, "stop_name").to_string();
+            feed.stop_access.push(access_code(h.get(r, "wheelchair_boarding")));
             feed.stops.push(Stop {
                 id,
                 platform: platform_from_name(&name, h.get(r, "platform_code")),
@@ -655,6 +681,7 @@ impl Feed {
             }
             let id = h.get(r, "trip_id").to_string();
             trip_ix.insert(id.clone(), feed.trips.len() as u32);
+            feed.trip_access.push(access_code(h.get(r, "wheelchair_accessible")));
             feed.trips.push(Trip { id, route, service: service(h.get(r, "service_id")), headsign: h.get(r, "trip_headsign").to_string() });
         })?;
         feed.services = services;
@@ -777,6 +804,9 @@ impl Feed {
             bincode::serialize_into(&mut w, &self.tram_lines)?;
             bincode::serialize_into(&mut w, &self.train_lines)?;
             bincode::serialize_into(&mut w, &self.ferry_lines)?;
+            // Then step-free access; older caches end before it and read as not known.
+            bincode::serialize_into(&mut w, &self.stop_access)?;
+            bincode::serialize_into(&mut w, &self.trip_access)?;
             w.flush()?;
         }
         Ok(())
@@ -811,6 +841,14 @@ impl Feed {
         feed.tram_lines = bincode::deserialize_from(&mut r).unwrap_or_default();
         feed.train_lines = bincode::deserialize_from(&mut r).unwrap_or_default();
         feed.ferry_lines = bincode::deserialize_from(&mut r).unwrap_or_default();
+        feed.stop_access = bincode::deserialize_from(&mut r).unwrap_or_default();
+        feed.trip_access = bincode::deserialize_from(&mut r).unwrap_or_default();
+        if feed.stop_access.len() != feed.stops.len() {
+            feed.stop_access = Vec::new();
+        }
+        if feed.trip_access.len() != feed.trips.len() {
+            feed.trip_access = Vec::new();
+        }
         if old {
             // Smaller and quicker to read next time. Written beside it under its own name,
             // and put in its place only if nothing (such as the weekly update) has saved a
@@ -879,6 +917,15 @@ trait WriteMagic {
 impl<W: io::Write> WriteMagic for W {
     fn write_all_magic(&mut self) -> io::Result<()> {
         self.write_all(CACHE_MAGIC)
+    }
+}
+
+/// wheelchair_boarding or wheelchair_accessible as 0 (empty or not known), 1 or 2.
+fn access_code(v: &str) -> u8 {
+    match v.trim() {
+        "1" => 1,
+        "2" => 2,
+        _ => 0,
     }
 }
 

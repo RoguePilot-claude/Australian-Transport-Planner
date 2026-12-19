@@ -1,0 +1,878 @@
+//! The street map for walking: footpaths, streets, steps and paths from OpenStreetMap, made
+//! into a small graph for one city (see `rust/streets` for how it is made), downloaded once
+//! and kept on the phone. Walks between stops, and from a place to a stop, are timed along it
+//! and drawn on the map along the way you'd actually walk, not as straight lines.
+//!
+//! The graph's nodes are junctions; each edge is the stretch of footpath or street between
+//! two of them, with its length, what it is (steps, marked not for wheelchairs, ...) and the
+//! points in between for drawing. Positions are kept as millionths of a degree (about 0.1 m).
+//!
+//! Map data © OpenStreetMap contributors, under the Open Database Licence (ODbL).
+
+use crate::geo;
+use crate::map::LatLon;
+use serde::{Deserialize, Serialize};
+use std::cmp::Reverse;
+use std::collections::{BinaryHeap, HashMap};
+use std::io::{Read, Write};
+use std::path::Path;
+
+/// The city's street map in its folder.
+pub const FILE_NAME: &str = "streets.zip";
+/// The credit the app shows wherever it uses the street map.
+pub const CREDIT: &str = "Walking routes: map data © OpenStreetMap contributors, ODbL";
+
+/// Edge flags.
+/// Steps (highway=steps).
+pub const STEPS: u8 = 1;
+/// Marked as not usable in a wheelchair (wheelchair=no), or a kerb, ramp or path too steep.
+pub const NO_WHEELCHAIR: u8 = 2;
+/// Marked as usable in a wheelchair (wheelchair=yes or designated).
+pub const WHEELCHAIR_YES: u8 = 4;
+/// Unpaved: gravel, dirt, grass, sand.
+pub const ROUGH: u8 = 8;
+/// Marked with an incline over 8%.
+pub const STEEP: u8 = 16;
+/// Flags a step-free walk avoids.
+pub const NOT_STEP_FREE: u8 = STEPS | NO_WHEELCHAIR;
+
+/// Walking pace along the streets, as for the timetable's own walks.
+pub const WALK_M_PER_S: f64 = 1.2;
+
+const VERSION: u32 = 1;
+const ENTRY: &str = "streets.bin";
+const NONE: u32 = u32::MAX;
+/// Grid cells for finding the street nearest a point: about 220 m north to south.
+const CELL_DEG: f64 = 0.002;
+
+/// One stretch of street as the maker hands it over: between junctions `a` and `b` (indexes
+/// into the nodes), its length in decimetres along every point OpenStreetMap has, its flags,
+/// and the points in between, simplified for drawing.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct RawEdge {
+    pub a: u32,
+    pub b: u32,
+    pub len_dm: u32,
+    pub flags: u8,
+    pub points: Vec<(i32, i32)>,
+}
+
+/// How the file stores it: each list as differences from the one before, which the varint
+/// encoding writes in a byte or two, then the whole lot deflated in a zip.
+#[derive(Serialize, Deserialize, Default)]
+struct Packed {
+    version: u32,
+    city: String,
+    osm_date: String,
+    node_dlat: Vec<i32>,
+    node_dlon: Vec<i32>,
+    edge_da: Vec<u32>,
+    edge_db: Vec<i32>,
+    edge_len_dm: Vec<u32>,
+    edge_flags: Vec<u8>,
+    geom_count: Vec<u32>,
+    geom_d: Vec<i32>,
+}
+
+fn options() -> impl bincode::Options {
+    use bincode::Options;
+    bincode::DefaultOptions::new().with_varint_encoding().with_limit(1 << 30)
+}
+
+/// A city's street map, ready to walk on.
+#[derive(Clone, Debug, Default)]
+pub struct Streets {
+    /// The city id it was made for.
+    pub city: String,
+    /// The day of the OpenStreetMap data it was made from, YYYY-MM-DD.
+    pub osm_date: String,
+    lat: Vec<i32>,
+    lon: Vec<i32>,
+    ea: Vec<u32>,
+    eb: Vec<u32>,
+    len_dm: Vec<u32>,
+    flags: Vec<u8>,
+    /// Points of edge e are geom[geom_start[e]..geom_start[e + 1]].
+    geom_start: Vec<u32>,
+    geom: Vec<(i32, i32)>,
+    /// Edges at node v are adj[adj_start[v]..adj_start[v + 1]].
+    adj_start: Vec<u32>,
+    adj: Vec<u32>,
+    /// Edges passing through each grid cell.
+    grid: HashMap<(i32, i32), Vec<u32>>,
+}
+
+fn to_deg(v: i32) -> f64 {
+    v as f64 / 1e6
+}
+
+/// Metres between two points given in millionths of a degree.
+fn apart(a: (i32, i32), b: (i32, i32)) -> f64 {
+    geo::metres(LatLon::new(to_deg(a.0), to_deg(a.1)), LatLon::new(to_deg(b.0), to_deg(b.1)))
+}
+
+fn cell_of(p: (i32, i32)) -> (i32, i32) {
+    ((to_deg(p.0) / CELL_DEG).floor() as i32, (to_deg(p.1) / CELL_DEG).floor() as i32)
+}
+
+impl Streets {
+    /// Made from the maker's junctions (lat, lon in millionths of a degree) and edges.
+    pub fn from_parts(city: &str, osm_date: &str, nodes: &[(i32, i32)], edges: &[RawEdge]) -> Streets {
+        let mut s = Streets { city: city.to_string(), osm_date: osm_date.to_string(), ..Default::default() };
+        s.lat = nodes.iter().map(|n| n.0).collect();
+        s.lon = nodes.iter().map(|n| n.1).collect();
+        s.geom_start.push(0);
+        for e in edges {
+            s.ea.push(e.a);
+            s.eb.push(e.b);
+            s.len_dm.push(e.len_dm.max(1));
+            s.flags.push(e.flags);
+            s.geom.extend_from_slice(&e.points);
+            s.geom_start.push(s.geom.len() as u32);
+        }
+        s.index();
+        s
+    }
+
+    /// The adjacency lists and the grid, made after loading.
+    fn index(&mut self) {
+        let n = self.lat.len();
+        let mut count = vec![0u32; n + 1];
+        for e in 0..self.ea.len() {
+            count[self.ea[e] as usize] += 1;
+            count[self.eb[e] as usize] += 1;
+        }
+        let mut start = vec![0u32; n + 1];
+        for v in 0..n {
+            start[v + 1] = start[v] + count[v];
+        }
+        let mut fill = start.clone();
+        let mut adj = vec![0u32; start[n] as usize];
+        for e in 0..self.ea.len() {
+            for v in [self.ea[e], self.eb[e]] {
+                adj[fill[v as usize] as usize] = e as u32;
+                fill[v as usize] += 1;
+            }
+        }
+        self.adj_start = start;
+        self.adj = adj;
+        let mut grid: HashMap<(i32, i32), Vec<u32>> = HashMap::new();
+        for e in 0..self.ea.len() {
+            let pts = self.edge_points(e as u32);
+            let (mut lo, mut hi) = (cell_of(pts[0]), cell_of(pts[0]));
+            for &p in &pts[1..] {
+                let c = cell_of(p);
+                lo = (lo.0.min(c.0), lo.1.min(c.1));
+                hi = (hi.0.max(c.0), hi.1.max(c.1));
+            }
+            // A long straight edge across many cells is rare; it goes in each.
+            for y in lo.0..=hi.0 {
+                for x in lo.1..=hi.1 {
+                    grid.entry((y, x)).or_default().push(e as u32);
+                }
+            }
+        }
+        self.grid = grid;
+    }
+
+    pub fn node_count(&self) -> usize {
+        self.lat.len()
+    }
+
+    pub fn edge_count(&self) -> usize {
+        self.ea.len()
+    }
+
+    /// Bytes it takes in memory, roughly.
+    pub fn memory_bytes(&self) -> usize {
+        self.lat.len() * 8
+            + self.ea.len() * 17
+            + self.geom_start.len() * 4
+            + self.geom.len() * 8
+            + self.adj_start.len() * 4
+            + self.adj.len() * 4
+            + self.grid.values().map(|v| v.len() * 4 + 40).sum::<usize>()
+    }
+
+    /// Its points, a to b.
+    fn edge_points(&self, e: u32) -> Vec<(i32, i32)> {
+        let e = e as usize;
+        let mut v = Vec::with_capacity(2 + (self.geom_start[e + 1] - self.geom_start[e]) as usize);
+        v.push((self.lat[self.ea[e] as usize], self.lon[self.ea[e] as usize]));
+        v.extend_from_slice(&self.geom[self.geom_start[e] as usize..self.geom_start[e + 1] as usize]);
+        v.push((self.lat[self.eb[e] as usize], self.lon[self.eb[e] as usize]));
+        v
+    }
+
+    pub fn edge_flags(&self, e: u32) -> u8 {
+        self.flags[e as usize]
+    }
+
+    /// Writes it as a zip holding one deflated file.
+    pub fn write(&self, path: &Path) -> std::io::Result<()> {
+        use bincode::Options;
+        let mut p = Packed { version: VERSION, city: self.city.clone(), osm_date: self.osm_date.clone(), ..Default::default() };
+        let (mut la, mut lo) = (0i32, 0i32);
+        for v in 0..self.lat.len() {
+            p.node_dlat.push(self.lat[v] - la);
+            p.node_dlon.push(self.lon[v] - lo);
+            la = self.lat[v];
+            lo = self.lon[v];
+        }
+        // Edges sorted by their first node, so it is stored as a difference.
+        let mut order: Vec<usize> = (0..self.ea.len()).collect();
+        order.sort_by_key(|&e| (self.ea[e], self.eb[e]));
+        let mut prev_a = 0u32;
+        for &e in &order {
+            p.edge_da.push(self.ea[e] - prev_a);
+            prev_a = self.ea[e];
+            p.edge_db.push(self.eb[e] as i32 - self.ea[e] as i32);
+            p.edge_len_dm.push(self.len_dm[e]);
+            p.edge_flags.push(self.flags[e]);
+            let pts = &self.geom[self.geom_start[e] as usize..self.geom_start[e + 1] as usize];
+            p.geom_count.push(pts.len() as u32);
+            let mut last = (self.lat[self.ea[e] as usize], self.lon[self.ea[e] as usize]);
+            for &q in pts {
+                p.geom_d.push(q.0 - last.0);
+                p.geom_d.push(q.1 - last.1);
+                last = q;
+            }
+        }
+        let bytes = options().serialize(&p).map_err(std::io::Error::other)?;
+        let tmp = path.with_extension("tmp");
+        {
+            let mut zip = zip::ZipWriter::new(std::fs::File::create(&tmp)?);
+            let opts = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
+            zip.start_file(ENTRY, opts).map_err(std::io::Error::other)?;
+            zip.write_all(&bytes)?;
+            zip.finish().map_err(std::io::Error::other)?;
+        }
+        std::fs::rename(tmp, path)
+    }
+
+    /// Reads a street map file.
+    pub fn read(path: &Path) -> Result<Streets, String> {
+        let file = std::fs::File::open(path).map_err(|e| e.to_string())?;
+        Streets::read_from(file)
+    }
+
+    pub fn read_from<R: Read + std::io::Seek>(reader: R) -> Result<Streets, String> {
+        use bincode::Options;
+        let mut zip = zip::ZipArchive::new(reader).map_err(|e| format!("not a street map: {e}"))?;
+        let mut entry = zip.by_name(ENTRY).map_err(|e| format!("not a street map: {e}"))?;
+        let mut bytes = Vec::with_capacity(entry.size() as usize);
+        entry.read_to_end(&mut bytes).map_err(|e| e.to_string())?;
+        let p: Packed = options().deserialize(&bytes).map_err(|e| format!("street map: {e}"))?;
+        if p.version != VERSION {
+            return Err(format!("street map version {} (this app reads {VERSION})", p.version));
+        }
+        let n = p.node_dlat.len();
+        let m = p.edge_da.len();
+        let lengths_ok = p.node_dlon.len() == n
+            && p.edge_db.len() == m
+            && p.edge_len_dm.len() == m
+            && p.edge_flags.len() == m
+            && p.geom_count.len() == m
+            && p.geom_d.len() == 2 * p.geom_count.iter().map(|&c| c as usize).sum::<usize>();
+        if !lengths_ok {
+            return Err("street map is damaged".into());
+        }
+        let mut s = Streets { city: p.city, osm_date: p.osm_date, ..Default::default() };
+        let (mut la, mut lo) = (0i32, 0i32);
+        s.lat.reserve(n);
+        s.lon.reserve(n);
+        for v in 0..n {
+            la = la.wrapping_add(p.node_dlat[v]);
+            lo = lo.wrapping_add(p.node_dlon[v]);
+            s.lat.push(la);
+            s.lon.push(lo);
+        }
+        let mut a = 0u32;
+        let mut g = 0usize;
+        s.geom_start.push(0);
+        for e in 0..m {
+            a = a.wrapping_add(p.edge_da[e]);
+            let b = a as i64 + p.edge_db[e] as i64;
+            if a as usize >= n || b < 0 || b as usize >= n {
+                return Err("street map is damaged".into());
+            }
+            s.ea.push(a);
+            s.eb.push(b as u32);
+            s.len_dm.push(p.edge_len_dm[e].max(1));
+            s.flags.push(p.edge_flags[e]);
+            let mut last = (s.lat[a as usize], s.lon[a as usize]);
+            for _ in 0..p.geom_count[e] {
+                last = (last.0.wrapping_add(p.geom_d[g]), last.1.wrapping_add(p.geom_d[g + 1]));
+                g += 2;
+                s.geom.push(last);
+            }
+            s.geom_start.push(s.geom.len() as u32);
+        }
+        s.index();
+        Ok(s)
+    }
+
+    /// The street nearest `p`, within `max_m` metres: for a step-free walk, one a wheelchair
+    /// can use.
+    pub fn snap(&self, p: LatLon, max_m: f64, step_free: bool) -> Option<Snap> {
+        if self.ea.is_empty() || p.lat.is_nan() || p.lon.is_nan() {
+            return None;
+        }
+        let q = ((p.lat * 1e6).round() as i32, (p.lon * 1e6).round() as i32);
+        let kx = geo::m_per_deg_lon(p.lat) / 1e6;
+        let ky = geo::M_PER_DEG_LAT / 1e6;
+        let reach_y = (max_m / geo::M_PER_DEG_LAT / CELL_DEG).ceil() as i32;
+        let reach_x = (max_m / geo::m_per_deg_lon(p.lat) / CELL_DEG).ceil() as i32;
+        let c = cell_of(q);
+        let mut best: Option<(f64, u32, f64)> = None; // (distance, edge, along in metres of polyline)
+        let mut seen: Vec<u32> = Vec::new();
+        for y in c.0 - reach_y..=c.0 + reach_y {
+            for x in c.1 - reach_x..=c.1 + reach_x {
+                for &e in self.grid.get(&(y, x)).map(Vec::as_slice).unwrap_or(&[]) {
+                    if step_free && self.flags[e as usize] & NOT_STEP_FREE != 0 {
+                        continue;
+                    }
+                    if seen.contains(&e) {
+                        continue;
+                    }
+                    seen.push(e);
+                    let pts = self.edge_points(e);
+                    let mut walked = 0.0;
+                    for w in pts.windows(2) {
+                        // Flat metres around q.
+                        let (ax, ay) = ((w[0].1 - q.1) as f64 * kx, (w[0].0 - q.0) as f64 * ky);
+                        let (bx, by) = ((w[1].1 - q.1) as f64 * kx, (w[1].0 - q.0) as f64 * ky);
+                        let (dx, dy) = (bx - ax, by - ay);
+                        let seg = dx.hypot(dy);
+                        let t = if seg > 0.0 { (-(ax * dx + ay * dy) / (seg * seg)).clamp(0.0, 1.0) } else { 0.0 };
+                        let d = (ax + t * dx).hypot(ay + t * dy);
+                        if d <= max_m && best.is_none_or(|b| d < b.0) {
+                            best = Some((d, e, walked + t * seg));
+                        }
+                        walked += seg;
+                    }
+                }
+            }
+        }
+        let (d, e, along) = best?;
+        // Along the drawn points, scaled to the edge's real length.
+        let drawn = self.drawn_length(e);
+        let len = self.len_dm[e as usize];
+        let along_dm = if drawn > 0.0 { ((along / drawn) * len as f64).round() as u32 } else { 0 }.min(len);
+        Some(Snap { edge: e, along_dm, off_dm: (d * 10.0).round() as u32, at: q })
+    }
+
+    fn drawn_length(&self, e: u32) -> f64 {
+        self.edge_points(e).windows(2).map(|w| apart(w[0], w[1])).sum()
+    }
+
+    /// The points of edge `e` from `from_dm` to `to_dm` along it (either way round).
+    fn edge_part(&self, e: u32, from_dm: u32, to_dm: u32) -> Vec<LatLon> {
+        let pts = self.edge_points(e);
+        let len = self.len_dm[e as usize] as f64;
+        let drawn = self.drawn_length(e);
+        let scale = if len > 0.0 { drawn / len } else { 0.0 };
+        let (lo, hi) = (from_dm.min(to_dm) as f64 * scale / 10.0, from_dm.max(to_dm) as f64 * scale / 10.0);
+        let mut out = Vec::new();
+        let mut walked = 0.0;
+        let at = |w: &[(i32, i32)], t: f64| {
+            LatLon::new(to_deg(w[0].0) + (to_deg(w[1].0) - to_deg(w[0].0)) * t, to_deg(w[0].1) + (to_deg(w[1].1) - to_deg(w[0].1)) * t)
+        };
+        for w in pts.windows(2) {
+            let seg = apart(w[0], w[1]);
+            let (s0, s1) = (walked, walked + seg);
+            if s1 >= lo && s0 <= hi {
+                let t0 = if seg > 0.0 { ((lo - s0) / seg).clamp(0.0, 1.0) } else { 0.0 };
+                let t1 = if seg > 0.0 { ((hi - s0) / seg).clamp(0.0, 1.0) } else { 1.0 };
+                if out.is_empty() {
+                    out.push(at(w, t0));
+                }
+                out.push(at(w, t1));
+            }
+            walked = s1;
+        }
+        if from_dm > to_dm {
+            out.reverse();
+        }
+        out
+    }
+}
+
+/// Where a point meets the street map: on edge `edge`, `along_dm` decimetres from its first
+/// node, `off_dm` decimetres from the point itself.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Snap {
+    pub edge: u32,
+    pub along_dm: u32,
+    pub off_dm: u32,
+    at: (i32, i32),
+}
+
+impl Snap {
+    pub fn position(&self) -> LatLon {
+        LatLon::new(to_deg(self.at.0), to_deg(self.at.1))
+    }
+}
+
+/// A walk found on the street map.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Walk {
+    pub metres: f64,
+    /// The way, from the start point to the end point.
+    pub points: Vec<LatLon>,
+    /// Whether any part of it is steps or marked not for wheelchairs.
+    pub has_steps: bool,
+}
+
+impl Walk {
+    /// Minutes at the walking pace, at least one.
+    pub fn minutes(&self) -> i32 {
+        ((self.metres / WALK_M_PER_S / 60.0).ceil() as i32).max(1)
+    }
+}
+
+/// Searches outward over the street map from one point. Its lists are kept between searches,
+/// so searching from every stop in turn costs only what each search touches.
+pub struct Walker<'a> {
+    s: &'a Streets,
+    dist: Vec<u32>,
+    /// The edge each node was reached by, NONE for the first two.
+    prev: Vec<u32>,
+    /// Whether the way to each node so far uses steps or a part not for wheelchairs.
+    rough: Vec<bool>,
+    touched: Vec<u32>,
+    heap: BinaryHeap<Reverse<(u32, u32)>>,
+    from: Option<Snap>,
+    limit_dm: u32,
+}
+
+impl<'a> Walker<'a> {
+    pub fn new(s: &'a Streets) -> Walker<'a> {
+        let n = s.node_count();
+        Walker {
+            s,
+            dist: vec![u32::MAX; n],
+            prev: vec![NONE; n],
+            rough: vec![false; n],
+            touched: Vec::new(),
+            heap: BinaryHeap::new(),
+            from: None,
+            limit_dm: 0,
+        }
+    }
+
+    fn reset(&mut self) {
+        for &v in &self.touched {
+            self.dist[v as usize] = u32::MAX;
+            self.prev[v as usize] = NONE;
+            self.rough[v as usize] = false;
+        }
+        self.touched.clear();
+        self.heap.clear();
+    }
+
+    fn reach(&mut self, v: u32, d: u32, by: u32, rough: bool) {
+        let i = v as usize;
+        if d < self.dist[i] {
+            if self.dist[i] == u32::MAX {
+                self.touched.push(v);
+            }
+            self.dist[i] = d;
+            self.prev[i] = by;
+            self.rough[i] = rough;
+            self.heap.push(Reverse((d, v)));
+        }
+    }
+
+    /// Every junction within `limit_m` metres of walking from `from`; a step-free search
+    /// leaves out steps and parts marked not for wheelchairs.
+    pub fn search(&mut self, from: Snap, limit_m: f64, step_free: bool) {
+        self.reset();
+        self.from = Some(from);
+        let s = self.s;
+        let e = from.edge as usize;
+        let rough0 = s.flags[e] & NOT_STEP_FREE != 0;
+        self.reach(s.ea[e], from.along_dm, NONE, rough0);
+        self.reach(s.eb[e], s.len_dm[e] - from.along_dm.min(s.len_dm[e]), NONE, rough0);
+        let limit = (limit_m * 10.0) as u32;
+        self.limit_dm = limit;
+        while let Some(Reverse((d, v))) = self.heap.pop() {
+            if d > self.dist[v as usize] {
+                continue;
+            }
+            let rough = self.rough[v as usize];
+            let (lo, hi) = (s.adj_start[v as usize] as usize, s.adj_start[v as usize + 1] as usize);
+            for k in lo..hi {
+                let e = s.adj[k];
+                let f = s.flags[e as usize];
+                if step_free && f & NOT_STEP_FREE != 0 {
+                    continue;
+                }
+                let nd = d + s.len_dm[e as usize];
+                if nd > limit {
+                    continue;
+                }
+                let u = if s.ea[e as usize] == v { s.eb[e as usize] } else { s.ea[e as usize] };
+                self.reach(u, nd, e, rough || f & NOT_STEP_FREE != 0);
+            }
+        }
+    }
+
+    /// Decimetres along the streets to `to` (from the start's street to `to`'s, not counting
+    /// the step off either), and how it ends: by `to`'s edge's first node, its second, or
+    /// along the same edge as the start.
+    fn best_to(&self, to: &Snap) -> Option<(u32, End)> {
+        let s = self.s;
+        let from = self.from?;
+        let e = to.edge as usize;
+        let mut best: Option<(u32, End)> = None;
+        let mut offer = |d: u32, end: End| {
+            if best.is_none_or(|b| d < b.0) {
+                best = Some((d, end));
+            }
+        };
+        if from.edge == to.edge {
+            offer(from.along_dm.abs_diff(to.along_dm), End::Same);
+        }
+        let da = self.dist[s.ea[e] as usize];
+        if da != u32::MAX {
+            offer(da + to.along_dm, End::A);
+        }
+        let db = self.dist[s.eb[e] as usize];
+        if db != u32::MAX {
+            offer(db + (s.len_dm[e] - to.along_dm.min(s.len_dm[e])), End::B);
+        }
+        best.filter(|b| b.0 <= self.limit_dm)
+    }
+
+    /// Metres from the start point to `to`'s point after a [Walker::search]: the step onto
+    /// the street at each end and the walk along it. None if it's beyond the search's limit.
+    pub fn metres_to(&self, to: &Snap) -> Option<f64> {
+        let from = self.from?;
+        let (d, _) = self.best_to(to)?;
+        Some((from.off_dm + d + to.off_dm) as f64 / 10.0)
+    }
+
+    /// Whether the way found to `to` uses steps or a part marked not for wheelchairs.
+    pub fn has_steps_to(&self, to: &Snap) -> bool {
+        let s = self.s;
+        let Some(from) = self.from else { return false };
+        let to_rough = s.flags[to.edge as usize] & NOT_STEP_FREE != 0;
+        match self.best_to(to) {
+            Some((_, End::Same)) => to_rough,
+            Some((_, End::A)) => self.rough[s.ea[to.edge as usize] as usize] || to_rough,
+            Some((_, End::B)) => self.rough[s.eb[to.edge as usize] as usize] || to_rough,
+            None => s.flags[from.edge as usize] & NOT_STEP_FREE != 0 || to_rough,
+        }
+    }
+
+    /// The walk to `to` after a [Walker::search], with its points: from the start point onto
+    /// its street, along the streets, and off to `to`'s point.
+    pub fn walk_to(&self, start: LatLon, to: &Snap, end: LatLon) -> Option<Walk> {
+        let s = self.s;
+        let from = self.from?;
+        let (d, how) = self.best_to(to)?;
+        let mut pts = vec![start, from.position()];
+        let has_steps = self.has_steps_to(to);
+        match how {
+            End::Same => pts.extend(s.edge_part(from.edge, from.along_dm, to.along_dm)),
+            End::A | End::B => {
+                let last = if how == End::A { s.ea[to.edge as usize] } else { s.eb[to.edge as usize] };
+                // Back from `last` to the node the search started at.
+                let mut chain: Vec<(u32, u32)> = Vec::new(); // (edge, node it reaches)
+                let mut v = last;
+                while self.prev[v as usize] != NONE {
+                    let e = self.prev[v as usize];
+                    chain.push((e, v));
+                    v = if s.ea[e as usize] == v { s.eb[e as usize] } else { s.ea[e as usize] };
+                    if chain.len() > s.node_count() {
+                        return None;
+                    }
+                }
+                // v is an end of the start edge.
+                let fe = from.edge as usize;
+                let first_to = if s.ea[fe] == v { 0 } else { s.len_dm[fe] };
+                pts.extend(s.edge_part(from.edge, from.along_dm, first_to));
+                for &(e, reached) in chain.iter().rev() {
+                    let len = s.len_dm[e as usize];
+                    let (a, b) = if s.eb[e as usize] == reached { (0, len) } else { (len, 0) };
+                    pts.extend(s.edge_part(e, a, b));
+                }
+                let te = to.edge as usize;
+                let from_end = if how == End::A { 0 } else { s.len_dm[te] };
+                pts.extend(s.edge_part(to.edge, from_end, to.along_dm));
+            }
+        }
+        pts.push(to.position());
+        pts.push(end);
+        pts.dedup_by(|a, b| geo::metres(*a, *b) < 0.5);
+        Some(Walk { metres: (from.off_dm + d + to.off_dm) as f64 / 10.0, points: pts, has_steps })
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum End {
+    A,
+    B,
+    Same,
+}
+
+/// The walk between two points on the street map, if both are within `snap_m` of a street
+/// and it's at most `limit_m` long. One search; to walk from one point to many, use a
+/// [Walker].
+pub fn walk_between(s: &Streets, a: LatLon, b: LatLon, limit_m: f64, step_free: bool) -> Option<Walk> {
+    const SNAP_M: f64 = 250.0;
+    let (sa, sb) = (s.snap(a, SNAP_M, step_free)?, s.snap(b, SNAP_M, step_free)?);
+    let mut w = Walker::new(s);
+    w.search(sa, limit_m, step_free);
+    w.walk_to(a, &sb, b)
+}
+
+/// Street walks between stops close together, worked out once for a timetable and a street
+/// map and kept: metres for each pair of feed stops (stations), by the shortest way and by
+/// the shortest step-free way.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+pub struct StreetWalks {
+    /// What it was made from: the timetable's and the street map's names, so a new one of
+    /// either is noticed.
+    pub made_from: String,
+    /// (stop a, stop b) with a < b, by feed stop index.
+    pairs: HashMap<(u32, u32), (u16, u16)>,
+}
+
+/// Metres too far for the u16 store: a pair this far apart by street isn't a walk.
+const FAR: u16 = u16::MAX;
+
+impl StreetWalks {
+    /// Metres from feed stop `a` to `b` along the streets (step-free if asked), Some(None) if
+    /// the street map has the pair but no walk within the limit it was made with, and None if
+    /// it doesn't have the pair.
+    pub fn metres(&self, a: u32, b: u32, step_free: bool) -> Option<Option<f64>> {
+        let key = if a < b { (a, b) } else { (b, a) };
+        let &(plain, free) = self.pairs.get(&key)?;
+        let m = if step_free { free } else { plain };
+        Some((m != FAR).then_some(m as f64))
+    }
+
+    pub fn len(&self) -> usize {
+        self.pairs.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.pairs.is_empty()
+    }
+
+    /// Works out the walk between every two of `stops` (feed stop index and position) at most
+    /// `radius_m` apart in a straight line, along the streets up to `limit_m` metres.
+    /// `progress` is told how far through it is, 0 to 100.
+    pub fn compute(
+        streets: &Streets,
+        stops: &[(u32, LatLon)],
+        radius_m: f64,
+        limit_m: f64,
+        made_from: &str,
+        mut progress: impl FnMut(u32),
+    ) -> StreetWalks {
+        const SNAP_M: f64 = 200.0;
+        let xy = |p: LatLon| geo::xy(p);
+        let cell = |(x, y): (f64, f64)| ((x / radius_m).floor() as i64, (y / radius_m).floor() as i64);
+        let mut grid: HashMap<(i64, i64), Vec<usize>> = HashMap::new();
+        for (i, s) in stops.iter().enumerate() {
+            if !s.1.lat.is_nan() {
+                grid.entry(cell(xy(s.1))).or_default().push(i);
+            }
+        }
+        let snaps: Vec<Option<Snap>> = stops.iter().map(|s| streets.snap(s.1, SNAP_M, false)).collect();
+        let free_snaps: Vec<Option<Snap>> = stops
+            .iter()
+            .zip(&snaps)
+            .map(|(s, plain)| match plain {
+                Some(p) if streets.flags[p.edge as usize] & NOT_STEP_FREE == 0 => Some(*p),
+                Some(_) => streets.snap(s.1, SNAP_M, true),
+                None => None,
+            })
+            .collect();
+        let mut pairs = HashMap::new();
+        let mut walker = Walker::new(streets);
+        let mut near: Vec<usize> = Vec::new();
+        let mut last_pct = 0;
+        let to_u16 = |m: Option<f64>| m.filter(|&m| m <= limit_m).map_or(FAR, |m| m.round().min(FAR as f64 - 1.0) as u16);
+        for (i, s) in stops.iter().enumerate() {
+            let pct = (i * 100 / stops.len().max(1)) as u32;
+            if pct != last_pct {
+                last_pct = pct;
+                progress(pct);
+            }
+            if s.1.lat.is_nan() {
+                continue;
+            }
+            let p = xy(s.1);
+            let (cx, cy) = cell(p);
+            near.clear();
+            for dx in -1..=1 {
+                for dy in -1..=1 {
+                    for &j in grid.get(&(cx + dx, cy + dy)).map(Vec::as_slice).unwrap_or(&[]) {
+                        if j > i && stops[j].0 != s.0 && geo::metres(s.1, stops[j].1) <= radius_m {
+                            near.push(j);
+                        }
+                    }
+                }
+            }
+            if near.is_empty() {
+                continue;
+            }
+            // Pairs that can't both reach a street are left out (the straight estimate stays).
+            let Some(from) = snaps[i] else { continue };
+            walker.search(from, limit_m, false);
+            let mut need_free = false;
+            let mut found: Vec<(usize, Option<f64>)> = Vec::new();
+            for &j in &near {
+                let Some(to) = snaps[j] else { continue };
+                let m = walker.metres_to(&to);
+                if m.is_some() && walker.has_steps_to(&to) {
+                    need_free = true;
+                }
+                found.push((j, m));
+            }
+            let mut free: HashMap<usize, Option<f64>> = HashMap::new();
+            if need_free {
+                if let Some(ff) = free_snaps[i] {
+                    walker.search(ff, limit_m, true);
+                    for &(j, _) in &found {
+                        if let Some(to) = free_snaps[j] {
+                            free.insert(j, walker.metres_to(&to));
+                        }
+                    }
+                }
+            }
+            for (j, m) in found {
+                let f = if need_free { free.get(&j).copied().flatten() } else { m };
+                let (a, b) = (s.0.min(stops[j].0), s.0.max(stops[j].0));
+                pairs.insert((a, b), (to_u16(m), to_u16(f)));
+            }
+        }
+        progress(100);
+        StreetWalks { made_from: made_from.to_string(), pairs }
+    }
+
+    pub fn save(&self, path: &Path) -> std::io::Result<()> {
+        let bytes = bincode::serialize(self).map_err(std::io::Error::other)?;
+        let tmp = path.with_extension("tmp");
+        std::fs::write(&tmp, bytes)?;
+        std::fs::rename(tmp, path)
+    }
+
+    pub fn load(path: &Path) -> Option<StreetWalks> {
+        bincode::deserialize(&std::fs::read(path).ok()?).ok()
+    }
+}
+
+/// Seconds for a street walk of `metres`, at the walking pace, plus a minute to find the way
+/// (as the straight estimate has).
+pub fn walk_seconds(metres: f64) -> i32 {
+    60 + (metres / WALK_M_PER_S).round() as i32
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+
+    /// A small grid of streets around (-37.8, 144.96): a square block 100 m a side, with a
+    /// staircase as a short cut across it.
+    ///
+    /// ```text
+    /// 0 ---- 1
+    /// |  \s  |       s: steps from 0 to 3
+    /// 3 ---- 2
+    /// ```
+    pub(crate) fn block() -> Streets {
+        let base = (-37_800_000, 144_960_000);
+        let dlat = (100.0 / geo::M_PER_DEG_LAT * 1e6).round() as i32;
+        let dlon = (100.0 / geo::m_per_deg_lon(-37.8) * 1e6).round() as i32;
+        let nodes = [base, (base.0, base.1 + dlon), (base.0 - dlat, base.1 + dlon), (base.0 - dlat, base.1)];
+        let edge = |a: u32, b: u32, flags: u8, len_m: f64| RawEdge { a, b, len_dm: (len_m * 10.0) as u32, flags, points: vec![] };
+        let edges = [
+            edge(0, 1, 0, 100.0),
+            edge(1, 2, 0, 100.0),
+            edge(2, 3, 0, 100.0),
+            edge(3, 0, 0, 100.0),
+            // The diagonal, with a bend in the middle to draw.
+            RawEdge { a: 0, b: 2, len_dm: 1420, flags: STEPS, points: vec![(base.0 - dlat / 2, base.1 + dlon / 2)] },
+        ];
+        Streets::from_parts("test", "2026-12-19", &nodes, &edges)
+    }
+
+    fn at(s: &Streets, v: usize) -> LatLon {
+        LatLon::new(to_deg(s.lat[v]), to_deg(s.lon[v]))
+    }
+
+    #[test]
+    fn snaps_to_the_nearest_street() {
+        let s = block();
+        // 10 m north of the middle of edge 0.
+        let p = LatLon::new(-37.8 + 10.0 / geo::M_PER_DEG_LAT, 144.96 + 50.0 / geo::m_per_deg_lon(-37.8));
+        let snap = s.snap(p, 50.0, false).unwrap();
+        assert_eq!(snap.edge, 0);
+        assert!((snap.along_dm as i32 - 500).abs() <= 5, "{snap:?}");
+        assert!((snap.off_dm as i32 - 100).abs() <= 2, "{snap:?}");
+        assert!(s.snap(p, 5.0, false).is_none());
+    }
+
+    #[test]
+    fn walks_the_short_way_unless_step_free() {
+        let s = block();
+        let (a, c) = (at(&s, 0), at(&s, 2));
+        let w = walk_between(&s, a, c, 1000.0, false).unwrap();
+        assert!((w.metres - 142.0).abs() < 1.0, "{w:?}");
+        assert!(w.has_steps);
+        // The drawn way bends through the middle point.
+        assert!(w.points.len() >= 3, "{w:?}");
+        let f = walk_between(&s, a, c, 1000.0, true).unwrap();
+        assert!((f.metres - 200.0).abs() < 1.0, "{f:?}");
+        assert!(!f.has_steps);
+        // Too short a limit finds nothing.
+        assert!(walk_between(&s, a, c, 100.0, true).is_none());
+    }
+
+    #[test]
+    fn a_walk_along_one_street_stays_on_it() {
+        let s = block();
+        let east = |m: f64| LatLon::new(-37.8, 144.96 + m / geo::m_per_deg_lon(-37.8));
+        let w = walk_between(&s, east(20.0), east(70.0), 1000.0, false).unwrap();
+        assert!((w.metres - 50.0).abs() < 1.0, "{w:?}");
+        assert_eq!(w.minutes(), 1);
+    }
+
+    #[test]
+    fn saves_and_reads_the_same_map() {
+        let s = block();
+        let path = std::env::temp_dir().join(format!("streets-test-{}.zip", std::process::id()));
+        s.write(&path).unwrap();
+        let back = Streets::read(&path).unwrap();
+        let _ = std::fs::remove_file(&path);
+        assert_eq!((back.city.as_str(), back.osm_date.as_str()), ("test", "2026-12-19"));
+        assert_eq!(back.lat, s.lat);
+        assert_eq!(back.lon, s.lon);
+        assert_eq!(back.edge_count(), s.edge_count());
+        let w = walk_between(&back, at(&back, 0), at(&back, 2), 1000.0, true).unwrap();
+        assert!((w.metres - 200.0).abs() < 1.0);
+        assert!(Streets::read_from(std::io::Cursor::new(b"not a zip".to_vec())).is_err());
+    }
+
+    #[test]
+    fn stop_walks_keep_both_ways() {
+        let s = block();
+        let stops = vec![(10, at(&s, 0)), (20, at(&s, 2)), (30, at(&s, 1))];
+        let walks = StreetWalks::compute(&s, &stops, 400.0, 1000.0, "t", |_| {});
+        let m = walks.metres(10, 20, false).unwrap().unwrap();
+        assert!((m - 142.0).abs() < 1.0, "{m}");
+        let f = walks.metres(20, 10, true).unwrap().unwrap();
+        assert!((f - 200.0).abs() < 1.0, "{f}");
+        assert_eq!(walks.metres(10, 30, true).unwrap(), Some(100.0));
+        assert_eq!(walks.metres(10, 99, false), None);
+        // A limit shorter than the step-free way leaves that pair with no step-free walk.
+        let short = StreetWalks::compute(&s, &stops, 400.0, 150.0, "t", |_| {});
+        assert_eq!(short.metres(10, 20, true), Some(None));
+        assert!(short.metres(10, 20, false).unwrap().is_some());
+    }
+}

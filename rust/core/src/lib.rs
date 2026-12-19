@@ -32,6 +32,7 @@ pub mod session;
 pub mod settings;
 pub mod share;
 pub mod stops;
+pub mod streets;
 pub mod tiles;
 pub mod timetable;
 pub mod tz;

@@ -1,0 +1,13 @@
+[package]
+name = "trainplanner-streets"
+edition.workspace = true
+version.workspace = true
+description = "Makes each city's street map for walking from an OpenStreetMap extract (run in GitHub Actions, not in the app)"
+
+[[bin]]
+name = "make-streets"
+path = "src/main.rs"
+
+[dependencies]
+trainplanner-core = { path = "../core" }
+osmpbf = "0.3"

@@ -1,8 +1,9 @@
 [workspace]
 resolver = "2"
-members = ["core", "cli", "android", "ui-test"]
+members = ["core", "cli", "android", "ui-test", "streets"]
 # The Android app is built with `cargo apk`; plain `cargo build/test` covers core, cli and
-# ui-test (the app's screens, checked on the computer).
+# ui-test (the app's screens, checked on the computer). `streets` makes the street maps in
+# GitHub Actions (.github/workflows/streets.yml) and is built there by name.
 default-members = ["core", "cli", "ui-test"]
 
 [workspace.package]
