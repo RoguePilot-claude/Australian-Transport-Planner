@@ -46,12 +46,25 @@ jobs:
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v5
+      # A push to a streets/* branch (trying the maker) reuses the cities' walkable ways from
+      # an earlier run, which saves the 20 minutes Geofabrik's 1.4 GB take to download. The
+      # monthly run and a run from the Actions tab always start from fresh data.
+      - name: Reuse the cut-out cities
+        id: cut
+        if: github.event_name == 'push'
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/cut
+          key: streets-cut-${{ github.run_id }}
+          restore-keys: streets-cut-
       - name: Download OpenStreetMap (Geofabrik) and the timetables to measure with
         run: |
           mkdir -p "$RUNNER_TEMP/osm" "$RUNNER_TEMP/gtfs"
           cd "$RUNNER_TEMP/osm"
-          curl -sSfL --retry 3 --max-time 2400 -o australia.osm.pbf https://download.geofabrik.de/australia-oceania/australia-latest.osm.pbf &
-          curl -sSfL --retry 3 --max-time 2400 -o new-zealand.osm.pbf https://download.geofabrik.de/australia-oceania/new-zealand-latest.osm.pbf &
+          if [ ! -s "$RUNNER_TEMP/cut/melbourne.osm.pbf" ]; then
+            curl -sSfL --retry 3 --max-time 2400 -o australia.osm.pbf https://download.geofabrik.de/australia-oceania/australia-latest.osm.pbf &
+            curl -sSfL --retry 3 --max-time 2400 -o new-zealand.osm.pbf https://download.geofabrik.de/australia-oceania/new-zealand-latest.osm.pbf &
+          fi
           cd "$RUNNER_TEMP/gtfs"
           curl -sSfL --retry 2 --max-time 600 -o melbourne.zip "$VIC_GTFS_URL" &
           curl -sSfL --retry 2 --max-time 600 -o brisbane.zip https://gtfsrt.api.translink.com.au/GTFS/SEQ_GTFS.zip || true &
@@ -64,7 +77,7 @@ jobs:
           while pgrep -x curl > /dev/null; do sleep 60; ls -l "$RUNNER_TEMP/osm" "$RUNNER_TEMP/gtfs" | awk '/pbf|zip/ { printf "%s %d MB\n", $9, $5 / 1048576 }'; done
           wait
           ls -l "$RUNNER_TEMP/osm" "$RUNNER_TEMP/gtfs"
-          [ -s "$RUNNER_TEMP/osm/australia.osm.pbf" ] && [ -s "$RUNNER_TEMP/osm/new-zealand.osm.pbf" ]
+          [ -s "$RUNNER_TEMP/cut/melbourne.osm.pbf" ] || { [ -s "$RUNNER_TEMP/osm/australia.osm.pbf" ] && [ -s "$RUNNER_TEMP/osm/new-zealand.osm.pbf" ]; }
       - name: Install osmium
         run: sudo apt-get install -y -q osmium-tool > /dev/null
       - uses: dtolnay/rust-toolchain@stable
@@ -75,28 +88,41 @@ jobs:
         run: |
           cd rust
           cargo test -q -p trainplanner-streets
-          cargo build -q --release -p trainplanner-streets -p trainplanner-core --example streetwalks
+          cargo build -q --release -p trainplanner-streets
+          cargo build -q --release -p trainplanner-core --example streetwalks
       - name: Cut out each city's walkable ways
         run: |
+          mkdir -p "$RUNNER_TEMP/cut"
+          if [ -s "$RUNNER_TEMP/cut/melbourne.osm.pbf" ]; then
+            echo "OSM_DATE=$(cat "$RUNNER_TEMP/cut/date.txt")" >> "$GITHUB_ENV"
+            exit 0
+          fi
           cd "$RUNNER_TEMP/osm"
           for country in australia new-zealand; do
             osmium tags-filter -O "$country.osm.pbf" w/highway w/railway=platform w/public_transport=platform -o "$country-walk.osm.pbf"
           done
           echo "$BOXES" | while read -r city box country; do
             [ -n "$city" ] || continue
-            osmium extract -O --strategy complete_ways -b "$box" "$country-walk.osm.pbf" -o "$city.osm.pbf"
+            osmium extract -O --strategy complete_ways -b "$box" "$country-walk.osm.pbf" -o "$RUNNER_TEMP/cut/$city.osm.pbf"
           done
           # The day of the data, from the file's header.
           date=$(osmium fileinfo -g header.option.osmosis_replication_timestamp australia.osm.pbf | cut -c1-10)
           [ -n "$date" ] || date=$(date -u +%F)
+          echo "$date" > "$RUNNER_TEMP/cut/date.txt"
           echo "OSM_DATE=$date" >> "$GITHUB_ENV"
-          ls -l
+          ls -l "$RUNNER_TEMP/cut"
+      - name: Keep the cut-out cities for the next try
+        if: steps.cut.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/cut
+          key: streets-cut-${{ github.run_id }}
       - name: Make the street maps
         run: |
           mkdir -p out
           echo "$BOXES" | while read -r city box country; do
             [ -n "$city" ] || continue
-            ./rust/target/release/make-streets "$city" "$RUNNER_TEMP/osm/$city.osm.pbf" "$OSM_DATE" "out/$city.streets.zip" --bench 20000 | tee -a bench.txt
+            ./rust/target/release/make-streets "$city" "$RUNNER_TEMP/cut/$city.osm.pbf" "$OSM_DATE" "out/$city.streets.zip" --bench 20000 | tee -a bench.txt
           done
           grep bench: bench.txt >> "$GITHUB_STEP_SUMMARY"
       - name: Measure against the timetables
