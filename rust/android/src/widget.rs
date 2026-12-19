@@ -143,6 +143,58 @@ fn drop_ended_pin(dir: &Path, trip: &CurrentTrip, today: trainplanner_core::Date
     std::fs::remove_file(&path).is_ok()
 }
 
+/// What the notification about the saved trips should say now, encoded as
+/// [trainplanner_core::widget::PinNews::encode] describes: news on the next train of each
+/// saved trip (home to work first, once set) while a window from Settings > Alerts for saved
+/// trips is open; otherwise when to look again (0: not at all). `base` is the app's own
+/// folder; the trips are in the city's.
+pub fn saved_alerts_text(base: &Path) -> String {
+    use trainplanner_core::savedwatch::{saved_news, SavedWatch};
+    let city_dir = use_city(base);
+    let dir = city_dir.as_path();
+    let read = |name: &str| std::fs::read_to_string(dir.join(name)).unwrap_or_default();
+    let settings = Settings::decode(&std::fs::read_to_string(base.join(SETTINGS_FILE)).unwrap_or_default());
+    let key = read(LIVE_KEY_FILE).trim().to_string();
+    let mut trips = Vec::new();
+    let home_work = trainplanner_core::home::HomeWork::decode(&read(HOME_FILE));
+    if home_work.is_set() {
+        trips.push(home_work.trip());
+    }
+    for f in favourites::decode(&read(FAVOURITES_FILE)) {
+        if !trips.iter().any(|t| t.from == f.from && t.to == f.to) {
+            trips.push(f);
+        }
+    }
+    if settings.saved_watch == SavedWatch::Off || trips.is_empty() || !live_on(&key) {
+        return PinNews::default().encode();
+    }
+    let (date, now) = local_now();
+    let Some(back) = settings.saved_watch.open_at(date, now) else {
+        return PinNews { refresh_in: settings.saved_watch.next_in(date, now), ..Default::default() }.encode();
+    };
+    let mut loaded = loaded_session(dir, true);
+    let mut empty = Session::default();
+    let session = loaded.as_mut().map(|l| &mut l.1).unwrap_or(&mut empty);
+    session.set_settings(settings);
+    let news = match live_info(&key) {
+        Ok(feed) => saved_news(session, &trips, back, date, now, &feed),
+        Err(()) => PinNews { key: "keep".into(), refresh_in: trainplanner_core::savedwatch::WATCH_EVERY, ..Default::default() },
+    };
+    log::info!("saved alerts: {:?} {}", news.key, news.title);
+    news.encode()
+}
+
+/// Called by SavedAlerts.nativeCheck(String dataDir).
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_au_trainplanner_rust_SavedAlerts_nativeCheck<'l>(mut env: JNIEnv<'l>, _class: JClass<'l>, dir: JString<'l>) -> jstring {
+    let dir: String = match env.get_string(&dir) {
+        Ok(s) => s.into(),
+        Err(_) => return std::ptr::null_mut(),
+    };
+    let text = std::panic::catch_unwind(|| saved_alerts_text(Path::new(&dir))).unwrap_or_else(|_| PinNews::default().encode());
+    env.new_string(text).map(|s| s.into_raw()).unwrap_or(std::ptr::null_mut())
+}
+
 /// Called by PinAlerts.nativeCheck(String dataDir).
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_au_trainplanner_rust_PinAlerts_nativeCheck<'l>(mut env: JNIEnv<'l>, _class: JClass<'l>, dir: JString<'l>) -> jstring {
@@ -255,6 +307,13 @@ pub fn set_java(vm: *mut c_void, activity: *mut c_void) {
 pub fn refresh() {
     if let Err(e) = call_static("au.trainplanner.rust.Widgets", "refreshAll", None) {
         log::warn!("widget refresh: {e}");
+    }
+}
+
+/// Asks to show notifications, on Android 13 and later, when not allowed yet.
+pub fn pin_alerts_ask() {
+    if let Err(e) = call_static("au.trainplanner.rust.PinAlerts", "ask", None) {
+        log::warn!("notifications: {e}");
     }
 }
 

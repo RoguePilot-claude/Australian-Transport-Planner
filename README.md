@@ -236,7 +236,7 @@ live times (a late train is moved, a cancelled one left out) and the map shows l
 Settings are in six groups, in this order: **City and live info** (City, Live info and API
 keys, Update live info by itself), **Trips** (Plan with, Show change options up to, Time to
 change trains, Walking pace, Home and work, Home trip and widget go the way back from),
-**Alerts** (Get-off alert on the pinned trip, Alerts about car parks), **Map** (Street map and place search, lines on the
+**Alerts** (Get-off alert on the pinned trip, Alerts for saved trips, Alerts about car parks), **Map** (Street map and place search, lines on the
 map), **Look and icon** (Look, App icon) and **Timetable and app updates** (Timetable,
 Update the timetable, App, Look for new app builds). New alert settings go under Alerts,
 and new planning ones under Trips. Each setting is described below.
@@ -431,6 +431,17 @@ before, or Off. It's worked out from times, not your location. To come on the mi
 while the screen is off, the phone has to allow the app exact alarms (Settings > Apps >
 Special app access > Alarms and reminders); without that Android can hold it back a few
 minutes.
+
+### Alerts for saved trips
+
+At the times you usually travel, the app also watches your saved trips (home to work first,
+once set) and sends a notification when the next train of one is cancelled, running 3 or
+more minutes late or has a service alert, as AT Mobile, Opal Travel and Translink do.
+Settings > **Alerts for saved trips** picks when: weekday mornings 6-10 and evenings 3-7
+(the default; evenings look at each trip the way back), mornings only, evenings only,
+every day 6 am to 10 pm (as saved until noon, the way back after), or Off. It looks about
+every 10 minutes while a window is open, needs live info, and only sounds when the news
+changes. A restart of the phone stops it until the app is next opened.
 
 ## 4. Build it yourself
 

@@ -127,6 +127,8 @@ pub struct Settings {
     pub get_off_minutes: i32,
     /// The order a plan's trains are listed in.
     pub sort_by: SortBy,
+    /// When saved trips are watched for news (Settings > Alerts for saved trips).
+    pub saved_watch: crate::savedwatch::SavedWatch,
 }
 
 /// Hours [Settings::way_back_from] can take (0 = never).
@@ -134,7 +136,7 @@ pub const WAY_BACK_CHOICES: [i32; 6] = [0, 11, 12, 13, 14, 15];
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { cutoff_minutes: 30, extra_change_minutes: 0, walk_percent: 100, live_auto: true, modes: Modes::All, auto_update: true, street_map: true, car_park_alerts: true, way_back_from: 0, app_update_check: true, line_style: LineStyle::default(), map_trains: true, map_trams: true, map_buses: true, map_ferries: true, use_server: true, get_off_minutes: 2, sort_by: SortBy::Soonest }
+        Settings { cutoff_minutes: 30, extra_change_minutes: 0, walk_percent: 100, live_auto: true, modes: Modes::All, auto_update: true, street_map: true, car_park_alerts: true, way_back_from: 0, app_update_check: true, line_style: LineStyle::default(), map_trains: true, map_trams: true, map_buses: true, map_ferries: true, use_server: true, get_off_minutes: 2, sort_by: SortBy::Soonest, saved_watch: crate::savedwatch::SavedWatch::Weekdays }
     }
 }
 
@@ -161,7 +163,7 @@ impl Settings {
 
     pub fn encode(&self) -> String {
         format!(
-            "cutoff_minutes={}\nextra_change_minutes={}\nwalk_percent={}\nlive_auto={}\nmodes={}\nauto_update={}\nstreet_map={}\ncar_park_alerts={}\nway_back_from={}\napp_update_check={}\nline_style={}\nmap_trains={}\nmap_trams={}\nmap_buses={}\nmap_ferries={}\nfeed_source={}\nget_off_minutes={}\nsort_by={}\n",
+            "cutoff_minutes={}\nextra_change_minutes={}\nwalk_percent={}\nlive_auto={}\nmodes={}\nauto_update={}\nstreet_map={}\ncar_park_alerts={}\nway_back_from={}\napp_update_check={}\nline_style={}\nmap_trains={}\nmap_trams={}\nmap_buses={}\nmap_ferries={}\nfeed_source={}\nget_off_minutes={}\nsort_by={}\nsaved_watch={}\n",
             self.cutoff_minutes,
             self.extra_change_minutes,
             self.walk_percent,
@@ -179,7 +181,8 @@ impl Settings {
             self.map_ferries,
             if self.use_server { "server" } else { "own_key" },
             self.get_off_minutes,
-            self.sort_by.key()
+            self.sort_by.key(),
+            self.saved_watch.key()
         )
     }
 
@@ -213,6 +216,11 @@ impl Settings {
                 ("map_ferries", _) if v == "true" || v == "false" => s.map_ferries = v == "true",
                 ("feed_source", _) if v == "server" || v == "own_key" => s.use_server = v == "server",
                 ("get_off_minutes", Some(n)) if GET_OFF_CHOICES.contains(&n) => s.get_off_minutes = n,
+                ("saved_watch", _) => {
+                    if let Some(w) = crate::savedwatch::SavedWatch::from_key(v) {
+                        s.saved_watch = w;
+                    }
+                }
                 ("sort_by", _) => {
                     if let Some(b) = SortBy::CHOICES.into_iter().find(|b| b.key() == v) {
                         s.sort_by = b;
@@ -286,6 +294,7 @@ mod tests {
             use_server: true,
             get_off_minutes: 5,
             sort_by: SortBy::LessWalking,
+            saved_watch: crate::savedwatch::SavedWatch::Evenings,
         };
         assert_eq!(Settings::decode(&s.encode()), s);
         assert!(!s.way_back_at(11 * 3600 + 59 * 60) && s.way_back_at(12 * 3600) && s.way_back_at(23 * 3600));

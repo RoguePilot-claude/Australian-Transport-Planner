@@ -36,6 +36,7 @@ use trainplanner_core::home::{self, HomeWork};
 use trainplanner_core::look::LOOKS;
 use trainplanner_core::names::StopRef;
 use trainplanner_core::recent;
+use trainplanner_core::savedwatch::SavedWatch;
 use trainplanner_core::settings::{Modes, Settings, SortBy, CUTOFF_CHOICES, EXTRA_CHANGE_CHOICES, GET_OFF_CHOICES, WALK_CHOICES, WAY_BACK_CHOICES};
 use trainplanner_core::motion::Motion;
 use trainplanner_core::session::{OptionView, Session, TrainInfo};
@@ -517,6 +518,11 @@ pub fn run(base_dir: PathBuf, external_dir: Option<PathBuf>) -> Result<(), slint
     }
     show_timetable(&ui, &app);
     show_pin(&ui, &app);
+    // Watch the saved trips at the times chosen in Settings (set again each time the app
+    // opens, since a restart of the phone clears it).
+    if let Err(e) = widget::call_static("au.trainplanner.rust.SavedAlerts", "start", None) {
+        log::warn!("saved alerts: {e}");
+    }
     // Keep watching a pinned trip for delays and alerts (the watch stops when the phone
     // restarts or the trip is over).
     if app.lock().unwrap().current.is_some() {
@@ -1146,12 +1152,21 @@ fn wire_settings_choices(ui: &AppWindow, app: &Shared) {
                 10 => s.app_update_check = index == 0,
                 11 => s.line_style = LineStyle::CHOICES.get(index.max(0) as usize).copied().unwrap_or_default(),
                 13 => s.get_off_minutes = pick(&GET_OFF_CHOICES, index, s.get_off_minutes),
+                14 => s.saved_watch = SavedWatch::CHOICES.get(index.max(0) as usize).copied().unwrap_or_default(),
                 _ => s.auto_update = index == 0,
             }
             g.session.set_settings(s);
             let _ = std::fs::write(g.base_dir.join(SETTINGS_FILE), s.encode());
             (s, freshness::needs_update(g.timetable.as_ref(), update::now_unix()))
         };
+        if which == 14 {
+            if s.saved_watch != SavedWatch::Off {
+                widget::pin_alerts_ask();
+            }
+            if let Err(e) = widget::call_static("au.trainplanner.rust.SavedAlerts", "start", None) {
+                log::warn!("saved alerts: {e}");
+            }
+        }
         if which == 13 && a.lock().unwrap().current.is_some() {
             // Work out the pinned trip's next alert with the new timing.
             widget::pin_alerts(true, s.get_off_minutes > 0);
@@ -1868,6 +1883,7 @@ fn show_settings(ui: &AppWindow, s: &Settings) {
     ui.set_walk_index(index(&WALK_CHOICES, s.walk_percent));
     ui.set_live_auto_index(if s.live_auto { 0 } else { 1 });
     ui.set_sort_index(SortBy::CHOICES.iter().position(|&b| b == s.sort_by).unwrap_or(0) as i32);
+    ui.set_saved_watch_index(SavedWatch::CHOICES.iter().position(|&w| w == s.saved_watch).unwrap_or(0) as i32);
     ui.set_get_off_index(GET_OFF_CHOICES.iter().position(|&m| m == s.get_off_minutes).unwrap_or(0) as i32);
     ui.set_modes_choices(strings(Modes::CHOICES.iter().map(|m| m.label().to_string()).collect()));
     ui.set_modes_index(Modes::CHOICES.iter().position(|&m| m == s.modes).unwrap_or(0) as i32);

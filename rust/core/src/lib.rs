@@ -25,6 +25,7 @@ pub mod names;
 pub mod places;
 pub mod planner;
 pub mod recent;
+pub mod savedwatch;
 pub mod router;
 pub mod session;
 pub mod settings;

@@ -1835,6 +1835,8 @@ export component AppWindow inherits Window {
     in-out property <int> live-auto-index;
     // Settings > Get-off alert: 2, 3 or 5 min before each stop you get off at, or off.
     in-out property <int> get-off-index;
+    // Settings > Alerts for saved trips: when the saved trips' next trains are watched.
+    in-out property <int> saved-watch-index;
     // The order the trains are listed in: 0 soonest (as planned), 1 fastest, 2 fewer
     // changes, 3 less walking (as AT Mobile and the Translink app sort them).
     in-out property <int> sort-index;
@@ -2971,6 +2973,12 @@ export component AppWindow inherits Window {
                     choices: ["2 min before each stop you get off at", "3 min before", "5 min before", "Off"];
                     index <=> root.get-off-index;
                     chosen(i) => { root.setting-choose(13, i); }
+                }
+                SettingChoice {
+                    title: "Alerts for saved trips";
+                    choices: ["Weekday mornings (6-10) and evenings (3-7, the way back)", "Weekday mornings, 6-10", "Weekday evenings, 3-7, the way back", "Every day, 6 am to 10 pm", "Off"];
+                    index <=> root.saved-watch-index;
+                    chosen(i) => { root.setting-choose(14, i); }
                 }
                 SettingChoice {
                     title: "Alerts about car parks";

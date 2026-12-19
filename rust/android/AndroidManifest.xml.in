@@ -93,6 +93,9 @@
         <receiver
             android:name=".PinAlerts"
             android:exported="false" />
+        <receiver
+            android:name=".SavedAlerts"
+            android:exported="false" />
 
         <service
             android:name=".TimetableJob"
