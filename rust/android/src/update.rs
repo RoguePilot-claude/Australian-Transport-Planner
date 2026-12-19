@@ -120,7 +120,7 @@ pub fn download_and_save(dir: &Path, key: &str, progress: &Progress) -> Result<F
 fn download_victorian(dir: &Path, url: &str, progress: &Progress) -> Result<Feed, String> {
     let parts_dir = dir.join("parts");
     std::fs::create_dir_all(&parts_dir).map_err(|e| e.to_string())?;
-    let resp = ureq::get(url).call().map_err(|e| format!("Download failed: {e}"))?;
+    let resp = ureq::get(&city().fetch_url(url, trainplanner_core::city::PROXY)).call().map_err(|e| format!("Download failed: {e}"))?;
     let total: Option<u64> = resp.header("Content-Length").and_then(|v| v.parse().ok());
     let reader = Counting { inner: resp.into_reader(), done: 0, last: 0, total, progress, what: "timetable".into() };
     let parts = Feed::extract_parts_from_stream(reader, &parts_dir)
@@ -152,7 +152,8 @@ fn part_words(mode: Option<Mode>) -> &'static str {
 /// result. A part with a fixed mode other than trains may fail (a network that's gone, say)
 /// and is left out with a note in the log; the trains, or a whole-network part, must come.
 fn download_parts(dir: &Path, c: City, parts: &[trainplanner_core::city::Part], key: &str, progress: &Progress) -> Result<Feed, String> {
-    if c.timetable_needs_key() && key.trim().is_empty() {
+    let access = trainplanner_core::city::PROXY;
+    if c.timetable_needs_key() && City::needs_own_key(access) && key.trim().is_empty() {
         return Err(format!(
             "{}'s timetable needs your free {} API key. Add it under Live delays in Settings, then tap Update now.",
             c.name(),
@@ -166,9 +167,9 @@ fn download_parts(dir: &Path, c: City, parts: &[trainplanner_core::city::Part], 
     let mut failed: Option<String> = None;
     for p in parts {
         let path = parts_dir.join(format!("{}.zip", p.file));
-        let mut req = agent.get(p.url);
+        let mut req = agent.get(&c.fetch_url(p.url, access));
         if c.timetable_needs_key() {
-            for (h, v) in c.live_headers(key) {
+            for (h, v) in c.headers(key, access) {
                 req = req.set(h, &v);
             }
         }
@@ -249,7 +250,7 @@ pub fn update_if_due(base: &Path) -> String {
         return String::new();
     }
     let key = std::fs::read_to_string(dir.join(LIVE_KEY_FILE)).unwrap_or_default();
-    if city().timetable_needs_key() && key.trim().is_empty() {
+    if city().timetable_needs_key() && City::needs_own_key(trainplanner_core::city::PROXY) && key.trim().is_empty() {
         return String::new();
     }
     let quiet: Progress = Box::new(|_, _| {});

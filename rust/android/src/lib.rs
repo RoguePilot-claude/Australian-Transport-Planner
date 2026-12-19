@@ -3823,8 +3823,9 @@ fn download_positions(key: &str) -> Result<Vec<trainplanner_core::live::Vehicle>
 
 fn live_get(key: &str, url: &str) -> Result<Vec<u8>, String> {
     let agent = ureq::AgentBuilder::new().timeout(Duration::from_secs(15)).build();
-    let mut req = agent.get(url);
-    for (h, v) in city().live_headers(key) {
+    let access = trainplanner_core::city::PROXY;
+    let mut req = agent.get(&city().fetch_url(url, access));
+    for (h, v) in city().headers(key, access) {
         req = req.set(h, &v);
     }
     let resp = req.call().map_err(|e| match e {

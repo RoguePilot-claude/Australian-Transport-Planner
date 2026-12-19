@@ -42,6 +42,21 @@ whole-network zip needs no prefixes. The app keeps each city in its own folder
 `city.txt`; widgets, notifications and the timetable job read it each time they run.
 Switching city writes `city.txt` and restarts the app (`Restart.java`).
 
+### Keys now, a server later
+
+Today each person brings their own free API key, kept on the phone in the city's folder,
+and the phone asks the agency itself. For a published app the plan is a small server of
+our own that holds the keys, fetches each city's live feeds every 15 to 30 seconds (and
+the timetables weekly) and answers every phone, so a few thousand calls a day per city
+cover any number of people and no key ships in the APK. Every timetable and live request
+already goes through `City::fetch_url` and `City::headers` with one setting,
+`city::PROXY`: set it to `Access::Proxy("https://<our server>")` and requests become
+`<server>/<city id>/<agency host>/<path>` with no key, and Sydney's download stops asking
+for one. Still to do then: the server itself, letting live info run with no key (the app checks
+for one in a few places) and hiding the key boxes in Settings, and each
+agency's terms for commercial use and credit (Victoria's and NSW's data are believed to
+be CC BY; Auckland's terms not checked).
+
 ## Data flow
 
 ```

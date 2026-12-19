@@ -17,6 +17,23 @@ use std::path::{Path, PathBuf};
 /// In the app's own folder: the id of the city in use. Missing means Melbourne.
 pub const CITY_FILE: &str = "city.txt";
 
+/// How the app reaches the transport agencies. Today each person brings their own free API
+/// key and the phone asks the agency itself. For a published app, a small server of our own
+/// would hold the keys, fetch each city's feeds every 15 to 30 seconds and answer every
+/// phone; setting [PROXY] to its address is then the only change: every timetable and live
+/// address goes through it and no key is sent or asked for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Access {
+    /// The phone asks the agency, with the person's own key.
+    Direct,
+    /// The phone asks our server at this base address ("https://feeds.example.com"), as
+    /// `<base>/<city id>/<agency host>/<path>`.
+    Proxy(&'static str),
+}
+
+/// The app's access: [Access::Direct] until there's a server.
+pub const PROXY: Access = Access::Direct;
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum City {
     #[default]
@@ -268,6 +285,31 @@ impl City {
         }
     }
 
+    /// The address to fetch for one of the city's timetable or live `url`s under `access`.
+    pub fn fetch_url(self, url: &str, access: Access) -> String {
+        match access {
+            Access::Direct => url.to_string(),
+            Access::Proxy(base) => {
+                let rest = url.split_once("://").map_or(url, |(_, r)| r);
+                format!("{}/{}/{rest}", base.trim_end_matches('/'), self.id())
+            }
+        }
+    }
+
+    /// Whether the person needs a key of their own for live info (and Sydney's timetable).
+    pub fn needs_own_key(access: Access) -> bool {
+        access == Access::Direct
+    }
+
+    /// The headers for a request under `access`: with a server, none (it holds the keys).
+    pub fn headers(self, key: &str, access: Access) -> Vec<(&'static str, String)> {
+        match access {
+            Access::Direct => self.live_headers(key),
+            // Auckland's feeds still need asking for Protocol Buffers.
+            Access::Proxy(_) => self.live_headers(key).into_iter().filter(|(h, _)| *h == "Accept").collect(),
+        }
+    }
+
     /// The headers for a live (or keyed timetable) request, the API key among them.
     /// Transport Victoria's page names KeyID and its OpenAPI files the other, so both are
     /// sent; Transport for NSW wants "apikey <key>"; Auckland Transport answers in JSON unless
@@ -403,5 +445,15 @@ mod tests {
             assert_eq!(City::from_id(c.id()), Some(c));
         }
         assert!(City::Sydney.links().is_empty() && !City::Melbourne.links().is_empty());
+        // Through a server of our own: same paths, no key.
+        let via = Access::Proxy("https://feeds.example.com/");
+        assert_eq!(
+            City::Sydney.fetch_url("https://api.transport.nsw.gov.au/v2/gtfs/realtime/metro", via),
+            "https://feeds.example.com/sydney/api.transport.nsw.gov.au/v2/gtfs/realtime/metro"
+        );
+        assert_eq!(City::Sydney.fetch_url("https://a.b/c", Access::Direct), "https://a.b/c");
+        assert!(City::Sydney.headers("k", via).is_empty());
+        assert_eq!(City::Auckland.headers("k", via), vec![("Accept", "application/x-protobuf".to_string())]);
+        assert!(!City::needs_own_key(via) && City::needs_own_key(PROXY));
     }
 }
