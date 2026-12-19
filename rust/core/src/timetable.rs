@@ -639,6 +639,7 @@ pub fn mode_line_name(mode: Mode, short: &str, long: &str, fallback: &str) -> St
         Mode::Train => return route_line_name(short, long, fallback),
         Mode::Tram => "Tram",
         Mode::Bus => "Bus",
+        Mode::Ferry => "Ferry",
     };
     let short = short.trim();
     if !short.is_empty() {
@@ -664,12 +665,14 @@ pub fn metro_line_color(line: &str) -> Option<u32> {
     Some(c)
 }
 
-/// Map colour for a tram or bus line whose route gives none: tram green, bus orange.
+/// Map colour for a tram, bus or ferry line whose route gives none: tram green, bus orange,
+/// ferry teal.
 pub fn default_mode_color(mode: Mode) -> Option<u32> {
     match mode {
         Mode::Train => None,
         Mode::Tram => Some(0xFF78_BE20),
         Mode::Bus => Some(0xFFFF_8200),
+        Mode::Ferry => Some(0xFF00_8C95),
     }
 }
 
@@ -698,9 +701,12 @@ fn xy(s: &Station) -> (f64, f64) {
     geo::xy(LatLon::new(s.lat, s.lon))
 }
 
-/// Metres between two places from [xy].
+/// Metres between two places from [xy]. [xy] measures longitude at Melbourne's latitude;
+/// this puts it right for wherever the two places are.
 fn apart(p: (f64, f64), q: (f64, f64)) -> f64 {
-    (p.0 - q.0).hypot(p.1 - q.1)
+    let lat = (p.1 + q.1) / 2.0 / geo::M_PER_DEG_LAT;
+    let fix = geo::m_per_deg_lon(lat) / geo::m_per_deg_lon(geo::MELBOURNE_LAT);
+    ((p.0 - q.0) * fix).hypot(p.1 - q.1)
 }
 
 /// Walks between a tram or bus stop and every served stop or station within

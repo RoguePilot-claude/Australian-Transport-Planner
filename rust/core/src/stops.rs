@@ -41,15 +41,9 @@ pub struct StopIndex {
     ids: HashMap<String, u32>,
 }
 
-/// What a stop name starts with in the feed decides its kind (see [crate::gtfs::Mode]).
+/// What a stop id starts with in the feed decides its kind (see [crate::gtfs::Mode::of_id]).
 fn mode_of_id(id: &str) -> Mode {
-    if id.starts_with("tram:") {
-        Mode::Tram
-    } else if id.starts_with("bus:") {
-        Mode::Bus
-    } else {
-        Mode::Train
-    }
+    Mode::of_id(id)
 }
 
 impl StopIndex {
@@ -67,6 +61,24 @@ impl StopIndex {
                 }
             }
         }
+        // What calls at each station decides its kind (the first of train, tram, ferry, bus);
+        // a stop nothing calls at goes by its id's prefix.
+        let rank = |m: Mode| match m {
+            Mode::Train => 0,
+            Mode::Tram => 1,
+            Mode::Ferry => 2,
+            Mode::Bus => 3,
+        };
+        let mut served: HashMap<u32, Mode> = HashMap::new();
+        for (t, times) in feed.trips.iter().zip(&feed.stop_times) {
+            let m = feed.routes[t.route as usize].mode;
+            for st in times {
+                let e = served.entry(feed.station_of(st.stop)).or_insert(m);
+                if rank(m) < rank(*e) {
+                    *e = m;
+                }
+            }
+        }
         let mut stops = Vec::new();
         for (i, s) in feed.stops.iter().enumerate() {
             if s.parent.is_some() || s.location_type > 1 {
@@ -81,7 +93,8 @@ impl StopIndex {
                 }
             };
             let (id, name, area) = (s.id.clone(), display_name(&s.name), area_name(&s.name));
-            stops.push(StopPoint { id, name, area, at: LatLon::new(lat, lon), mode: mode_of_id(&s.id) });
+            let mode = served.get(&(i as u32)).copied().unwrap_or_else(|| mode_of_id(&s.id));
+            stops.push(StopPoint { id, name, area, at: LatLon::new(lat, lon), mode });
         }
         StopIndex::new(stops)
     }
@@ -137,6 +150,7 @@ impl StopIndex {
             Mode::Train => true,
             Mode::Tram => mpp < TRAM_STOPS_BELOW_M_PER_PX,
             Mode::Bus => mpp < BUS_STOPS_BELOW_M_PER_PX,
+            Mode::Ferry => mpp < TRAM_STOPS_BELOW_M_PER_PX,
         }
     }
 
@@ -274,6 +288,7 @@ fn mode_rank(m: Mode) -> u8 {
         Mode::Train => 0,
         Mode::Tram => 1,
         Mode::Bus => 2,
+        Mode::Ferry => 3,
     }
 }
 
@@ -292,6 +307,7 @@ pub fn kind_label(m: Mode) -> &'static str {
         Mode::Train => "Train station",
         Mode::Tram => "Tram stop",
         Mode::Bus => "Bus stop",
+        Mode::Ferry => "Ferry wharf",
     }
 }
 

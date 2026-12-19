@@ -22,17 +22,37 @@ pub enum Mode {
     Train,
     Tram,
     Bus,
+    /// Added after the others, so the codes saved in older caches keep their meaning.
+    Ferry,
 }
 
 impl Mode {
-    pub const ALL: [Mode; 3] = [Mode::Train, Mode::Tram, Mode::Bus];
+    pub const ALL: [Mode; 4] = [Mode::Train, Mode::Tram, Mode::Bus, Mode::Ferry];
+    /// The parts of the Victorian download the app reads, each in its numbered folder.
+    pub const VICTORIAN: [Mode; 3] = [Mode::Train, Mode::Tram, Mode::Bus];
 
-    /// The folder in the Victorian download: 2 metro train, 3 metro tram, 4 metro bus.
+    /// The folder in the Victorian download: 2 metro train, 3 metro tram, 4 metro bus. The
+    /// download has no ferries, so their folder matches nothing.
     pub fn folder(self) -> &'static str {
         match self {
             Mode::Train => METRO_TRAIN_FOLDER,
             Mode::Tram => "3",
             Mode::Bus => "4",
+            Mode::Ferry => "-",
+        }
+    }
+
+    /// The mode a stop or trip id says it is by its prefix (see [Mode::id_prefix]): "tram:",
+    /// "bus:" and "ferry:", or a prefix that starts with one of those words and names a part
+    /// of the network ("tram-innerwest:"). Anything else is a train.
+    pub fn of_id(id: &str) -> Mode {
+        let Some((head, _)) = id.split_once(':') else { return Mode::Train };
+        let word = head.split('-').next().unwrap_or(head);
+        match word {
+            "tram" => Mode::Tram,
+            "bus" => Mode::Bus,
+            "ferry" => Mode::Ferry,
+            _ => Mode::Train,
         }
     }
 
@@ -43,10 +63,21 @@ impl Mode {
             Mode::Train => "",
             Mode::Tram => "tram:",
             Mode::Bus => "bus:",
+            Mode::Ferry => "ferry:",
         }
     }
 
-    fn code(self) -> u8 {
+    /// The word for one of them: "train", "tram", "bus" or "ferry".
+    pub fn word(self) -> &'static str {
+        match self {
+            Mode::Train => "train",
+            Mode::Tram => "tram",
+            Mode::Bus => "bus",
+            Mode::Ferry => "ferry",
+        }
+    }
+
+    pub fn code(self) -> u8 {
         self as u8
     }
 
@@ -54,16 +85,21 @@ impl Mode {
         match c {
             1 => Mode::Tram,
             2 => Mode::Bus,
+            3 => Mode::Ferry,
             _ => Mode::Train,
         }
     }
 
-    /// A plain GTFS zip says what runs by route_type: 0 tram, 3 bus, anything else train.
-    /// A rail replacement bus stays with the trains.
-    fn from_route_type(route_type: &str, short_name: &str) -> Mode {
-        match route_type.trim() {
-            "0" => Mode::Tram,
-            "3" if !short_name.trim().eq_ignore_ascii_case("Replacement Bus") => Mode::Bus,
+    /// A plain GTFS zip says what runs by route_type: 0 tram (light rail), 3 bus, 4 ferry,
+    /// anything else train. The extended types count by their hundreds: 900s tram, 700s and
+    /// 200s bus, 1000s and 1200 ferry. A rail replacement bus stays with the trains.
+    pub fn from_route_type(route_type: &str, short_name: &str) -> Mode {
+        let t: u32 = route_type.trim().parse().unwrap_or(2);
+        let replacement = short_name.trim().eq_ignore_ascii_case("Replacement Bus");
+        match t {
+            0 | 5 | 900..=999 => Mode::Tram,
+            3 | 11 | 200..=299 | 700..=799 if !replacement => Mode::Bus,
+            4 | 1000..=1099 | 1200 => Mode::Ferry,
             _ => Mode::Train,
         }
     }
@@ -173,6 +209,15 @@ impl Transfer {
     }
 }
 
+/// One downloaded part of a city's network (see [crate::city::Part]): what runs on it (None
+/// to go by each route's route_type), the prefix its ids get, and where it was saved.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PartFile {
+    pub mode: Option<Mode>,
+    pub prefix: String,
+    pub path: std::path::PathBuf,
+}
+
 /// The parts of a GTFS feed the planner needs, with ids turned into indexes.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Feed {
@@ -197,6 +242,9 @@ pub struct Feed {
     pub tram_lines: crate::routelines::RouteLines,
     #[serde(skip)]
     pub train_lines: crate::routelines::RouteLines,
+    /// Ferry routes, kept after the train lines.
+    #[serde(skip)]
+    pub ferry_lines: crate::routelines::RouteLines,
 }
 
 #[derive(Debug)]
@@ -281,7 +329,7 @@ impl Feed {
             return Err(Error::Missing("No stops.txt and no metro train folder (2/) in this zip".into()));
         }
         let mut feed = Feed::default();
-        for mode in Mode::ALL {
+        for mode in Mode::VICTORIAN {
             let Some(name) = inner_name(mode) else { continue };
             let mut bytes = Vec::new();
             outer.by_name(name)?.read_to_end(&mut bytes)?;
@@ -295,14 +343,23 @@ impl Feed {
     /// trams and buses. Each part is a plain GTFS zip. `reading` is told each part's mode as
     /// it starts.
     pub fn read_parts(parts: &[(Mode, std::path::PathBuf)], mut reading: impl FnMut(Mode)) -> Result<Feed> {
+        let files: Vec<PartFile> =
+            parts.iter().map(|(m, p)| PartFile { mode: Some(*m), prefix: m.id_prefix().to_string(), path: p.clone() }).collect();
+        Self::read_part_files(&files, |m| reading(m.unwrap_or_default()))
+    }
+
+    /// Reads a city's parts, each a plain GTFS zip with its own id prefix: trains first,
+    /// then the rest. A part with no mode is a whole network, its modes taken from
+    /// route_type. `reading` is told each part's mode as it starts.
+    pub fn read_part_files(parts: &[PartFile], mut reading: impl FnMut(Option<Mode>)) -> Result<Feed> {
         let mut feed = Feed::default();
-        let mut sorted: Vec<&(Mode, std::path::PathBuf)> = parts.iter().collect();
-        sorted.sort_by_key(|p| p.0.code());
-        for (mode, path) in sorted {
-            reading(*mode);
-            let mut zip = ZipArchive::new(BufReader::new(File::open(path)?))?;
-            let part = Self::read_archive(&mut zip, Some(*mode), *mode == Mode::Train)?;
-            feed.absorb(part, mode.id_prefix());
+        let mut sorted: Vec<&PartFile> = parts.iter().collect();
+        sorted.sort_by_key(|p| p.mode.map_or(0, |m| m.code()));
+        for p in sorted {
+            reading(p.mode);
+            let mut zip = ZipArchive::new(BufReader::new(File::open(&p.path)?))?;
+            let part = Self::read_archive(&mut zip, p.mode, p.mode.is_none_or(|m| m == Mode::Train))?;
+            feed.absorb(part, &p.prefix);
         }
         Ok(feed)
     }
@@ -317,7 +374,7 @@ impl Feed {
         while let Some(mut entry) = zip::read::read_zipfile_from_stream(&mut reader)? {
             let name = entry.name().replace('\\', "/");
             let name = name.trim_start_matches("./");
-            let mode = Mode::ALL.into_iter().find(|m| name == format!("{}/google_transit.zip", m.folder()));
+            let mode = Mode::VICTORIAN.into_iter().find(|m| name == format!("{}/google_transit.zip", m.folder()));
             if let Some(mode) = mode {
                 if !found.iter().any(|(m, _)| *m == mode) {
                     let path = dir.join(format!("{}.zip", part_name(mode)));
@@ -325,7 +382,7 @@ impl Feed {
                     io::copy(&mut entry, &mut out)?;
                     out.flush()?;
                     found.push((mode, path));
-                    if found.len() == Mode::ALL.len() {
+                    if found.len() == Mode::VICTORIAN.len() {
                         break;
                     }
                 }
@@ -344,7 +401,7 @@ impl Feed {
         }
         let names: Vec<String> = outer.file_names().map(str::to_string).collect();
         let mut found = Vec::new();
-        for mode in Mode::ALL {
+        for mode in Mode::VICTORIAN {
             let want = format!("{}/google_transit.zip", mode.folder());
             let Some(name) = names.iter().find(|n| n.replace('\\', "/").trim_start_matches("./") == want) else { continue };
             let path = dir.join(format!("{}.zip", part_name(mode)));
@@ -380,22 +437,24 @@ impl Feed {
             to_trip: t.to_trip.map(|x| x + trips0),
             ..t
         }));
-        if self.shapes.is_empty() {
-            self.shapes = other.shapes;
-        }
+        // Each train part's track (a city can have more than one, such as Sydney's trains
+        // and metro).
+        self.shapes.extend(other.shapes);
         self.bus_lines.absorb(other.bus_lines);
         self.tram_lines.absorb(other.tram_lines);
         self.train_lines.absorb(other.train_lines);
+        self.ferry_lines.absorb(other.ferry_lines);
     }
 
-    /// How many routes of each mode: (trains, trams, buses).
-    pub fn mode_counts(&self) -> (usize, usize, usize) {
-        let mut n = (0, 0, 0);
+    /// How many trips of each mode: (trains, trams, buses, ferries).
+    pub fn mode_counts(&self) -> (usize, usize, usize, usize) {
+        let mut n = (0, 0, 0, 0);
         for t in &self.trips {
             match self.routes[t.route as usize].mode {
                 Mode::Train => n.0 += 1,
                 Mode::Tram => n.1 += 1,
                 Mode::Bus => n.2 += 1,
+                Mode::Ferry => n.3 += 1,
             }
         }
         n
@@ -526,10 +585,16 @@ impl Feed {
         if with_shapes || !route_shapes.is_empty() {
             let mut track = TrackReader::default();
             // One builder per mode, by Mode::code.
-            let mut builders = [crate::routelines::Builder::new(), crate::routelines::Builder::new(), crate::routelines::Builder::new()];
-            let mut used = [false; 3];
+            let mut builders: [crate::routelines::Builder; 4] = std::array::from_fn(|_| crate::routelines::Builder::new());
+            let mut used = [false; 4];
             read_shape_rows(zip, |id, pts| {
-                if with_shapes {
+                // A part of one mode gives its whole track; a mixed zip leaves out the shapes
+                // of its trams, buses and ferries.
+                let rail = match (mode, route_shapes.get(id)) {
+                    (None, Some(&route)) => feed.routes[route as usize].mode == Mode::Train,
+                    _ => true,
+                };
+                if with_shapes && rail {
                     track.add(pts);
                 }
                 if let Some(&route) = route_shapes.get(id) {
@@ -556,6 +621,7 @@ impl Feed {
             Mode::Train => &self.train_lines,
             Mode::Tram => &self.tram_lines,
             Mode::Bus => &self.bus_lines,
+            Mode::Ferry => &self.ferry_lines,
         }
     }
 
@@ -564,6 +630,7 @@ impl Feed {
             Mode::Train => &mut self.train_lines,
             Mode::Tram => &mut self.tram_lines,
             Mode::Bus => &mut self.bus_lines,
+            Mode::Ferry => &mut self.ferry_lines,
         }
     }
 
@@ -600,6 +667,7 @@ impl Feed {
             bincode::serialize_into(&mut w, &self.bus_lines)?;
             bincode::serialize_into(&mut w, &self.tram_lines)?;
             bincode::serialize_into(&mut w, &self.train_lines)?;
+            bincode::serialize_into(&mut w, &self.ferry_lines)?;
         }
         std::fs::rename(tmp, path)?;
         Ok(())
@@ -628,6 +696,7 @@ impl Feed {
         feed.bus_lines = bincode::deserialize_from(&mut r).unwrap_or_default();
         feed.tram_lines = bincode::deserialize_from(&mut r).unwrap_or_default();
         feed.train_lines = bincode::deserialize_from(&mut r).unwrap_or_default();
+        feed.ferry_lines = bincode::deserialize_from(&mut r).unwrap_or_default();
         Ok(feed)
     }
 }
@@ -638,6 +707,7 @@ fn part_name(mode: Mode) -> &'static str {
         Mode::Train => "train",
         Mode::Tram => "tram",
         Mode::Bus => "bus",
+        Mode::Ferry => "ferry",
     }
 }
 
@@ -809,7 +879,7 @@ mod tests {
         assert_eq!(feed.stop_times[2][0].stop, 2);
         assert_eq!(feed.trips[2].service, 2);
         assert_eq!(feed.services, vec!["S", "tram:S", "bus:S"]);
-        assert_eq!(feed.mode_counts(), (1, 1, 1));
+        assert_eq!(feed.mode_counts(), (1, 1, 1, 0));
         // Reading the whole download at once gives the same, and the modes survive the cache.
         let whole = Feed::read_zip(Cursor::new(&outer)).unwrap();
         assert_eq!(whole.stops.len(), 3);

@@ -274,6 +274,7 @@ pub enum MapLegKind {
     Tram,
     /// An ordinary bus route.
     RouteBus,
+    Ferry,
 }
 
 /// One line to draw: a train or bus on one line, or a walk. `color` is 0xAARRGGBB.
@@ -341,6 +342,7 @@ impl JourneyMap {
                     MapLegKind::Walk => "walk",
                     MapLegKind::Tram => "tram",
                     MapLegKind::RouteBus => "route bus",
+                    MapLegKind::Ferry => "ferry",
                 };
                 format!(
                     "{{\"type\":\"Feature\",\"properties\":{{\"kind\":{},\"line\":{},\"color\":{}}},\"geometry\":{{\"type\":\"LineString\",\"coordinates\":[{}]}}}}",
@@ -421,6 +423,7 @@ pub fn journey_map(journey: &crate::Journey, tt: &Timetable, shapes: Option<&Tra
                         let kind = match tt.line_mode(l) {
                             Mode::Tram => MapLegKind::Tram,
                             Mode::Bus => MapLegKind::RouteBus,
+                            Mode::Ferry => MapLegKind::Ferry,
                             Mode::Train if is_replacement_bus(&name) => MapLegKind::Bus,
                             Mode::Train => MapLegKind::Train,
                         };

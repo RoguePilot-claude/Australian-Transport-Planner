@@ -1,5 +1,6 @@
-//! Live delays, cancellations and service alerts from Transport Victoria's GTFS Realtime
-//! feeds, and what they mean for a planned trip. The feeds are Protocol Buffers; the few
+//! Live delays, cancellations and service alerts from a city's GTFS Realtime feeds
+//! (Transport Victoria's, Transport for NSW's, Auckland Transport's), and what they mean for
+//! a planned trip. The feeds are Protocol Buffers; the few
 //! fields used here are read by a small decoder, so the core needs no extra crates.
 
 use crate::gtfs::Mode;
@@ -656,6 +657,40 @@ pub fn read_feed(bytes: &[u8], feed: &mut LiveFeed) -> Result<(), String> {
     Ok(())
 }
 
+/// Reads a feed about one part of a city's network, whose timetable ids got `prefixes` (see
+/// [crate::city::LiveUrl]): its trip, route and stop ids get the same, so they match. An id
+/// for more than one prefix is kept once for each.
+pub fn read_feed_prefixed(bytes: &[u8], feed: &mut LiveFeed, prefixes: &[&str]) -> Result<(), String> {
+    if prefixes.iter().all(|p| p.is_empty()) {
+        return read_feed(bytes, feed);
+    }
+    let mut part = LiveFeed::default();
+    read_feed(bytes, &mut part)?;
+    let all = |id: &str| prefixes.iter().map(|p| format!("{p}{id}")).collect::<Vec<_>>();
+    for (trip, d) in part.delays {
+        let by_stop: HashMap<String, i32> = d.by_stop.iter().flat_map(|(s, &v)| all(s).into_iter().map(move |s| (s, v))).collect();
+        for t in all(&trip) {
+            feed.delays.insert(t, TripDelay { by_stop: by_stop.clone(), next: d.next });
+        }
+    }
+    for trip in part.cancelled {
+        feed.cancelled.extend(all(&trip));
+    }
+    for a in part.alerts {
+        feed.alerts.push(LiveAlert {
+            route_ids: a.route_ids.iter().flat_map(|r| all(r)).collect(),
+            stop_ids: a.stop_ids.iter().flat_map(|s| all(s)).collect(),
+            ..a
+        });
+    }
+    for v in part.vehicles {
+        // A position is one vehicle, so it takes the first prefix only.
+        let p = prefixes[0];
+        feed.vehicles.push(Vehicle { trip_id: format!("{p}{}", v.trip_id), route_id: format!("{p}{}", v.route_id), ..v });
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
@@ -930,6 +965,22 @@ pub(crate) mod tests {
         assert_eq!((c.departure, c.arrival), (hm(8, 40), hm(9, 15)));
 
         assert!(with_live(&tt, &LiveFeed::default()).is_none());
+    }
+
+    #[test]
+    fn a_part_feed_gets_its_part_prefix() {
+        let tu = msg(3, &cat(&[msg(1, &s(1, "T9")), msg(2, &cat(&[msg(2, &int(1, 120)), s(4, "S1")]))]));
+        let al = msg(5, &cat(&[msg(5, &cat(&[s(2, "L1"), s(5, "S1")])), msg(10, &msg(1, &s(1, "Works")))]));
+        let bytes = cat(&[msg(2, &cat(&[s(1, "e1"), tu])), msg(2, &cat(&[s(1, "e2"), al]))]);
+        let mut f = LiveFeed::default();
+        read_feed_prefixed(&bytes, &mut f, &["tram-iw:", "tram-cse:"]).unwrap();
+        assert_eq!(f.delays["tram-iw:T9"].by_stop["tram-iw:S1"], 120);
+        assert!(f.delays.contains_key("tram-cse:T9"));
+        let a = &f.alerts[0];
+        assert!(a.route_ids.contains("tram-iw:L1") && a.route_ids.contains("tram-cse:L1") && a.stop_ids.contains("tram-cse:S1"));
+        let mut plain = LiveFeed::default();
+        read_feed_prefixed(&bytes, &mut plain, &[""]).unwrap();
+        assert!(plain.delays.contains_key("T9"));
     }
 
     #[test]

@@ -6,6 +6,7 @@
 //! Algorithm, and compare where to change.
 
 pub mod appupdate;
+pub mod city;
 pub mod routelines;
 pub mod current;
 pub mod date;
@@ -29,6 +30,7 @@ pub mod settings;
 pub mod stops;
 pub mod tiles;
 pub mod timetable;
+pub mod tz;
 pub mod widget;
 
 pub use date::Date;

@@ -22,8 +22,14 @@ pub struct Place {
 
 /// The web address that searches for `query` in Australia, Melbourne first.
 pub fn search_url(query: &str) -> String {
+    search_url_in(query, "au", VIEWBOX)
+}
+
+/// The web address that searches for `query` in a country ("au", "nz"), places in
+/// `viewbox` (west,north,east,south) first.
+pub fn search_url_in(query: &str, country: &str, viewbox: &str) -> String {
     format!(
-        "{SEARCH_URL}?q={}&format=jsonv2&limit=6&countrycodes=au&viewbox={VIEWBOX}&accept-language=en",
+        "{SEARCH_URL}?q={}&format=jsonv2&limit=6&countrycodes={country}&viewbox={viewbox}&accept-language=en",
         url_encode(query.trim())
     )
 }

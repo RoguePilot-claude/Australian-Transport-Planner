@@ -29,7 +29,7 @@ pub struct TimetableInfo {
 impl TimetableInfo {
     pub fn of(feed: &Feed, saved: i64) -> Option<TimetableInfo> {
         let (first, last) = feed.date_range()?;
-        let (_, trams, buses) = feed.mode_counts();
+        let (_, trams, buses, _) = feed.mode_counts();
         Some(TimetableInfo { saved, first, last, format: FORMAT, has_trams_and_buses: trams > 0 && buses > 0 })
     }
 

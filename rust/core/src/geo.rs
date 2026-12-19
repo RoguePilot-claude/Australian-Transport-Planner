@@ -21,10 +21,11 @@ pub fn xy(p: LatLon) -> (f64, f64) {
     (p.lon * m_per_deg_lon(MELBOURNE_LAT), p.lat * M_PER_DEG_LAT)
 }
 
-/// Straight-line metres between two places.
+/// Straight-line metres between two places, with a degree of longitude measured at their
+/// own latitude (so it holds in Sydney and Auckland as well as Melbourne).
 pub fn metres(a: LatLon, b: LatLon) -> f64 {
-    let ((ax, ay), (bx, by)) = (xy(a), xy(b));
-    (ax - bx).hypot(ay - by)
+    let kx = m_per_deg_lon((a.lat + b.lat) / 2.0);
+    ((a.lon - b.lon) * kx).hypot((a.lat - b.lat) * M_PER_DEG_LAT)
 }
 
 #[cfg(test)]
@@ -37,5 +38,8 @@ mod tests {
         // About 1 km north, and about 1 km east, as published distance tables give them.
         assert!((metres(a, LatLon::new(-37.8 + 0.009_01, 144.96)) - 1000.0).abs() < 2.0);
         assert!((metres(a, LatLon::new(-37.8, 144.96 + 0.011_37)) - 1000.0).abs() < 2.0);
+        // In Auckland a degree of longitude is longer: 1 km east is 0.011 21 degrees.
+        let akl = LatLon::new(-36.85, 174.76);
+        assert!((metres(akl, LatLon::new(-36.85, 174.76 + 0.011_21)) - 1000.0).abs() < 2.0);
     }
 }

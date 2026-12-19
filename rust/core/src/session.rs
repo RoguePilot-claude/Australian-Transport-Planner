@@ -21,8 +21,8 @@ pub struct StopView {
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct LegView {
-    /// "ride" (a train), "bus" (a replacement bus), "tram", "busroute" (an ordinary bus) or
-    /// "walk".
+    /// "ride" (a train), "bus" (a replacement bus), "tram", "busroute" (an ordinary bus),
+    /// "ferry" or "walk".
     pub kind: &'static str,
     pub title: String,
     pub detail: String,
@@ -858,6 +858,7 @@ fn leg_view(tt: &Timetable, leg: &Leg) -> LegView {
             let kind = match tt.line_mode(segs[0].0) {
                 crate::gtfs::Mode::Tram => "tram",
                 crate::gtfs::Mode::Bus => "busroute",
+                crate::gtfs::Mode::Ferry => "ferry",
                 crate::gtfs::Mode::Train if is_bus(tt, leg) => "bus",
                 crate::gtfs::Mode::Train => "ride",
             };
@@ -1045,6 +1046,7 @@ pub(crate) mod tests {
             bus_lines: Default::default(),
             tram_lines: Default::default(),
             train_lines: Default::default(),
+            ferry_lines: Default::default(),
         }
     }
 
@@ -1431,6 +1433,7 @@ pub(crate) mod tests {
             bus_lines: Default::default(),
             tram_lines: Default::default(),
             train_lines: Default::default(),
+            ferry_lines: Default::default(),
         }
     }
 
@@ -1492,6 +1495,7 @@ pub(crate) mod tests {
             bus_lines: Default::default(),
             tram_lines: Default::default(),
             train_lines: Default::default(),
+            ferry_lines: Default::default(),
         }
     }
 

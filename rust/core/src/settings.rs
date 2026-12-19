@@ -37,7 +37,7 @@ impl Modes {
 
     pub fn label(self) -> &'static str {
         match self {
-            Modes::All => "Trains, trams and buses",
+            Modes::All => "Trains, trams, buses and ferries",
             Modes::TrainsAndTrams => "Trains and trams",
             Modes::TrainsOnly => "Trains only",
         }
@@ -77,6 +77,7 @@ pub struct Settings {
     pub map_trains: bool,
     pub map_trams: bool,
     pub map_buses: bool,
+    pub map_ferries: bool,
 }
 
 /// Hours [Settings::way_back_from] can take (0 = never).
@@ -84,7 +85,7 @@ pub const WAY_BACK_CHOICES: [i32; 6] = [0, 11, 12, 13, 14, 15];
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { cutoff_minutes: 30, extra_change_minutes: 0, walk_percent: 100, live_auto: true, modes: Modes::All, auto_update: true, street_map: true, car_park_alerts: true, way_back_from: 0, app_update_check: true, line_style: LineStyle::default(), map_trains: true, map_trams: true, map_buses: true }
+        Settings { cutoff_minutes: 30, extra_change_minutes: 0, walk_percent: 100, live_auto: true, modes: Modes::All, auto_update: true, street_map: true, car_park_alerts: true, way_back_from: 0, app_update_check: true, line_style: LineStyle::default(), map_trains: true, map_trams: true, map_buses: true, map_ferries: true }
     }
 }
 
@@ -111,7 +112,7 @@ impl Settings {
 
     pub fn encode(&self) -> String {
         format!(
-            "cutoff_minutes={}\nextra_change_minutes={}\nwalk_percent={}\nlive_auto={}\nmodes={}\nauto_update={}\nstreet_map={}\ncar_park_alerts={}\nway_back_from={}\napp_update_check={}\nline_style={}\nmap_trains={}\nmap_trams={}\nmap_buses={}\n",
+            "cutoff_minutes={}\nextra_change_minutes={}\nwalk_percent={}\nlive_auto={}\nmodes={}\nauto_update={}\nstreet_map={}\ncar_park_alerts={}\nway_back_from={}\napp_update_check={}\nline_style={}\nmap_trains={}\nmap_trams={}\nmap_buses={}\nmap_ferries={}\n",
             self.cutoff_minutes,
             self.extra_change_minutes,
             self.walk_percent,
@@ -125,7 +126,8 @@ impl Settings {
             self.line_style.key(),
             self.map_trains,
             self.map_trams,
-            self.map_buses
+            self.map_buses,
+            self.map_ferries
         )
     }
 
@@ -156,6 +158,7 @@ impl Settings {
                 ("map_trains", _) if v == "true" || v == "false" => s.map_trains = v == "true",
                 ("map_trams", _) if v == "true" || v == "false" => s.map_trams = v == "true",
                 ("map_buses", _) if v == "true" || v == "false" => s.map_buses = v == "true",
+                ("map_ferries", _) if v == "true" || v == "false" => s.map_ferries = v == "true",
                 ("modes", _) => {
                     if let Some(m) = Modes::CHOICES.into_iter().find(|m| m.key() == v) {
                         s.modes = m;
@@ -217,6 +220,7 @@ mod tests {
             map_trains: false,
             map_trams: true,
             map_buses: false,
+            map_ferries: false,
         };
         assert_eq!(Settings::decode(&s.encode()), s);
         assert!(!s.way_back_at(11 * 3600 + 59 * 60) && s.way_back_at(12 * 3600) && s.way_back_at(23 * 3600));

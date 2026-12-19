@@ -380,6 +380,14 @@ impl Palette {
                 picked: 0xFFD5_0000,
                 below_m_per_px: crate::stops::BUS_STOPS_BELOW_M_PER_PX,
             },
+            // Ferry routes are few and far apart, so they show at any zoom, like trains.
+            Mode::Ferry => Palette {
+                shades: [0xFF7F_CFCB, 0xFF5F_C1BC, 0xFF96_D8D4, 0xFF6C_C7C2],
+                shared: 0xFF3A_ACA6,
+                busier: [0xFF96_D8D4, 0xFF6C_C7C2, 0xFF3A_ACA6, 0xFF1E_8C86],
+                picked: 0xFF00_6D68,
+                below_m_per_px: f64::INFINITY,
+            },
         }
     }
 }
@@ -605,6 +613,7 @@ impl LineMap {
         match self.mode {
             Mode::Bus => format!("{} {list}", if many { "Buses" } else { "Bus" }),
             Mode::Tram => format!("{} {list}", if many { "Trams" } else { "Tram" }),
+            Mode::Ferry => format!("{} {list}", if many { "Ferries" } else { "Ferry" }),
             Mode::Train => format!("{list} {}", if many { "lines" } else { "line" }),
         }
     }
