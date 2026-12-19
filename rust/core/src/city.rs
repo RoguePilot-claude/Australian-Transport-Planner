@@ -254,7 +254,7 @@ impl City {
             City::Brisbane => "Brisbane and South East Queensland",
             City::Adelaide => "Adelaide",
             City::Perth => "Perth",
-            City::Canberra => "Canberra (light rail only)",
+            City::Canberra => "Canberra light rail",
             City::Hobart => "Hobart and Tasmania",
             City::Auckland => "Auckland",
         }
@@ -323,7 +323,7 @@ impl City {
             City::Auckland => "Make a free account on Auckland Transport's developer portal, subscribe to the Realtime API and copy your subscription key.",
             City::Brisbane | City::Adelaide => "No key needed: these live feeds are open to everyone.",
             City::Perth | City::Hobart => "No key needed, and there's no open live data for this city yet, so plans use the timetable.",
-            City::Canberra => "No key needed. Only the light rail timetable is open, so Canberra's buses aren't included, and there's no open live data, so plans use the timetable.",
+            City::Canberra => "No key needed. Only the light rail's timetable is open, so Canberra's bus network isn't included (any bus shown comes in the light rail's own timetable), and there's no open live data, so plans use the timetable.",
         }
     }
 

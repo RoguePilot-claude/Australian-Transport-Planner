@@ -200,7 +200,7 @@ wins changes through the day with the loop direction and how the trains line up.
   - light rail only, `/googletransit/google_transit_lr.zip` (mdb-935, Canberra Metro,
     CC BY 4.0): fetched 10 Feb 2026, services to 31 Dec 2026.
   Neither covers Canberra's buses today. At Rogue's pick (19 Dec 2026) the app has Canberra
-  with the light rail zip alone, as "Canberra (light rail only)", credited to Transport
+  with the light rail zip alone, as "Canberra light rail", credited to Transport
   Canberra and Canberra Metro (CC BY 4.0). Its services end 31 Dec 2026; if no newer zip
   appears there, the timetable runs out and the app says so.
 - Live: the guide names only the host, not the GTFS-R paths.

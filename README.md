@@ -3,7 +3,7 @@
 An Android app, written in Rust, that plans trips by train, tram (light rail), bus and ferry
 and lets you choose where to change, comparing the options side by side. It started as the
 Melbourne Train Planner (MTP) and now plans in **Melbourne, Sydney, Brisbane, Adelaide,
-Perth, Canberra (light rail only), Hobart or Auckland**: pick the city in Settings (see
+Perth, Canberra (light rail), Hobart or Auckland**: pick the city in Settings (see
 [Cities](#cities)). In Melbourne it knows the Metro Tunnel
 walking links (State Library to Melbourne Central, Town Hall to Flinders Street, Arden to
 North Melbourne) and line switches such as Caulfield onto a Frankston train into the City
@@ -100,7 +100,7 @@ Auckland keep their own clocks), whatever zone the phone is in.
 | Brisbane and SEQ | Translink, one zip (trains, Gold Coast light rail, buses, ferries), no key | trains, light rail, ferries, buses (buses only for trips that ride one) | none: open feeds |
 | Adelaide | Adelaide Metro, one zip, no key | everything | none: open feeds |
 | Perth | the Public Transport Authority of WA (free from www.transperth.wa.gov.au), one zip, no key | none published | none |
-| Canberra (light rail only) | Canberra Metro's light rail zip from Transport Canberra (CC BY 4.0), no key; no buses | none published | none |
+| Canberra light rail | Canberra Metro's light rail zip from Transport Canberra (CC BY 4.0), no key; no buses | none published | none |
 | Hobart and Tasmania | Tasmanian Government, one zip for all of Tasmania, no key | none published | none |
 | Auckland | Auckland Transport, one zip (trains, buses, ferries), no key | trains, buses, ferries | Auckland Transport developer portal, for live info only |
 
