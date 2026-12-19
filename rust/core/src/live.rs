@@ -268,43 +268,21 @@ pub fn with_live(tt: &Timetable, feed: &LiveFeed) -> Option<Timetable> {
     let mut out = Vec::with_capacity(tt.connections.len());
     for (t, trip) in tt.trips.iter().enumerate() {
         let ids: Vec<&str> = realtime_trip_ids(&trip.gtfs_id).collect();
-        // Station to delay, and the first delay, for each part of the train.
-        let at_station: Vec<Option<StationDelays>> = ids
-            .iter()
-            .map(|id| {
-                feed.delays_for(tt, t, id).map(|d| {
-                    let m = d.by_stop.iter().filter_map(|(s, &v)| tt.stop_station.get(s).map(|&st| (st, v))).collect();
-                    (m, d.next)
-                })
-            })
-            .collect();
         let skipped: Vec<HashSet<u32>> = ids.iter().map(|id| feed.skipped_for(tt, t, id)).collect();
-        let mut current: Option<i32> = None;
+        let hops = hop_delays(tt, feed, t);
         let mut last_arrival = Seconds::MIN;
-        let mut part_seen = usize::MAX;
         // A hop into a stop the train now runs through, waiting to be joined to the next.
         let mut through: Option<Connection> = None;
-        for &ci in &tt.trip_connections[t] {
+        for (k, &ci) in tt.trip_connections[t].iter().enumerate() {
             let c = tt.connections[ci as usize];
             let part = trip.parts.iter().rposition(|p| p.0 <= c.departure).unwrap_or(0).min(ids.len() - 1);
             if feed.cancelled_run(tt, t, ids[part]) {
                 through = None;
                 continue;
             }
-            let info = at_station[part].as_ref();
-            if part != part_seen {
-                part_seen = part;
-                current = info.and_then(|i| i.1);
-            }
-            if let Some(&d) = info.and_then(|i| i.0.get(&c.from)) {
-                current = Some(d);
-            }
-            let dep = (c.departure + current.unwrap_or(0).max(0)).max(last_arrival);
-            let at_to = info.and_then(|i| i.0.get(&c.to)).copied();
-            let arr = (c.arrival + at_to.or(current).unwrap_or(0)).max(dep);
-            if at_to.is_some() {
-                current = at_to;
-            }
+            let (d_dep, d_arr) = hops[k];
+            let dep = (c.departure + d_dep.unwrap_or(0).max(0)).max(last_arrival);
+            let arr = (c.arrival + d_arr.unwrap_or(0)).max(dep);
             last_arrival = arr;
             let hop = Connection { departure: dep, arrival: arr, ..c };
             // Skipped stops: nobody gets on or off there, so the hops either side become one.
@@ -338,6 +316,61 @@ pub fn with_live(tt: &Timetable, feed: &LiveFeed) -> Option<Timetable> {
     Some(live)
 }
 
+/// How much time a late train is believed to make up between two stops. A feed's delay
+/// that drops by more than this in one hop (an old figure, or a 0 put in for no prediction)
+/// is taken as only this much less, so the hops after it don't pile up at one time.
+pub const RECOVER_PER_HOP: Seconds = 3 * 60;
+
+/// The live delay leaving and reaching each hop of router trip `t` (in the order of
+/// `tt.trip_connections[t]`), None where the feed says nothing about its part: the feed's
+/// own figure for a stop where it gives one, else the last one given before it on the trip,
+/// never dropping by more than [RECOVER_PER_HOP] a hop.
+pub fn hop_delays(tt: &Timetable, feed: &LiveFeed, t: usize) -> Vec<(Option<i32>, Option<i32>)> {
+    let trip = &tt.trips[t];
+    let ids: Vec<&str> = realtime_trip_ids(&trip.gtfs_id).collect();
+    // Station to delay, and the first delay, for each part of the train.
+    let at_station: Vec<Option<StationDelays>> = ids
+        .iter()
+        .map(|id| {
+            feed.delays_for(tt, t, id).map(|d| {
+                let m = d.by_stop.iter().filter_map(|(s, &v)| tt.stop_station.get(s).map(|&st| (st, v))).collect();
+                (m, d.next)
+            })
+        })
+        .collect();
+    let limit = |given: i32, current: Option<i32>| match current {
+        Some(p) => given.max(p - RECOVER_PER_HOP),
+        None => given,
+    };
+    let mut current: Option<i32> = None;
+    let mut part_seen = usize::MAX;
+    let mut prev_to: Option<u32> = None;
+    let mut out = Vec::with_capacity(tt.trip_connections[t].len());
+    for &ci in &tt.trip_connections[t] {
+        let c = tt.connections[ci as usize];
+        let part = trip.parts.iter().rposition(|p| p.0 <= c.departure).unwrap_or(0).min(ids.len().saturating_sub(1));
+        // A part the feed says nothing about takes another part's word: it's the same train.
+        let info = at_station.get(part).and_then(Option::as_ref).or_else(|| at_station.iter().flatten().next());
+        if part != part_seen {
+            part_seen = part;
+            current = info.and_then(|i| i.1);
+        }
+        // A stop's figure counts once: arriving there, or leaving from the first stop.
+        if prev_to != Some(c.from) {
+            if let Some(&d) = info.and_then(|i| i.0.get(&c.from)) {
+                current = Some(limit(d, current));
+            }
+        }
+        let dep = current;
+        if let Some(&d) = info.and_then(|i| i.0.get(&c.to)) {
+            current = Some(limit(d, current));
+        }
+        prev_to = Some(c.to);
+        out.push((dep, current));
+    }
+    out
+}
+
 /// Applies the live feed to a journey: each train's delay where you board and get off,
 /// cancelled trains, changes the delays make you miss, and alerts about its lines and stations,
 /// leaving out alerts about car parks unless `car_park_alerts`. For a journey planned on
@@ -366,35 +399,23 @@ pub fn journey_live_on(j: &Journey, tt: &Timetable, feed: &LiveFeed, times_are_l
     // The delay leaving (or, `arriving`, reaching) `station` at `at` on router trip `t`: the
     // feed's own for that stop, else the last one given before it on the trip, as
     // [with_live] carries them along.
+    // The delay leaving (or, `arriving`, reaching) `station` at `at` on router trip `t`, as
+    // [hop_delays] has it, so the journey and [with_live] agree.
     let delay_at = |t: usize, ids: &[&str], part: usize, station: u32, at: Seconds, arriving: bool| -> Option<i32> {
         let d = ids.get(part).and_then(|id| feed.delays_for(tt, t, id)).or_else(|| ids.iter().find_map(|id| feed.delays_for(tt, t, id)))?;
-        let given = |st: u32| d.by_stop.iter().find(|(stop, _)| tt.stop_station.get(*stop) == Some(&st)).map(|(_, &v)| v);
-        if let Some(v) = given(station) {
-            return Some(v);
-        }
-        let parts = &tt.trips[t].parts;
-        let mut current = None;
-        let mut part_seen = usize::MAX;
-        for &ci in tt.trip_connections.get(t).map(Vec::as_slice).unwrap_or(&[]) {
+        let hops = hop_delays(tt, feed, t);
+        let found = tt.trip_connections.get(t).map(Vec::as_slice).unwrap_or(&[]).iter().zip(&hops).find_map(|(&ci, &(dep, arr))| {
             let c = tt.connections[ci as usize];
-            let p = parts.iter().rposition(|p| p.0 <= c.departure).unwrap_or(0).min(ids.len().saturating_sub(1));
-            if p != part_seen {
-                part_seen = p;
-                current = if p == part { d.next } else { None };
+            match arriving {
+                false if c.from == station && c.departure == at => Some(dep),
+                true if c.to == station && c.arrival == at => Some(arr),
+                _ => None,
             }
-            if p != part {
-                continue;
-            }
-            current = given(c.from).or(current);
-            if !arriving && c.from == station && c.departure == at {
-                return current;
-            }
-            current = given(c.to).or(current);
-            if arriving && c.to == station && c.arrival == at {
-                return current;
-            }
+        });
+        match found {
+            Some(v) => v,
+            None => d.by_stop.iter().find(|(stop, _)| tt.stop_station.get(*stop) == Some(&station)).map(|(_, &v)| v).or(d.next),
         }
-        d.next
     };
 
     for (i, l) in j.legs.iter().enumerate() {
@@ -1595,5 +1616,34 @@ pub(crate) mod tests {
         // From Westall to Flinders Street it's fine.
         let j = Journey { legs: vec![Leg::Ride { from: 0, to: 2, start: hm(8, 0), end: hm(8, 20), trip: 0, stops: 2 }] };
         assert_ne!(journey_live(&j, &tt, &f, false, true).level, LiveLevel::Problem);
+    }
+    #[test]
+    fn a_big_delay_at_one_stop_and_none_after_does_not_pile_the_train_up() {
+        // A train 40 min late at its first stop, and "0" at the stops after (Brisbane's feed
+        // can say this): the hops after mustn't all happen at once.
+        let stations = vec![Station::new("A", "A"), Station::new("B", "B"), Station::new("C", "C"), Station::new("D", "D")];
+        let trips = vec![TripInfo { gtfs_id: "q".into(), line: 0, headsign: "D".into(), parts: vec![] }];
+        let conns = vec![
+            Connection { from: 0, to: 1, departure: hm(16, 0), arrival: hm(16, 5), trip: 0, line: 0, platforms: [0, 0] },
+            Connection { from: 1, to: 2, departure: hm(16, 5), arrival: hm(16, 10), trip: 0, line: 0, platforms: [0, 0] },
+            Connection { from: 2, to: 3, departure: hm(16, 10), arrival: hm(16, 15), trip: 0, line: 0, platforms: [0, 0] },
+        ];
+        let mut tt = Timetable::new(stations, trips, vec!["Ipswich".into()], conns, &[], None);
+        tt.stop_station = [("A", 0), ("B", 1), ("C", 2), ("D", 3)].iter().map(|&(k, v)| (k.to_string(), v)).collect();
+        let mut f = LiveFeed::default();
+        f.delays.insert(
+            "q".into(),
+            TripDelay { by_stop: [("A".to_string(), 2400), ("B".to_string(), 0), ("C".to_string(), 0), ("D".to_string(), 0)].into_iter().collect(), next: Some(2400), ..Default::default() },
+        );
+        let live = with_live(&tt, &f).unwrap();
+        for c in &live.connections {
+            assert!(c.arrival - c.departure >= 60, "{c:?}");
+        }
+        // The ride from B to C takes time, and the journey says so consistently.
+        let j = Journey { legs: vec![Leg::Ride { from: 1, to: 2, start: hm(16, 5), end: hm(16, 10), trip: 0, stops: 1 }] };
+        let l = journey_live(&j, &tt, &f, false, true);
+        let (dep, due) = (l.legs[0].offset.unwrap() * 60, l.legs[0].due.unwrap());
+        assert!(due - (hm(16, 5) + dep) >= 60, "{l:?}");
+        assert_eq!(hop_delays(&tt, &f, 0), vec![(Some(2400), Some(2220)), (Some(2220), Some(2040)), (Some(2040), Some(1860))]);
     }
 }
