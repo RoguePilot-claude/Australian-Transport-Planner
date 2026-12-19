@@ -12,7 +12,11 @@ escalators go: 8 minutes between Flinders Street and Town Hall (as PTV's journey
 says), 9 between Melbourne Central and State Library, and 8 between North Melbourne and
 Arden. See `rust/core/src/links.rs`. Any other two train stations within 400 m of each
 other get a walk too, estimated from the distance plus two minutes for the platforms, when
-the timetable gives none. Nothing is set up for one trip: set your own **Home and work** in
+the timetable gives none. With the city's **walking map** (OpenStreetMap, downloaded with
+the timetable) every walk between stops is timed along the streets and drawn on the map the
+way you'd walk, and **Step-free** plans avoid steps and the stops and services the
+timetable marks as not step-free (see [Walking and step-free](#walking-and-step-free)).
+Nothing is set up for one trip: set your own **Home and work** in
 Settings and any pair gets the same compared changes, walks, platforms, widget and alerts.
 
 Status (19 Dec 2026): cities, ferries and the ATP name are new and Sydney and Auckland
@@ -251,9 +255,9 @@ live times (a late train is moved, a cancelled one left out) and the map shows l
 
 Settings are in six groups, in this order: **City and live info** (City, Live info and API
 keys, Update live info by itself), **Trips** (Plan with, Show change options up to, Time to
-change trains, Walking pace, Home and work, Home trip and widget go the way back from),
+change trains, Walking pace, Step-free trips, Home and work, Home trip and widget go the way back from),
 **Alerts** (Get-off alert on the pinned trip, Alerts for saved trips, Alerts about car parks), **Map** (Street map and place search, lines on the
-map), **Look and icon** (Look, App icon) and **Timetable and app updates** (Timetable,
+map, Walking map), **Look and icon** (Look, App icon) and **Timetable and app updates** (Timetable,
 Update the timetable, App, Look for new app builds). New alert settings go under Alerts,
 and new planning ones under Trips. Each setting is described below.
 
@@ -322,7 +326,33 @@ and new planning ones under Trips. Each setting is described below.
 - **Show change options up to** 15, 30, 45 or 60 minutes slower than the fastest.
 - **Time to change trains**: the timetable's minimum, or 2 or 5 minutes more.
 - **Walking pace**: normal, or walks taking 125% or 150% of the usual time.
+- **Step-free trips**: Any way, or Step-free (the same as the Step-free chip above Plan on
+  the Trip tab). See [Walking and step-free](#walking-and-step-free).
 - **Home-screen widget, Trip it shows**.
+
+### Walking and step-free
+
+- **Walking map** (Settings > Map): each city's footpaths, streets, paths and steps from
+  OpenStreetMap, made each month by `.github/workflows/streets.yml` and published on the
+  `streets` release. The app downloads it with a timetable it downloads (and with the
+  weekly timetable update once it's a month old), or when you tap **Download walking map**.
+  Then, once per timetable, it works out the walk between every two stops within 400 m of
+  each other along the streets (a few seconds, kept in `walks.cache`), and plans with those:
+  60 s to find the way plus the street distance at 1.2 m/s, and no walk at all where the
+  street way is over 1 km (a river or a freeway between). Walks on the map follow the
+  streets, a tapped stop's card says how far it is to walk there from the place you searched
+  for or from you (and the map draws that walk), and **Nearest** lists stops by walking
+  distance. Without the walking map, walks are the straight-line guesses as before. Map data
+  © OpenStreetMap contributors, ODbL.
+- **Step-free**: the chip above Plan (or Settings > Trips > Step-free trips). Plans leave
+  out trips the timetable marks as not wheelchair accessible, don't get on or off at
+  stations it marks as not step-free (trains still run through them; your own start and end
+  are allowed, and said), and walk the step-free way (no steps, nothing marked not for
+  wheelchairs). Each option says plainly where the timetable doesn't know ("Step-free
+  access not known at …"), or that the city's timetable doesn't say at all, and names any
+  live alert on the trip about a lift, escalator or ramp (Melbourne's lift outages come
+  that way). Kerbs, lifts inside stations and gaps at the platform aren't in the data: check
+  before you go.
 
 ### Map
 
@@ -510,6 +540,13 @@ libraries with the SDK's aapt2, javac, d8, zipalign and apksigner, adding the wi
 timetable job from `rust/android/java/`. It signs with `~/.android/debug.keystore` unless
 `CARGO_APK_RELEASE_KEYSTORE` is set.
 
+Walking map for one city, from an OpenStreetMap extract of its area (`osmium extract -b
+<City::viewbox as west,south,east,north>`), and what it changes on a timetable:
+```
+cargo run --release -p trainplanner-streets -- melbourne melbourne.osm.pbf 2026-12-18 melbourne.streets.zip --bench 20000
+cargo run --release -p trainplanner-core --example streetwalks -- gtfs.zip melbourne.streets.zip
+```
+
 Checks on the real timetable (give the zip or a saved `feed.cache`):
 ```
 cargo run --release -p trainplanner-core --example planbench -- feed.cache     # planner speed + a digest of every result
@@ -558,3 +595,7 @@ using that icon.
 ## Licence of the data
 
 Timetable data: Transport Victoria, Creative Commons Attribution 4.0.
+
+Walking maps: map data © OpenStreetMap contributors, under the Open Database Licence (ODbL)
+1.0. The street map files on the `streets` release are made from it and are offered under
+the ODbL too; the app credits OpenStreetMap in Settings > Map.
