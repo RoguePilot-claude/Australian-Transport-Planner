@@ -426,12 +426,10 @@ with the best new way, found by itself from where the trip broke (the station of
 train, from when you'll be there). **Choose a new way** plans it on the Trip tab from there,
 with every way to change and the Soonest, Fastest, Fewer changes and Less walking choices,
 as for any trip; **Pin the suggested way** pins the one on the card in one tap. The card
-and the notification also say when the next train on the same way leaves, if you miss the
-change and wait for it.
+and the notification also give that next one on the same way, in the same short line.
 
-Every change on a trip shows its backup too: under the train you change onto, the
-timeline says "If you miss it, the next one leaves at 08:55, 15 min later, and gets to
-Upfield at 09:25".
+Every change on a trip shows its backup too, in one short line under the train you change
+onto: "Next train 15 min later · arrives 09:25" (or tram, bus or ferry).
 
 ### Get-off alert
 

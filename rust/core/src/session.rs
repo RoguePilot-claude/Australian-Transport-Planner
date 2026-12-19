@@ -43,8 +43,8 @@ pub struct LegView {
     pub full: Option<u8>,
     /// The platform this train leaves from ("1", "2A"), empty when not known or not a train.
     pub platform: String,
-    /// For a ride you change onto: the next one if you miss it ("the next one leaves at
-    /// 08:55, 15 min later, and gets to Upfield at 09:25"); empty otherwise.
+    /// For a ride you change onto: the next one if you miss it, in one short line ("Next
+    /// train 15 min later · arrives 09:25"); empty otherwise.
     pub backup: String,
     /// "Cranbourne train to Sunbury via Metro Tunnel", or "Walk 4 min".
     pub what: String,
@@ -801,13 +801,13 @@ impl Session {
                     for (k, l) in j.legs.iter().enumerate() {
                         if let (Leg::Ride { from, to, start, .. }, true) = (*l, j.legs[..k].iter().any(|p| p.is_ride())) {
                             if let Some((dep, arr)) = tt.next_ride(from, to, start) {
-                                v.legs[k].backup = format!(
-                                    "the next one leaves at {}, {} min later, and gets to {} at {}",
-                                    clock(dep),
-                                    (dep - start) / 60,
-                                    tt.station(to).name,
-                                    clock(arr)
-                                );
+                                let noun = match v.legs[k].kind {
+                                    "tram" => "tram",
+                                    "bus" | "busroute" => "bus",
+                                    "ferry" => "ferry",
+                                    _ => "train",
+                                };
+                                v.legs[k].backup = format!("Next {noun} {} min later · arrives {}", (dep - start) / 60, clock(arr));
                             }
                         }
                     }
@@ -1361,7 +1361,7 @@ pub(crate) mod tests {
             assert!(first.is_none_or(|f| r.legs[f].backup.is_empty()), "{r:?}");
         }
         let backups: Vec<&str> = rows.iter().flat_map(|r| r.legs.iter().map(|l| l.backup.as_str())).filter(|b| !b.is_empty()).collect();
-        assert!(!backups.is_empty() && backups.iter().all(|b| b.starts_with("the next one leaves at ") && b.contains(" min later, and gets to ")), "{backups:?}");
+        assert!(!backups.is_empty() && backups.iter().all(|b| b.starts_with("Next train ") && b.contains(" min later · arrives ")), "{backups:?}");
         // Sorted by changes: each train's ways with the fewest first, and back again.
         let planned = rows.clone();
         let ch = |v: &OptionView| v.changes.parse::<i32>().unwrap_or(0);

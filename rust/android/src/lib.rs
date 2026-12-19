@@ -2332,12 +2332,11 @@ fn show_fix(ui: &AppWindow, app: &Shared, c: &CurrentTrip, trouble: Option<train
         let found = session.plan(date, &t.from, &to, t.at);
         let line = match found.ok().and_then(|rows| rows.into_iter().find(|v| v.has_journey)) {
             Some(v) => format!(
-                "Best now: leave {} at {}, arrive {} ({}). {}",
+                "Suggested: {} {} → {} · {}",
                 t.from,
                 clock(v.depart_at),
                 clock(v.arrive_at),
-                if v.changes == "0" { "direct".to_string() } else { format!("{} change{}", v.changes, if v.changes == "1" { "" } else { "s" }) },
-                v.label
+                if v.changes == "0" { "direct".to_string() } else { format!("{} change{}", v.changes, if v.changes == "1" { "" } else { "s" }) }
             ),
             None => "No other way found today.".to_string(),
         };

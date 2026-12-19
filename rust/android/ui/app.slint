@@ -35,8 +35,8 @@ export struct LegRow {
     cars: [int],
     full: int,
     crowd: string,
-    // After a change: the next one if you miss it ("the next one leaves at 08:55, 15 min
-    // later, and gets to Upfield at 09:25"); empty otherwise.
+    // After a change: the next one if you miss it, one short line ("Next train 15 min
+    // later · arrives 09:25"); empty otherwise.
     backup: string,
     platform: string, // the platform this train leaves from, or empty
     mins: int, // how long the leg takes, for the bar of coloured legs
@@ -523,8 +523,8 @@ component BrokenTrip inherits Rectangle {
     VerticalLayout {
         padding: 14px;
         spacing: 6px;
-        Text { text: "⚠ This trip needs a new plan"; wrap: word-wrap; font-size: 22px; font-weight: 700; color: Tone.bad; }
-        Text { text: root.what + "."; wrap: word-wrap; font-size: 15px; font-weight: 600; color: Look.ink; }
+        Text { text: "⚠ This trip needs a new plan"; wrap: word-wrap; font-size: 18px; font-weight: 700; color: Tone.bad; }
+        Text { text: root.what; wrap: word-wrap; font-size: 14px; font-weight: 600; color: Look.ink; }
         Text {
             text: root.fix != "" ? root.fix : "Looking for another way…";
             wrap: word-wrap;
@@ -1443,8 +1443,8 @@ component LegBlock inherits VerticalLayout {
                     }
                 }
                 if leg.crowd != "": Text { text: leg.crowd; wrap: word-wrap; font-size: 12px; color: Look.ink.with-alpha(0.75); }
-                // The backup for a change, as the cities' apps give it.
-                if leg.backup != "": Text { text: "If you miss it, " + leg.backup + "."; wrap: word-wrap; font-size: 12px; color: Look.ink.with-alpha(0.7); }
+                // The backup for a change, in one short line: "Next train 15 min later · arrives 09:25".
+                if leg.backup != "": Text { text: Look.caps ? leg.backup.to-uppercase() : leg.backup; font-size: 11px; color: Look.ink.with-alpha(0.6); overflow: elide; }
                 // Tap to show or hide the stops on the way.
                 Rectangle {
                     height: 26px;
