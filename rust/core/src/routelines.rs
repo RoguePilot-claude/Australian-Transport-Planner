@@ -657,11 +657,37 @@ impl LineMap {
         self.colours.get(route as usize).copied().unwrap_or(NETWORK_MANY)
     }
 
-    /// (south, west, north, east) around every line, to fit the network map to.
+    /// (south, west, north, east) to fit the network map to: where the lines are, leaving
+    /// out the few points furthest out each way, so a state's long country lines (Sydney's
+    /// reach the border) don't shrink the city's network to a dot.
     pub fn bounds(&self) -> Option<(f64, f64, f64, f64)> {
-        let mut pts = self.lines.iter().flat_map(|l| l.0.iter());
-        let first = pts.next()?;
-        Some(pts.fold((first.lat, first.lon, first.lat, first.lon), |(s, w, n, e), p| (s.min(p.lat), w.min(p.lon), n.max(p.lat), e.max(p.lon))))
+        // Every line's points, and points along its long straight stretches too, so a
+        // stretch counts for its length rather than for how few points it was simplified to.
+        let mut lat: Vec<f64> = Vec::new();
+        let mut lon: Vec<f64> = Vec::new();
+        for (pts, _) in &self.lines {
+            for w in pts.windows(2) {
+                let n = (geo::metres(w[0], w[1]) / 500.0).ceil().clamp(1.0, 400.0) as usize;
+                for k in 0..n {
+                    let t = k as f64 / n as f64;
+                    lat.push(w[0].lat + (w[1].lat - w[0].lat) * t);
+                    lon.push(w[0].lon + (w[1].lon - w[0].lon) * t);
+                }
+            }
+            if let Some(p) = pts.last() {
+                lat.push(p.lat);
+                lon.push(p.lon);
+            }
+        }
+        if lat.is_empty() {
+            return None;
+        }
+        lat.sort_by(f64::total_cmp);
+        lon.sort_by(f64::total_cmp);
+        let at = |v: &[f64], q: f64| v[((v.len() - 1) as f64 * q).round() as usize];
+        // Small networks whole; big ones without their furthest 4% each way.
+        let q = if lat.len() < 200 { 0.0 } else { 0.04 };
+        Some((at(&lat, q), at(&lon, q), at(&lat, 1.0 - q), at(&lon, 1.0 - q)))
     }
 
     /// The network map: every route in its own colour, side by side where routes share a
