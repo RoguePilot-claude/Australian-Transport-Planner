@@ -2647,7 +2647,7 @@ fn show_plan(
                             i + 1,
                             clock(r.depart_at),
                             r.arrive,
-                            if r.fastest && r.others > 0 { ", fastest on this train" } else { "" }
+                            if r.fastest { ", the fastest" } else { "" }
                         ),
                         map: r.map.clone(),
                     })

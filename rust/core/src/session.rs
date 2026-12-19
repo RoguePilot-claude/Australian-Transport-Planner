@@ -73,6 +73,7 @@ pub struct OptionView {
     pub changes: String,
     pub wait: String,
     pub walk: String,
+    /// The one option, of all the trains listed, that takes the least time door to door.
     pub fastest: bool,
     pub has_journey: bool,
     /// When the first leg leaves, as seconds after midnight (for "leaves in 5 min").
@@ -686,12 +687,22 @@ impl Session {
             for (i, (mut v, j)) in g.into_iter().enumerate() {
                 v.train = t;
                 v.first_of_train = i == 0;
-                v.fastest = i == 0;
                 v.others = if i == 0 { others } else { 0 };
                 v.plan_order = views.len();
                 views.push(v);
                 journeys.push(j);
             }
+        }
+        // "Fastest": the one trip that takes the least time door to door, of all the trains
+        // listed (then fewer changes, then in sooner); not each train's quickest way.
+        let quickest = views
+            .iter()
+            .enumerate()
+            .filter(|(_, v)| v.has_journey)
+            .min_by_key(|(_, v)| (v.arrive_at - v.depart_at, changes(v), v.arrive_at))
+            .map(|(i, _)| i);
+        for (i, v) in views.iter_mut().enumerate() {
+            v.fastest = Some(i) == quickest;
         }
         // Maps only for the options shown: drawing one for each found along the way, most
         // of them dropped, was a good part of the time a plan took.
@@ -1551,8 +1562,11 @@ pub(crate) mod tests {
             let first = &firsts[r.train];
             assert_eq!(r.depart_at, first.depart_at);
             assert!(r.arrive_at >= first.arrive_at);
-            assert_eq!(r.fastest, r.first_of_train);
         }
+        // One "Fastest": the trip that takes least time, whichever train it's on.
+        let quick: Vec<&OptionView> = rows.iter().filter(|r| r.fastest).collect();
+        assert_eq!(quick.len(), 1, "{rows:?}");
+        assert!(rows.iter().filter(|r| r.has_journey).all(|r| r.arrive_at - r.depart_at >= quick[0].arrive_at - quick[0].depart_at));
         assert!(firsts.iter().all(|f| f.others == rows.iter().filter(|r| r.train == f.train).count() - 1));
         // Live news and the maps line up with these rows.
         assert_eq!(s.last_plan.as_ref().unwrap().1.len(), rows.len());

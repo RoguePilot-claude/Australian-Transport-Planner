@@ -821,7 +821,7 @@ component JourneyRow inherits VerticalLayout {
             font-size: 12px * Type.scale;
             color: root.r.live-level >= 2 ? Tone.level(root.r.live-level) : Look.ink.with-alpha(0.75);
         }
-        if root.r.fastest && root.r.others > 0: VerticalLayout { alignment: center; Pill { text: "Fastest"; tone: Tone.good; } }
+        if root.r.fastest: VerticalLayout { alignment: center; Pill { text: "Fastest"; tone: Tone.good; } }
         if root.r.pinned: VerticalLayout { alignment: center; Pill { text: "PINNED"; tone: Look.accent; } }
         Text { text: root.open ? "˄" : "˅"; vertical-alignment: center; font-size: 14px * Type.scale; color: Look.ink.with-alpha(0.5); }
     }

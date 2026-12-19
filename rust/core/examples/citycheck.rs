@@ -102,6 +102,10 @@ fn plan(c: City, a: &[String]) {
     let mut s = Session::default();
     s.set_links(c.links());
     s.set_feed(std::sync::Arc::new(feed));
+    // As a person would: the first name station search offers for what they typed.
+    let pick = |s: &mut Session, q: &str| s.search(date, q, 5).into_iter().next().unwrap_or_else(|| q.to_string());
+    let (from, to) = (&pick(&mut s, from), &pick(&mut s, to));
+    println!("check: from {from} to {to} on {date} after {}", clock(time));
     let rows = s.plan_trains(date, from, to, time, false, 3);
     match &rows {
         Ok(rows) => {
