@@ -221,6 +221,14 @@ live times (a late train is moved, a cancelled one left out) and the map shows l
 
 ### Settings tab
 
+Settings are in six groups, in this order: **City and live info** (City, Live info and API
+keys, Update live info by itself), **Trips** (Plan with, Show change options up to, Time to
+change trains, Walking pace, Home and work, Home trip and widget go the way back from),
+**Alerts** (Alerts about car parks), **Map** (Street map and place search, lines on the
+map), **Look and icon** (Look, App icon) and **Timetable and app updates** (Timetable,
+Update the timetable, App, Look for new app builds). New alert settings go under Alerts,
+and new planning ones under Trips. Each setting is described below.
+
 - At the top, the city and where its data comes from:
   - **City**: the city to plan in. Each keeps its own timetable, trips and API key.
   - **Live info and API keys**: live info comes from the ATP server

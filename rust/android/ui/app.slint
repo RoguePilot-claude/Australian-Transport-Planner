@@ -273,6 +273,14 @@ component Btn inherits HorizontalLayout {
 }
 
 // A small heading over a group of settings: capitals in the newer looks.
+// A heading over a group of settings in the Settings tab.
+component SettingsGroup inherits VerticalLayout {
+    in property <string> text;
+    // Room above it, so each group reads as its own.
+    padding-top: 10px;
+    Text { text: root.text; font-size: 18px; font-weight: 600; color: Look.ink; wrap: word-wrap; }
+}
+
 component SectionTitle inherits Text {
     font-size: Look.legacy ? 14px : 12px;
     font-weight: Look.legacy ? 600 : 700;
@@ -2708,8 +2716,12 @@ export component AppWindow inherits Window {
 
                 if root.layout == 0 || root.layout == 2: Text { text: root.layout == 2 ? Look.tab-title(3) : "Settings"; font-size: 24px; font-weight: 600; color: Look.ink; }
 
-                // First the city and its live info (the ATP server, or your own API key),
-                // then how the app looks.
+                // Settings in groups, each under a heading: the city and its live info first
+                // (Rogue's ask), then planning, alerts, the map, the look, and the timetable and
+                // app updates. New settings go in the group they belong to: alerts (get-off,
+                // saved trips, car parks) under Alerts, crowding and sorting under Trips.
+                // Where you plan, and where live info comes from.
+                SettingsGroup { text: "City and live info"; }
                 // The city to plan in. Each keeps its own timetable, trips and API key.
                 SettingChoice {
                     title: "City";
@@ -2801,25 +2813,38 @@ export component AppWindow inherits Window {
                     chosen(i) => { root.setting-choose(3, i); }
                 }
 
+                // How trips are planned, and home and work.
+                SettingsGroup { text: "Trips"; }
                 SettingChoice {
-                    title: "Get-off alert on the pinned trip";
-                    choices: ["2 min before each stop you get off at", "3 min before", "5 min before", "Off"];
-                    index <=> root.get-off-index;
-                    chosen(i) => { root.setting-choose(13, i); }
+                    title: "Plan with";
+                    choices: root.modes-choices;
+                    index <=> root.modes-index;
+                    chosen(i) => { root.setting-choose(5, i); }
                 }
-
                 SettingChoice {
-                    title: "Look";
-                    choices: ["Network Navy", "Departure Board", "Map First", "Aurora", "Tabs at the bottom", "One home screen", "Old look (tabs on top)", "Purple Train", "Rusty Robot", "Auckland style", "Sydney style", "Queensland style"];
-                    index: root.look;
-                    chosen(i) => { root.look-chosen(i); }
+                    title: "Show change options up to";
+                    choices: root.cutoff-choices;
+                    index <=> root.cutoff-index;
+                    chosen(i) => { root.setting-choose(0, i); }
                 }
-
-                IconChoice {
-                    index <=> root.app-icon;
-                    chosen(i) => { root.app-icon-chosen(i); }
+                SettingChoice {
+                    title: "Time to change trains";
+                    choices: root.change-choices;
+                    index <=> root.change-index;
+                    chosen(i) => { root.setting-choose(1, i); }
                 }
-
+                SettingChoice {
+                    title: "Walking pace";
+                    choices: root.walk-choices;
+                    index <=> root.walk-index;
+                    chosen(i) => { root.setting-choose(2, i); }
+                }
+                Text {
+                    text: "Tap a setting to see all its choices. Changes apply the next time you plan.";
+                    font-size: 12px;
+                    wrap: word-wrap;
+                    color: Look.ink.with-alpha(0.7);
+                }
                 // Home and work: the trip the widget, the home screen and the Home button use.
                 Card {
                     VerticalLayout {
@@ -2854,6 +2879,63 @@ export component AppWindow inherits Window {
                     }
                 }
 
+                SettingChoice {
+                    title: "Home button and widget go the way back from";
+                    choices: ["Never", "11:00", "12:00", "13:00", "14:00", "15:00"];
+                    index <=> root.way-back-index;
+                    chosen(i) => { root.setting-choose(9, i); }
+                }
+
+                // Alerts on trips and stations. Get-off and saved-trip alerts go here too.
+                SettingsGroup { text: "Alerts"; }
+                SettingChoice {
+                    title: "Get-off alert on the pinned trip";
+                    choices: ["2 min before each stop you get off at", "3 min before", "5 min before", "Off"];
+                    index <=> root.get-off-index;
+                    chosen(i) => { root.setting-choose(13, i); }
+                }
+                SettingChoice {
+                    title: "Alerts about car parks";
+                    choices: ["Show", "Hide"];
+                    index <=> root.car-park-index;
+                    chosen(i) => { root.setting-choose(8, i); }
+                }
+                // The street map and the lines drawn on it.
+                SettingsGroup { text: "Map"; }
+                SettingChoice {
+                    title: "Street map and place search";
+                    choices: ["On, from OpenStreetMap", "Off"];
+                    index <=> root.street-map-index;
+                    chosen(i) => { root.setting-choose(7, i); }
+                }
+                SettingChoice {
+                    title: "Train, tram and bus lines on the map";
+                    choices: root.line-style-choices;
+                    index <=> root.line-style-index;
+                    chosen(i) => { root.setting-choose(11, i); }
+                }
+                if root.line-style-note != "": Text {
+                    text: root.line-style-note;
+                    font-size: 12px;
+                    wrap: word-wrap;
+                    color: Look.ink.with-alpha(0.75);
+                }
+                // How the app looks, and its icon on the home screen.
+                SettingsGroup { text: "Look and icon"; }
+                SettingChoice {
+                    title: "Look";
+                    choices: ["Network Navy", "Departure Board", "Map First", "Aurora", "Tabs at the bottom", "One home screen", "Old look (tabs on top)", "Purple Train", "Rusty Robot", "Auckland style", "Sydney style", "Queensland style"];
+                    index: root.look;
+                    chosen(i) => { root.look-chosen(i); }
+                }
+
+                IconChoice {
+                    index <=> root.app-icon;
+                    chosen(i) => { root.app-icon-chosen(i); }
+                }
+
+                // The saved timetable, and new builds of the app.
+                SettingsGroup { text: "Timetable and app updates"; }
                 // The timetable: what's saved, getting a new one, and updating by itself.
                 Card {
                     VerticalLayout {
@@ -2923,68 +3005,6 @@ export component AppWindow inherits Window {
                     choices: ["Daily, when the app opens", "Only when I tap Check now"];
                     index <=> root.app-update-check-index;
                     chosen(i) => { root.setting-choose(10, i); }
-                }
-                SettingChoice {
-                    title: "Plan with";
-                    choices: root.modes-choices;
-                    index <=> root.modes-index;
-                    chosen(i) => { root.setting-choose(5, i); }
-                }
-                SettingChoice {
-                    title: "Street map and place search";
-                    choices: ["On, from OpenStreetMap", "Off"];
-                    index <=> root.street-map-index;
-                    chosen(i) => { root.setting-choose(7, i); }
-                }
-                SettingChoice {
-                    title: "Train, tram and bus lines on the map";
-                    choices: root.line-style-choices;
-                    index <=> root.line-style-index;
-                    chosen(i) => { root.setting-choose(11, i); }
-                }
-                if root.line-style-note != "": Text {
-                    text: root.line-style-note;
-                    font-size: 12px;
-                    wrap: word-wrap;
-                    color: Look.ink.with-alpha(0.75);
-                }
-                SettingChoice {
-                    title: "Alerts about car parks";
-                    choices: ["Show", "Hide"];
-                    index <=> root.car-park-index;
-                    chosen(i) => { root.setting-choose(8, i); }
-                }
-                SettingChoice {
-                    title: "Home button and widget go the way back from";
-                    choices: ["Never", "11:00", "12:00", "13:00", "14:00", "15:00"];
-                    index <=> root.way-back-index;
-                    chosen(i) => { root.setting-choose(9, i); }
-                }
-
-                SectionTitle { text: "Planning"; }
-                SettingChoice {
-                    title: "Show change options up to";
-                    choices: root.cutoff-choices;
-                    index <=> root.cutoff-index;
-                    chosen(i) => { root.setting-choose(0, i); }
-                }
-                SettingChoice {
-                    title: "Time to change trains";
-                    choices: root.change-choices;
-                    index <=> root.change-index;
-                    chosen(i) => { root.setting-choose(1, i); }
-                }
-                SettingChoice {
-                    title: "Walking pace";
-                    choices: root.walk-choices;
-                    index <=> root.walk-index;
-                    chosen(i) => { root.setting-choose(2, i); }
-                }
-                Text {
-                    text: "Tap a setting to see all its choices. Changes apply the next time you plan.";
-                    font-size: 12px;
-                    wrap: word-wrap;
-                    color: Look.ink.with-alpha(0.7);
                 }
             }
         }
