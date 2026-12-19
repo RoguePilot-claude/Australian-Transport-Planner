@@ -117,26 +117,15 @@ fn city() -> City {
     City::ALL.get(CITY.load(std::sync::atomic::Ordering::Relaxed)).copied().unwrap_or_default()
 }
 
-/// The ATP server's address, when Settings says to use one and an address is saved.
-static SERVER: Mutex<Option<String>> = Mutex::new(None);
-
-fn server() -> Option<String> {
-    SERVER.lock().unwrap_or_else(|e| e.into_inner()).clone()
+/// The built-in ATP server, which holds the agencies' keys.
+fn server() -> &'static str {
+    trainplanner_core::city::DEFAULT_SERVER
 }
 
-/// Reads whether to use an ATP server, and its address, from the app's own folder.
-fn load_server(base: &Path) {
-    let s = Settings::decode(&std::fs::read_to_string(base.join(SETTINGS_FILE)).unwrap_or_default());
-    // The built-in ATP server until another address is saved.
-    let address = trainplanner_core::city::saved_server(&std::fs::read_to_string(base.join(trainplanner_core::city::SERVER_FILE)).unwrap_or_default());
-    *SERVER.lock().unwrap_or_else(|e| e.into_inner()) = trainplanner_core::city::server_address(&address).filter(|_| s.use_server);
-}
-
-/// Whether live info can be fetched: the city has live feeds, and they're open, or there's
-/// the person's own key, or a server.
-fn live_on(key: &str) -> bool {
-    let c = city();
-    c.has_live() && (!c.live_needs_key() || !key.trim().is_empty() || server().is_some())
+/// Whether live info can be fetched: the city has live feeds (through the ATP server, or
+/// with the person's own key).
+fn live_on(_key: &str) -> bool {
+    city().has_live()
 }
 
 /// What Settings says about live info when it isn't on.
@@ -148,10 +137,10 @@ fn live_off_text(c: City) -> String {
     }
 }
 
-/// Asks for one of the city's timetable or live addresses: through the ATP server when one
-/// is in use, falling back to the agency itself with the person's own key (when there is
-/// one) if the server doesn't answer; otherwise straight from the agency. `keyed` is
-/// whether the agency wants the key on this request.
+/// Asks for one of the city's timetable or live addresses. With an API key of the person's
+/// own: from the agency with that key, then the ATP server if the agency doesn't answer.
+/// Without one: from the ATP server, then the agency itself if the request needs no key.
+/// `keyed` is whether the agency wants the key on this request.
 fn fetch(url: &str, key: &str, keyed: bool, timeout: Option<Duration>) -> Result<ureq::Response, ureq::Error> {
     use trainplanner_core::city::Access;
     let c = city();
@@ -169,15 +158,24 @@ fn fetch(url: &str, key: &str, keyed: bool, timeout: Option<Duration>) -> Result
         }
         req.call()
     };
-    if let Some(base) = server() {
-        match get(Access::Proxy(&base)) {
-            Ok(r) => return Ok(r),
-            // An open download can always go straight to the agency; a keyed one needs a key.
-            Err(e) if !keyed || !key.trim().is_empty() => log::warn!("ATP server: {e}; asking {} directly", c.agency()),
-            Err(e) => return Err(e),
-        }
+    if !key.trim().is_empty() {
+        return match get(Access::Direct) {
+            Ok(r) => Ok(r),
+            Err(e) => {
+                log::warn!("{}: {e}; asking the ATP server", c.agency());
+                get(Access::Proxy(server())).or(Err(e))
+            }
+        };
     }
-    get(Access::Direct)
+    match get(Access::Proxy(server())) {
+        Ok(r) => Ok(r),
+        // An open download can go straight to the agency; a keyed one needs a key.
+        Err(e) if !keyed => {
+            log::warn!("ATP server: {e}; asking {} directly", c.agency());
+            get(Access::Direct)
+        }
+        Err(e) => Err(e),
+    }
 }
 
 /// Reads which city is in use from the app's own folder `base`, makes it the one the clock
@@ -185,7 +183,6 @@ fn fetch(url: &str, key: &str, keyed: bool, timeout: Option<Duration>) -> Result
 fn use_city(base: &Path) -> PathBuf {
     let c = City::saved(base);
     CITY.store(City::ALL.iter().position(|&x| x == c).unwrap_or(0), std::sync::atomic::Ordering::Relaxed);
-    load_server(base);
     City::saved_dir(base)
 }
 
@@ -537,7 +534,7 @@ pub fn run(base_dir: PathBuf, external_dir: Option<PathBuf>) -> Result<(), slint
     wire_settings_choices(&ui, &app);
     {
         let g = app.lock().unwrap();
-        show_server(&ui, &g.base_dir, &g.live_key);
+        show_server(&ui, &g.live_key);
     }
     appcheck::start(&ui, &app);
     wire_options(&ui, &app);
@@ -1074,6 +1071,7 @@ fn wire_settings(ui: &AppWindow, app: &Shared) {
         ui.set_key_text("".into());
         ui.set_live_key_set(true);
         ui.set_live_ready(true);
+        show_server(&ui, "saved");
         ui.set_live_status("Key saved. Checking it…".into());
         fetch_live(&ui, &a);
     });
@@ -1088,51 +1086,26 @@ fn wire_settings(ui: &AppWindow, app: &Shared) {
             g.live = None;
         }
         ui.set_live_key_set(false);
-        ui.set_live_ready(server().is_some());
+        ui.set_live_ready(live_on(""));
+        show_server(&ui, "");
         ui.set_live_status(
             if live_on("") { "The key was removed from this phone. Live info still comes in.".to_string() } else { format!("The key was removed. {}", live_off_text(city())) }.into(),
         );
         apply_live(&ui, &a);
     });
-
-    // Where timetables and live info come from: your own key, or an ATP server.
-    let weak = ui.as_weak();
-    let a = app.clone();
-    ui.on_save_server(move |text| {
-        let ui = weak.unwrap();
-        // An empty box goes back to the built-in ATP server.
-        let text = trainplanner_core::city::saved_server(&text);
-        let Some(address) = trainplanner_core::city::server_address(&text) else {
-            ui.set_server_note("Type the server's whole address, starting https://".into());
-            return;
-        };
-        let (base, key) = {
-            let g = a.lock().unwrap();
-            (g.base_dir.clone(), g.live_key.clone())
-        };
-        if let Err(e) = std::fs::write(base.join(trainplanner_core::city::SERVER_FILE), &address) {
-            ui.set_server_note(format!("Couldn't save the address: {e}").into());
-            return;
-        }
-        load_server(&base);
-        show_server(&ui, &base, &key);
-        fetch_live(&ui, &a);
-    });
 }
 
-/// The ATP server part of Settings: the choice, the address and what it means now.
-fn show_server(ui: &AppWindow, base: &Path, key: &str) {
-    let s = Settings::decode(&std::fs::read_to_string(base.join(SETTINGS_FILE)).unwrap_or_default());
-    let saved = trainplanner_core::city::saved_server(&std::fs::read_to_string(base.join(trainplanner_core::city::SERVER_FILE)).unwrap_or_default());
-    ui.set_server_index(if s.use_server { 1 } else { 0 });
-    ui.set_server_text(saved.trim().into());
+/// What Settings says about where live info comes from now.
+fn show_server(ui: &AppWindow, key: &str) {
+    let c = city();
     ui.set_live_ready(live_on(key));
     ui.set_server_note(
-        match (s.use_server, server(), key.trim().is_empty()) {
-            (false, _, _) => String::new(),
-            (true, None, _) => "Add the server's address to use it.".into(),
-            (true, Some(_), true) => "No API key needed. Add your own key too, to use if the server doesn't answer.".into(),
-            (true, Some(_), false) => "If the server doesn't answer, your own API key is used instead.".into(),
+        if !c.has_live() {
+            String::new()
+        } else if key.trim().is_empty() {
+            format!("Live info comes from the ATP server. Add your own API key to ask {} directly.", c.agency())
+        } else {
+            format!("Your own API key is used. If {} doesn't answer, the ATP server is asked instead.", c.agency())
         }
         .into(),
     );
@@ -1147,22 +1120,6 @@ fn wire_settings_choices(ui: &AppWindow, app: &Shared) {
         if which == 12 {
             let c = City::ALL.get(index.max(0) as usize).copied().unwrap_or_default();
             switch_city(&ui, &a, c);
-            return;
-        }
-        if which == 13 {
-            let (base, key) = {
-                let mut g = a.lock().unwrap();
-                let mut st = g.session.settings();
-                st.use_server = index == 1;
-                g.session.set_settings(st);
-                let _ = std::fs::write(g.base_dir.join(SETTINGS_FILE), st.encode());
-                (g.base_dir.clone(), g.live_key.clone())
-            };
-            load_server(&base);
-            show_server(&ui, &base, &key);
-            if live_on(&key) {
-                fetch_live(&ui, &a);
-            }
             return;
         }
         if which == 4 {

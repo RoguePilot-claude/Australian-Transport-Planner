@@ -31,20 +31,11 @@ pub enum Access<'a> {
     Proxy(&'a str),
 }
 
-/// In the app's own folder: the ATP server's address, when one is set in Settings.
-pub const SERVER_FILE: &str = "feed_server.txt";
-
-/// The ATP server the app uses until another address is saved in Settings.
+/// The ATP server the app asks when the person hasn't added an API key of their own (and
+/// when the agency doesn't answer them). There's no setting for it: Rogue asked on 19 Dec
+/// 2026 for just Refresh and a way to add your own keys. Builds 66 to 68 kept a typed
+/// address in feed_server.txt; it's no longer read.
 pub const DEFAULT_SERVER: &str = "https://atp-feeds.rogue-api.workers.dev";
-
-/// The server address to use, from what [SERVER_FILE] holds: the saved one, or
-/// [DEFAULT_SERVER] when none is saved.
-pub fn saved_server(text: &str) -> String {
-    match text.trim() {
-        "" => DEFAULT_SERVER.to_string(),
-        t => t.to_string(),
-    }
-}
 
 /// Whether `text` is a usable server address: https, or http to a phone-local test server.
 pub fn server_address(text: &str) -> Option<String> {
@@ -213,21 +204,21 @@ const PER_PARTS: [Part; 1] = [Part {
     url: "https://www.transperth.wa.gov.au/TimetablePDFs/GoogleTransit/Production/google_transit.zip",
 }];
 
-/// Canberra: Transport Canberra's zip (buses, light rail) needs a client id and secret. Its
-/// live feeds' addresses weren't published where we looked, so none yet.
+/// Canberra: the light rail alone. Transport Canberra's open light rail zip (Canberra Metro,
+/// CC BY 4.0) is current; its full zip with the buses needs developer access that it gives
+/// to businesses (transport.api.act.gov.au/gtfs/data/gtfs/v2, HTTP Basic id:secret), and its
+/// old open bus zip ran out in July 2025. No open live data.
 const CBR_PARTS: [Part; 1] =
-    [Part { mode: None, prefix: "", file: "canberra", url: "https://transport.api.act.gov.au/gtfs/data/gtfs/v2/google_transit.zip" }];
+    [Part { mode: None, prefix: "", file: "canberra", url: "https://www.transport.act.gov.au/googletransit/google_transit_lr.zip" }];
 
 /// Tasmania's one open zip (Metro Tasmania and the other operators). No live data.
 const TAS_PARTS: [Part; 1] =
     [Part { mode: None, prefix: "", file: "tasmania", url: "https://www.transport.tas.gov.au/__data/assets/file/0011/557615/tas_gtfs.zip" }];
 
 impl City {
-    /// In the order Settings lists them. Canberra is left out for now: its current
-    /// timetable needs developer access that Transport Canberra gives to businesses, and the
-    /// open zips it still publishes are an old bus timetable (it ran to July 2025) and the
-    /// light rail alone. A Canberra saved from build 67 opens as Melbourne.
-    pub const ALL: [City; 7] = [City::Melbourne, City::Sydney, City::Brisbane, City::Adelaide, City::Perth, City::Hobart, City::Auckland];
+    /// In the order Settings lists them. Canberra has its light rail only (see [CBR_PARTS]).
+    pub const ALL: [City; 8] =
+        [City::Melbourne, City::Sydney, City::Brisbane, City::Adelaide, City::Perth, City::Canberra, City::Hobart, City::Auckland];
 
     /// The id saved in [CITY_FILE] and used for its folder.
     pub fn id(self) -> &'static str {
@@ -250,7 +241,7 @@ impl City {
             City::Brisbane => "Brisbane and South East Queensland",
             City::Adelaide => "Adelaide",
             City::Perth => "Perth",
-            City::Canberra => "Canberra",
+            City::Canberra => "Canberra (light rail only)",
             City::Hobart => "Hobart and Tasmania",
             City::Auckland => "Auckland",
         }
@@ -290,7 +281,8 @@ impl City {
             // The licence asks to say the data is free from www.transperth.wa.gov.au, and not
             // to use the Transperth name or marks with it.
             City::Perth => "the Public Transport Authority of WA (free from www.transperth.wa.gov.au)",
-            City::Canberra => "Transport Canberra",
+            // The light rail zip is Canberra Metro's, under CC BY 4.0.
+            City::Canberra => "Transport Canberra and Canberra Metro (CC BY 4.0)",
             City::Hobart => "the Tasmanian Government (Transport Tasmania)",
             City::Auckland => "Auckland Transport",
         }
@@ -318,7 +310,7 @@ impl City {
             City::Auckland => "Make a free account on Auckland Transport's developer portal, subscribe to the Realtime API and copy your subscription key.",
             City::Brisbane | City::Adelaide => "No key needed: these live feeds are open to everyone.",
             City::Perth | City::Hobart => "No key needed, and there's no open live data for this city yet, so plans use the timetable.",
-            City::Canberra => "Ask for access to the GTFS API on Transport Canberra's developer portal (approval takes a business day or two), then paste your client ID and client secret as id:secret. The timetable download needs it too.",
+            City::Canberra => "No key needed. Only the light rail timetable is open, so Canberra's buses aren't included, and there's no open live data, so plans use the timetable.",
         }
     }
 
@@ -338,7 +330,7 @@ impl City {
     /// Whether downloading the timetable needs the API key too (Transport for NSW asks for
     /// it on every download; Transport Victoria's and Auckland Transport's are open).
     pub fn timetable_needs_key(self) -> bool {
-        matches!(self, City::Sydney | City::Canberra)
+        matches!(self, City::Sydney)
     }
 
     /// Whether the city has live feeds at all.
@@ -356,6 +348,7 @@ impl City {
         match self {
             City::Melbourne => "about 300 MB",
             City::Brisbane => "about 40 MB",
+            City::Canberra => "a small download",
             _ => "a large download",
         }
     }
@@ -437,9 +430,7 @@ impl City {
             City::Melbourne => vec![("KeyID", key.clone()), ("Ocp-Apim-Subscription-Key", key)],
             City::Sydney => vec![("Authorization", format!("apikey {key}"))],
             City::Auckland => vec![("Ocp-Apim-Subscription-Key", key), ("Accept", "application/x-protobuf".to_string())],
-            // HTTP Basic: the client id and secret, typed as "id:secret".
-            City::Canberra => vec![("Authorization", format!("Basic {}", base64(key.as_bytes())))],
-            City::Brisbane | City::Adelaide | City::Perth | City::Hobart => Vec::new(),
+            City::Brisbane | City::Adelaide | City::Perth | City::Canberra | City::Hobart => Vec::new(),
         }
     }
 
@@ -606,9 +597,9 @@ mod tests {
         }
         assert_eq!(base64(b"id:secret"), "aWQ6c2VjcmV0");
         assert_eq!(base64(b"ab"), "YWI=");
-        assert_eq!(City::Canberra.live_headers("id:secret"), vec![("Authorization", "Basic aWQ6c2VjcmV0".to_string())]);
         assert!(City::Brisbane.has_live() && !City::Perth.has_live() && !City::Brisbane.live_needs_key());
-        assert!(!City::ALL.contains(&City::Canberra) && City::from_id("canberra").is_none());
+        assert_eq!(City::from_id("canberra"), Some(City::Canberra));
+        assert!(!City::Canberra.has_live() && !City::Canberra.timetable_needs_key());
         assert!(City::Sydney.links().is_empty() && !City::Melbourne.links().is_empty());
         // Through a server of our own: same paths, no key.
         let via = Access::Proxy("https://feeds.example.com/");
@@ -622,8 +613,6 @@ mod tests {
         assert!(!City::needs_own_key(via) && City::needs_own_key(Access::Direct));
         assert_eq!(server_address(" https://atp.example.net/ "), Some("https://atp.example.net".to_string()));
         assert_eq!(server_address("atp.example.net"), None);
-        assert_eq!(saved_server(" \n"), DEFAULT_SERVER);
-        assert_eq!(server_address(&saved_server("")).as_deref(), Some(DEFAULT_SERVER));
-        assert_eq!(saved_server("https://atp.example.net\n"), "https://atp.example.net");
+        assert_eq!(server_address(DEFAULT_SERVER).as_deref(), Some(DEFAULT_SERVER));
     }
 }

@@ -280,6 +280,13 @@
     "url": "https://www.transperth.wa.gov.au/TimetablePDFs/GoogleTransit/Production/google_transit.zip"
   },
   {
+    "city": "canberra",
+    "key": false,
+    "kind": "timetable",
+    "route": "/canberra/www.transport.act.gov.au/googletransit/google_transit_lr.zip",
+    "url": "https://www.transport.act.gov.au/googletransit/google_transit_lr.zip"
+  },
+  {
     "city": "hobart",
     "key": false,
     "kind": "timetable",

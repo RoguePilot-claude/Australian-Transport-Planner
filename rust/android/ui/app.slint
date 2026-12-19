@@ -1655,14 +1655,10 @@ export component AppWindow inherits Window {
 
     in property <string> live-status: "Off";
     in property <bool> live-key-set;
-    // Live info can be fetched: with a key of your own, or through an ATP server.
+    // Live info can be fetched: through the ATP server, or with a key of your own.
     in property <bool> live-ready;
-    // Where timetables and live info come from: 0 your own API key, 1 an ATP server; the
-    // server's address and a note on what that means now.
-    in-out property <int> server-index;
-    in-out property <string> server-text;
+    // Where timetables and live info come from now: the ATP server, or your own API key.
     in property <string> server-note;
-    callback save-server(string);
     in property <bool> live-busy;
     in-out property <bool> key-editing;
     // Settings: the city, and its note (what switching does).
@@ -1835,6 +1831,9 @@ export component AppWindow inherits Window {
         }
         if root.key-editing {
             root.key-editing = false;
+            // The key box goes with its keyboard; take the focus now so the next Back
+            // arrives at once, not after the focus timer's turn.
+            keys.focus();
             return true;
         }
         if root.tab == 1 && root.map-finds.length > 0 {
@@ -2603,7 +2602,7 @@ export component AppWindow inherits Window {
         }
 
         // Saved trips: tap Plan with just a time.
-        // Settings: the city, the ATP server and API keys, then the look, then the rest.
+        // Settings: the city, live info and API keys, then the look, then the rest.
         if root.tab == 3: ScrollView {
             y: root.content-top;
             height: root.content-height;
@@ -2614,8 +2613,8 @@ export component AppWindow inherits Window {
 
                 if root.layout == 0 || root.layout == 2: Text { text: "Settings"; font-size: 24px; font-weight: 600; color: Look.ink; }
 
-                // First the city and where its timetables and live info come from (the ATP
-                // server or your own API key), then how the app looks.
+                // First the city and its live info (the ATP server, or your own API key),
+                // then how the app looks.
                 // The city to plan in. Each keeps its own timetable, trips and API key.
                 SettingChoice {
                     title: "City";
@@ -2630,8 +2629,8 @@ export component AppWindow inherits Window {
                     color: Look.ink.with-alpha(0.75);
                 }
 
-                // Live delays and where timetables come from: the ATP server (the default) or
-                // the person's own API key from the city's transport agency.
+                // Live delays: the built-in ATP server, or the person's own API key from the
+                // city's transport agency when they add one.
                 Card {
                     VerticalLayout {
                         padding: 12px;
@@ -2648,22 +2647,6 @@ export component AppWindow inherits Window {
                                 alignment: center;
                                 Btn { text: "Refresh"; enabled: !root.live-busy; clicked => { root.refresh-live(); } }
                             }
-                        }
-                        Text { text: "Timetables and live info from"; font-size: 13px; color: Look.ink; }
-                        ComboBox {
-                            min-height: 48px;
-                            model: ["The agency, with my own API key", "The ATP server"];
-                            current-index <=> root.server-index;
-                            selected => { root.setting-choose(13, self.current-index); }
-                        }
-                        if root.server-index == 1: HorizontalLayout {
-                            spacing: 8px;
-                            LineEdit {
-                                horizontal-stretch: 1;
-                                text <=> root.server-text;
-                                placeholder-text: "https://…";
-                            }
-                            Btn { text: "Save"; clicked => { root.save-server(root.server-text); } }
                         }
                         if root.server-note != "": Text { text: root.server-note; font-size: 12px; wrap: word-wrap; color: Look.ink.with-alpha(0.75); }
                         if !root.key-editing: HorizontalLayout {
@@ -2684,7 +2667,7 @@ export component AppWindow inherits Window {
                             VerticalLayout {
                                 padding: 10px;
                                 spacing: 6px;
-                                Text { text: "The key is free and gives you live delays, cancellations and alerts."; wrap: word-wrap; font-size: 13px; color: Look.ink; }
+                                Text { text: "Live info works without a key, through the ATP server. A free key of your own asks the agency directly."; wrap: word-wrap; font-size: 13px; color: Look.ink; }
                                 Text { text: "1. " + root.key-steps; wrap: word-wrap; font-size: 13px; color: Look.ink; }
                                 Text { text: "2. Come back here, tap Add API key and paste it. It's kept on this phone only."; wrap: word-wrap; font-size: 13px; color: Look.ink; }
                                 HorizontalLayout {

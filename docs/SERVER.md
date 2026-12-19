@@ -4,8 +4,8 @@
 
 **The server is the Cloudflare Worker at `https://atp-feeds.rogue-api.workers.dev`**
 (deployed 19 Dec from main, free plan). It is the only ATP server, and the app uses it by
-default. People can still choose **their own key** in Settings, and the app falls back to
-it when the server doesn't answer. Big open timetable zips go straight from each agency.
+default, with no address to type. People can add **their own key** in Settings: the app
+then asks the agency directly and uses the server only if the agency doesn't answer. Big open timetable zips go straight from each agency.
 
 The Rust server in `rust/feeds/src/` is **kept as an optional self-host** (for a VPS, or if
 we ever leave Cloudflare), but it is **not deployed anywhere**. It ran on Rogue's PC behind
@@ -171,8 +171,8 @@ Three ways to stretch it, smallest first:
 
 ### The address
 
-The app's default server address is `https://atp-feeds.rogue-api.workers.dev`
-(Settings can change it). Before launch, a domain of Rogue's on Cloudflare would give a
+The app's server address is `https://atp-feeds.rogue-api.workers.dev`, built in
+(`city::DEFAULT_SERVER`; Settings no longer has an address box). Before launch, a domain of Rogue's on Cloudflare would give a
 name that doesn't depend on the account (say `atp.<domain>`), routed to the same Worker. A
 custom domain also makes the Cache API usable as an optional edge layer, which
 `workers.dev` may not be. There is no second server to fail over to: when the Worker
@@ -298,8 +298,8 @@ On the servers:
   whether Auckland's combined feed exists, are still unconfirmed (see DATA_SOURCES.md).
   Also Sydney's bundle sizes and whether NSW honours `Range`.
 
-In the app (main already has the server address in Settings, `live_on()`, and falls back to
-the person's own key when the server fails):
+In the app (main has the built-in server address, `live_on()`, and uses the person's own key
+first when they've added one):
 
 - Honour `Cache-Control: max-age` in server mode, at least for the 3 s tapped-train
   positions in Melbourne. This is the biggest saving on the free plan.
@@ -336,11 +336,13 @@ cd worker && npm ci && npx wrangler dev --ip 127.0.0.1 --port 8790 &
 
 `e2e.py` reads the 46 routes from `worker/src/routes.json` and checks every city. It asks
 the fake agency what it received, so it checks the headers too: Melbourne's two key headers,
-Sydney's `apikey`, Canberra's Basic `id:secret`, and no key at all for Brisbane and Adelaide.
+Sydney's `apikey`, and no key at all for Brisbane and Adelaide. Canberra's light rail
+timetable is open, so it's checked as a redirect.
 
 Results on 19 Dec 2026, on main 60813d8 (45 routes): the self-host server passes 32
 checks and the Worker 33 (it has the extra status-token check). Canberra's 3 checks are
-skipped while it's left out of the app. On the Worker, 50 phones asking at once for one
+skipped while it's left out of the app. With Canberra's light rail back (46 routes) the
+self-host server passes 33. On the Worker, 50 phones asking at once for one
 feed made 1 agency call, and a feed answering HTML was tried 2 times in 35 s, not 35. The
 deployed Worker answered a real Brisbane feed (open, 89 KB) on 19 Dec.
 
@@ -360,9 +362,9 @@ When `city.rs` gains or changes a feed, redo the Worker's list
 
 Brisbane (Translink) and Adelaide (Adelaide Metro) feeds are open, so they need no secret;
 their routes have `"key": false` and the server fetches them without one. Perth and Hobart
-are timetables only (open zips, redirected). Canberra is left out of the app for now (its
-current timetable needs developer access Transport Canberra gives to businesses), so no
-`CANBERRA_KEY` is needed.
+are timetables only (open zips, redirected), and so is Canberra, which has its open light
+rail timetable only (its full timetable needs developer access that Transport Canberra
+gives to businesses), so no `CANBERRA_KEY` is needed.
 
 The bare key goes in, with nothing in front of it: no `apikey` (the server adds that for
 Sydney). A city without its key still works for the others; its live feeds answer 503 and

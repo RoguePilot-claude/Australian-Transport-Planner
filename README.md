@@ -95,6 +95,7 @@ Auckland keep their own clocks), whatever zone the phone is in.
 | Brisbane and SEQ | Translink, one zip (trains, Gold Coast light rail, buses, ferries), no key | trains, light rail, ferries (not buses) | none: open feeds |
 | Adelaide | Adelaide Metro, one zip, no key | everything | none: open feeds |
 | Perth | the Public Transport Authority of WA (free from www.transperth.wa.gov.au), one zip, no key | none published | none |
+| Canberra (light rail only) | Canberra Metro's light rail zip from Transport Canberra (CC BY 4.0), no key; no buses | none published | none |
 | Hobart and Tasmania | Tasmanian Government, one zip for all of Tasmania, no key | none published | none |
 | Auckland | Auckland Transport, one zip (trains, buses, ferries), no key | trains, buses, ferries | Auckland Transport developer portal, for live info only |
 
@@ -112,9 +113,10 @@ Not yet tried on real feeds: every city but Melbourne (this build machine can't 
 agencies). The code is tested on small made-up timetables in
 both layouts.
 
-Canberra is left out for now: Transport Canberra's current timetable needs developer
-access that it gives to businesses, and its open downloads are an old bus timetable (it
-ran to July 2025) and the light rail alone. See `docs/DATA_SOURCES.md`.
+Canberra has its light rail only: Transport Canberra's full timetable, with the buses,
+needs developer access that it gives to businesses, and its open bus download ran out in
+July 2025. The open light rail timetable runs to 31 December 2026; see
+`docs/DATA_SOURCES.md`.
 
 ## 2. The timetable
 
@@ -203,9 +205,9 @@ there by that time, latest leaving first.
 
 Each option can show live delays, cancellations, changes you may miss because a train is
 late, and service alerts for the lines and stations it uses. This comes from Transport
-Victoria's GTFS Realtime metro train feeds (trains only), through the ATP server by default,
-so no key is needed. To use your own free API key instead, or as a fallback when the server
-doesn't answer:
+Victoria's GTFS Realtime metro train feeds (trains only), through the ATP server, so no key
+is needed. To ask Transport Victoria directly with your own free API key instead (the ATP
+server is then used only when Transport Victoria doesn't answer):
 
 1. Make a free account at https://opendata.transport.vic.gov.au and log in.
 2. Open **My Account**, then **Profile**, then **API tokens**, and copy your key.
@@ -220,11 +222,11 @@ live times (a late train is moved, a cancelled one left out) and the map shows l
 
 - At the top, the city and where its data comes from:
   - **City**: the city to plan in. Each keeps its own timetable, trips and API key.
-  - **Live info and API keys**: **Timetables and live info from** the ATP server (the
-    default, at `https://atp-feeds.rogue-api.workers.dev`; type another address and tap
-    **Save** to change it, or empty the box and Save to go back to it) or the agency, with
-    your own API key. **Add API key** adds your own key either way: with the server, it's
-    used if the server doesn't answer. **Refresh** fetches live info now.
+  - **Live info and API keys**: live info comes from the ATP server
+    (`https://atp-feeds.rogue-api.workers.dev`, built in; there's no address to type).
+    **Add API key** adds your own key for the city: the app then asks the agency directly
+    with it, and the ATP server only if the agency doesn't answer. **Remove** goes back to
+    the server. **Refresh** fetches live info now.
   - **Update live info by itself**: every two minutes for an hour after planning, or only
     when you plan or tap Refresh.
 - **Look**: how the app looks and where its tabs go.

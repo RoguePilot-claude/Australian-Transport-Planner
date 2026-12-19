@@ -4,7 +4,7 @@
 //! Both save the timetable with a small note of when it was saved (timetable_info.txt), which
 //! the Trip tab and the widget use to warn when it's out of date.
 
-use super::{city, fetch, server, use_city, Progress, CACHE_FILE, LIVE_KEY_FILE, SETTINGS_FILE};
+use super::{city, fetch, use_city, Progress, CACHE_FILE, LIVE_KEY_FILE, SETTINGS_FILE};
 use jni::objects::{JClass, JString};
 use jni::sys::jstring;
 use jni::JNIEnv;
@@ -152,13 +152,6 @@ fn part_words(mode: Option<Mode>) -> &'static str {
 /// result. A part with a fixed mode other than trains may fail (a network that's gone, say)
 /// and is left out with a note in the log; the trains, or a whole-network part, must come.
 fn download_parts(dir: &Path, c: City, parts: &[trainplanner_core::city::Part], key: &str, progress: &Progress) -> Result<Feed, String> {
-    if c.timetable_needs_key() && server().is_none() && key.trim().is_empty() {
-        return Err(format!(
-            "{}'s timetable needs your free {} API key. Add it under Live delays in Settings, then tap Update now.",
-            c.name(),
-            c.agency()
-        ));
-    }
     let parts_dir = dir.join("parts");
     std::fs::create_dir_all(&parts_dir).map_err(|e| e.to_string())?;
     let mut files: Vec<PartFile> = Vec::new();
@@ -242,9 +235,6 @@ pub fn update_if_due(base: &Path) -> String {
         return String::new();
     }
     let key = std::fs::read_to_string(dir.join(LIVE_KEY_FILE)).unwrap_or_default();
-    if city().timetable_needs_key() && server().is_none() && key.trim().is_empty() {
-        return String::new();
-    }
     let quiet: Progress = Box::new(|_, _| {});
     match download_and_save(&dir, &key, &quiet) {
         Ok(_) => "updated".into(),

@@ -55,13 +55,12 @@ mod keyboard {
             over: false,
         },
         Screen {
-            name: "Settings, with the ATP server chosen and the API key box open",
+            name: "Settings, with the API key box open",
             open: |a| {
                 a.set_tab(3);
-                a.set_server_index(1);
                 a.set_key_editing(true);
             },
-            boxes: &["https://…", "API key", STATION, STATION],
+            boxes: &["API key", STATION, STATION],
             over: false,
         },
         Screen {
@@ -123,7 +122,6 @@ mod keyboard {
     fn reset(app: &AppWindow) {
         app.set_ask_home(false);
         app.set_key_editing(false);
-        app.set_server_index(0);
         app.set_tab(0);
         wait(1000);
     }
@@ -256,24 +254,31 @@ mod keyboard {
             );
             // Typing in a Settings box: Back still reaches the app.
             app.set_tab(3);
-            app.set_server_index(1);
+            app.set_key_editing(true);
             wait(1000);
-            let server = text_boxes(&app)
+            let key_box = text_boxes(&app)
                 .into_iter()
-                .find(|b| placeholder(b) == "https://…")
-                .expect("the server box");
-            server.mock_single_click(PointerEventButton::Left);
+                .find(|b| placeholder(b) == "API key")
+                .expect("the API key box");
+            key_box.mock_single_click(PointerEventButton::Left);
             wait(1000);
             assert!(
                 app.get_typing(),
-                "look {look}: the server box has the keyboard"
+                "look {look}: the API key box has the keyboard"
+            );
+            // Back reaches the app: it closes the key box first, then leaves Settings.
+            back(&app);
+            wait(100);
+            assert!(
+                !app.get_key_editing() && app.get_tab() == 3,
+                "look {look}: Back while typing in the API key box closes the box"
             );
             back(&app);
             wait(100);
             assert_eq!(
                 app.get_tab(),
                 home,
-                "look {look}: Back from Settings while typing in the server box"
+                "look {look}: Back from Settings after typing in the API key box"
             );
             // The keyboard was let go of with the tab, and Back works again within the timer's turn.
             wait(1000);
