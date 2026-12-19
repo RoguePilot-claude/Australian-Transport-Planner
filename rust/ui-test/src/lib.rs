@@ -302,6 +302,77 @@ mod keyboard {
         }
     }
 
+    #[test]
+    fn back_from_the_trains_planned_goes_to_the_trip_form() {
+        let app = app();
+        let cleared = Rc::new(std::cell::Cell::new(0));
+        {
+            let (c, w) = (cleared.clone(), app.as_weak());
+            app.on_clear_plan(move || {
+                c.set(c.get() + 1);
+                w.unwrap()
+                    .set_results(Rc::new(VecModel::<OptionRow>::default()).into());
+            });
+        }
+        for look in looks() {
+            app.set_look(look);
+            reset(&app);
+            app.set_from_text("Westall".into());
+            app.set_to_text("Upfield".into());
+            app.set_results(Rc::new(VecModel::from(vec![OptionRow::default()])).into());
+            wait(1000);
+            let before = cleared.get();
+            back(&app);
+            wait(100);
+            assert_eq!(app.get_tab(), 0, "look {look}: Back stays on the Trip tab");
+            assert_eq!(cleared.get(), before + 1, "look {look}: Back takes the trains away");
+            assert_eq!(
+                (app.get_from_text().as_str(), app.get_to_text().as_str()),
+                ("Westall", "Upfield"),
+                "look {look}: From and To are kept"
+            );
+            // With no trains, Back from the Trip tab is Android's (or goes home).
+            back(&app);
+            wait(100);
+            assert_eq!(cleared.get(), before + 1);
+        }
+    }
+
+    #[test]
+    fn a_picked_station_puts_the_cursor_at_the_end_of_its_name() {
+        let app = app();
+        reset(&app);
+        let w = app.as_weak();
+        app.on_from_picked(move |name| {
+            let a = w.unwrap();
+            a.set_from_text(name);
+            a.set_from_matches(Rc::new(VecModel::<slint::SharedString>::default()).into());
+        });
+        let from = text_boxes(&app)
+            .into_iter()
+            .find(|b| placeholder(b) == STATION)
+            .expect("the From box");
+        from.mock_single_click(PointerEventButton::Left);
+        wait(500);
+        for k in ["F", "l", "i", "n"] {
+            key(&app, k);
+        }
+        assert_eq!(app.get_from_text().as_str(), "Flin");
+        app.set_from_matches(Rc::new(VecModel::from(vec![slint::SharedString::from("Flinders Street")])).into());
+        wait(100);
+        let row = ElementQuery::from_root(&app)
+            .match_descendants()
+            .match_accessible_label("Flinders Street")
+            .find_first()
+            .expect("the suggestion");
+        row.mock_single_click(PointerEventButton::Left);
+        wait(100);
+        assert_eq!(app.get_from_text().as_str(), "Flinders Street");
+        key(&app, " ");
+        key(&app, "x");
+        assert_eq!(app.get_from_text().as_str(), "Flinders Street x", "typing after a pick goes at the end");
+    }
+
     /// The SCREENS list above covers every text box in app.slint: a box added on another
     /// screen has to be added there too, so it's tested.
     #[test]

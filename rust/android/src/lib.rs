@@ -988,6 +988,9 @@ fn wire_when(ui: &AppWindow, app: &Shared) {
 fn wire_plans(ui: &AppWindow, app: &Shared) {
     let weak = ui.as_weak();
     let a = app.clone();
+    ui.on_clear_plan(move || clear_plan(&weak.unwrap(), &a));
+    let weak = ui.as_weak();
+    let a = app.clone();
     ui.on_plan(move || {
         let ui = weak.unwrap();
         hide_box_matches(&ui);
@@ -2248,6 +2251,28 @@ fn step_to(ui: &AppWindow, app: &Shared, found: Option<i32>, arrive_by: bool, ea
     plan(ui, app);
 }
 
+/// Back from the trains planned: takes the options away, leaving From, To and the time as
+/// they are, and shows what's leaving near you again.
+fn clear_plan(ui: &AppWindow, app: &Shared) {
+    {
+        let mut g = app.lock().unwrap();
+        g.maps.clear();
+        g.views.clear();
+        g.selected = 0;
+        g.plan_date = None;
+        // Nothing to plan again when live info comes in.
+        g.last_request = None;
+        g.open_trains.clear();
+    }
+    ui.set_selected(0);
+    ui.set_expanded(-1);
+    ui.set_results(ModelRc::new(VecModel::from(Vec::<OptionRow>::new())));
+    ui.set_result_note("".into());
+    ui.set_error("".into());
+    show_selected_map(ui, app);
+    show_nearby(ui, app);
+}
+
 /// Pins option `i` as the trip you're on and opens the Current tab.
 fn pin(ui: &AppWindow, app: &Shared, i: i32) {
     {
@@ -2775,6 +2800,42 @@ fn timetable_error_done(shown: &str, load_error: Option<&str>, loaded: bool, wri
 }
 
 #[cfg(test)]
+mod dot_tests {
+    use super::dot_rows;
+    use trainplanner_core::gtfs::Mode;
+    use trainplanner_core::map::{LatLon, View};
+    use trainplanner_core::stops::{StopIndex, StopPoint};
+
+    #[test]
+    fn stop_dots_follow_the_map_buttons() {
+        let stop = |name: &str, lat: f64, lon: f64, mode: Mode| StopPoint {
+            id: name.into(),
+            name: name.into(),
+            area: String::new(),
+            at: LatLon::new(lat, lon),
+            mode,
+        };
+        let ix = StopIndex::new(vec![
+            stop("Flinders Street", -37.8183, 144.9671, Mode::Train),
+            stop("13-Federation Square/Swanston St", -37.8173, 144.9675, Mode::Tram),
+        ]);
+        let mut view = View::new(400.0, 600.0);
+        view.centre_on(LatLon::new(-37.8180, 144.9665), 3.0);
+        let modes = |shown: [bool; 4], picked: Option<u32>| {
+            let mut m: Vec<i32> = dot_rows(Some(&ix), &view, shown, picked, &[], None).iter().map(|d| d.mode).collect();
+            m.sort();
+            m
+        };
+        assert_eq!(modes([true; 4], None), vec![0, 1]);
+        // Trains off: the station's dot goes, as its line does.
+        assert_eq!(modes([false, true, true, true], None), vec![1]);
+        assert_eq!(modes([false; 4], None), Vec::<i32>::new());
+        // A tapped stop shows whatever its kind.
+        assert_eq!(modes([false; 4], Some(0)), vec![0]);
+    }
+}
+
+#[cfg(test)]
 mod clock_time_tests {
     use super::clock_time_due;
 
@@ -2967,7 +3028,8 @@ fn draw_map(ui: &AppWindow, app: &Shared) {
         .collect();
     ui.set_map_routes(ModelRc::new(VecModel::from(route_rows)));
     ui.set_map_markers(ModelRc::new(VecModel::from(markers)));
-    ui.set_map_dots(ModelRc::new(VecModel::from(dot_rows(stops.as_deref(), &view, picked, &on_lines, second))));
+    let kinds = kinds_shown(&settings);
+    ui.set_map_dots(ModelRc::new(VecModel::from(dot_rows(stops.as_deref(), &view, kinds, picked, &on_lines, second))));
     ui.set_map_scale(scale_text(&view).into());
     ui.set_map_credit(if street { tiles::ATTRIBUTION } else { "" }.into());
     show_tiles(ui, app, true);
@@ -3065,10 +3127,17 @@ fn show_tiles(ui: &AppWindow, app: &Shared, fetch: bool) {
     ui.set_map_tiles(ModelRc::new(VecModel::from(rows)));
 }
 
-/// The stops to draw at this zoom, the tapped one on top.
-/// `on_lines` are the stops on a tapped stop's lines, drawn at any zoom so the next tap can
-/// find them, and `second` a second stop tapped on them.
-fn dot_rows(stops: Option<&StopIndex>, view: &View, picked: Option<u32>, on_lines: &[u32], second: Option<u32>) -> Vec<MapDot> {
+/// Which kinds of stop the map's buttons show: trains, trams, buses, ferries.
+fn kinds_shown(s: &Settings) -> [bool; 4] {
+    [s.map_trains, s.map_trams, s.map_buses, s.map_ferries]
+}
+
+/// The stops to draw at this zoom, the tapped one on top: only the kinds `shown` (in the
+/// order of [MapDot]'s mode), like the lines.
+/// `on_lines` are the stops on a tapped stop's lines, drawn at any zoom (and whatever their
+/// kind, as its lines are) so the next tap can find them, and `second` a second stop tapped
+/// on them.
+fn dot_rows(stops: Option<&StopIndex>, view: &View, shown: [bool; 4], picked: Option<u32>, on_lines: &[u32], second: Option<u32>) -> Vec<MapDot> {
     let Some(stops) = stops else { return Vec::new() };
     let mode = |m: Mode| match m {
         Mode::Train => 0,
@@ -3080,7 +3149,7 @@ fn dot_rows(stops: Option<&StopIndex>, view: &View, picked: Option<u32>, on_line
         .on_screen(view, 20.0)
         .into_iter()
         .rev() // buses under trams under trains
-        .filter(|&(i, _, _)| Some(i) != picked && Some(i) != second)
+        .filter(|&(i, _, _)| Some(i) != picked && Some(i) != second && shown[mode(stops.get(i).mode) as usize])
         .map(|(i, x, y)| MapDot { x: x as f32, y: y as f32, mode: mode(stops.get(i).mode), picked: false })
         .collect();
     let drawn: std::collections::HashSet<u32> = stops.on_screen(view, 20.0).into_iter().map(|d| d.0).collect();
@@ -3231,11 +3300,12 @@ fn move_map(ui: &AppWindow, app: &Shared) {
                 g.me.map(|p| (p, g.me_acc)),
                 g.picked.map(|p| stop_group(&g, p).1).unwrap_or_default(),
                 pair_of(&g).map(|p| p.1),
+                kinds_shown(&g.session.settings()),
             )),
             _ => None,
         }
     };
-    let Some((drawn, view, map, extras, stops, picked, me, on_lines, second)) = quick else {
+    let Some((drawn, view, map, extras, stops, picked, me, on_lines, second, kinds)) = quick else {
         draw_map(ui, app);
         return;
     };
@@ -3247,7 +3317,7 @@ fn move_map(ui: &AppWindow, app: &Shared) {
     let markers = place_markers(map.as_ref(), &extras, &view);
     ui.set_map_markers(ModelRc::new(VecModel::from(markers)));
     show_vehicles(ui, &app.lock().unwrap(), &view);
-    ui.set_map_dots(ModelRc::new(VecModel::from(dot_rows(stops.as_deref(), &view, picked, &on_lines, second))));
+    ui.set_map_dots(ModelRc::new(VecModel::from(dot_rows(stops.as_deref(), &view, kinds, picked, &on_lines, second))));
     ui.set_map_scale(scale_text(&view).into());
     set_me(ui, me, &view);
     show_tiles(ui, app, false);

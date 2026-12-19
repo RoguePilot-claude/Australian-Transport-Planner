@@ -1716,7 +1716,12 @@ component StationField inherits VerticalLayout {
             color: Look.ink;
         }
         ta := TouchArea {
-            clicked => { root.picked(m); }
+            clicked => {
+                root.picked(m);
+                // The name picked replaces what was typed: the cursor goes to its end, not
+                // where it was in the half-typed word (the offset is kept within the text).
+                field.set-selection-offsets(2147483647, 2147483647);
+            }
         }
     }
 }
@@ -2036,6 +2041,8 @@ export component AppWindow inherits Window {
     callback map-search-go(string);
     callback map-find-picked(int);
     callback clear-finds();
+    // Back from the trains planned: the Trip tab's form again, From and To kept.
+    callback clear-plan();
     callback near-me();
     callback location-allow();
     callback location-later();
@@ -2145,6 +2152,12 @@ export component AppWindow inherits Window {
         }
         if root.tab == 1 && root.map-finds.length > 0 {
             root.clear-finds();
+            return true;
+        }
+        // From the trains planned back to the trip's form, From and To kept.
+        if root.tab == 0 && root.results.length > 0 {
+            root.trip-scroll = 0;
+            root.clear-plan();
             return true;
         }
         if root.tab == 1 && root.train-title != "" {
@@ -3044,9 +3057,12 @@ export component AppWindow inherits Window {
                                 font-size: 12px * Type.scale;
                                 color: Look.ink.with-alpha(0.8);
                             }
+                            // A password box: the keyboard doesn't learn or correct the key, and
+                            // pasting still works.
                             LineEdit {
                                 text <=> root.key-text;
                                 placeholder-text: "API key";
+                                input-type: password;
                             }
                             HorizontalLayout {
                                 spacing: 8px;
