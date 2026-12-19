@@ -1165,7 +1165,7 @@ pub(crate) mod tests {
                 vec![st(0, hm(8, 0)), st(1, hm(8, 30))],
                 vec![st(1, hm(8, 30)), st(2, hm(8, 37))],
                 vec![st(3, hm(8, 57)), st(4, hm(9, 26))],
-            ],
+            ].into(),
             services: vec!["WD".into()],
             calendars: vec![Calendar { service: 0, days: 0b11111, start: Date::from_ymd(2026, 12, 1), end: Date::from_ymd(2026, 12, 31) }],
             calendar_dates: vec![],
@@ -1285,12 +1285,12 @@ pub(crate) mod tests {
     /// [feed] with the same three trips every 15 minutes, four times.
     fn feed_every_15_min() -> Feed {
         let mut f = feed();
-        let (trips, times) = (f.trips.clone(), f.stop_times.clone());
+        let (trips, times) = (f.trips.clone(), f.stop_times.lists().collect::<Vec<_>>());
         for k in 1..4 {
             let base = f.trips.len() as u32;
             for (t, st) in trips.iter().zip(&times) {
                 f.trips.push(Trip { id: format!("{}-{k}", t.id), ..t.clone() });
-                f.stop_times.push(st.iter().map(|x| StopTime { arrival: x.arrival + k * 900, departure: x.departure + k * 900, ..*x }).collect());
+                f.stop_times.push(&st.iter().map(|x| StopTime { arrival: x.arrival + k * 900, departure: x.departure + k * 900, ..*x }).collect::<Vec<_>>());
             }
             f.transfers.push(Transfer { from_stop: 1, to_stop: 1, kind: 4, min_seconds: None, from_trip: Some(base), to_trip: Some(base + 1) });
         }
@@ -1508,7 +1508,7 @@ pub(crate) mod tests {
             stop_times: vec![vec![
                 StopTime { stop: 0, arrival: 9 * 3600 + 40 * 60, departure: 9 * 3600 + 40 * 60 },
                 StopTime { stop: 1, arrival: 10 * 3600, departure: 10 * 3600 },
-            ]],
+            ]].into(),
             services: vec!["WD".into()],
             calendars: vec![Calendar { service: 0, days: 0b11111, start: Date::from_ymd(2026, 12, 1), end: Date::from_ymd(2026, 12, 31) }],
             ..Default::default()
@@ -1576,7 +1576,7 @@ pub(crate) mod tests {
                 vec![st(0, hm(3, 30)), st(1, hm(4, 1)), st(4, hm(4, 7))],
                 vec![st(2, hm(2, 42)), st(3, hm(2, 49))],
                 vec![st(3, hm(3, 19)), st(5, hm(3, 47))],
-            ],
+            ].into(),
             services: vec!["SAT".into()],
             calendars: vec![Calendar { service: 0, days: 0b1111111, start: Date::from_ymd(2026, 12, 1), end: Date::from_ymd(2026, 12, 31) }],
             calendar_dates: vec![],
@@ -1638,7 +1638,7 @@ pub(crate) mod tests {
                 vec![st(1, hm(2, 19)), st(2, hm(2, 22))],
                 vec![st(3, hm(2, 0)), st(4, hm(2, 40))],
                 vec![st(3, hm(2, 30)), st(4, hm(3, 10))],
-            ],
+            ].into(),
             services: vec!["SAT".into()],
             calendars: vec![Calendar { service: 0, days: 0b1111111, start: Date::from_ymd(2026, 12, 1), end: Date::from_ymd(2026, 12, 31) }],
             calendar_dates: vec![],

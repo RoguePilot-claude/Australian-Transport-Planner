@@ -529,7 +529,7 @@ impl LineMap {
         let mut at: Vec<Vec<u16>> = vec![Vec::new(); feed.stops.len()];
         for (t, trip) in feed.trips.iter().enumerate() {
             let Some(r) = route_no[trip.route as usize] else { continue };
-            for st in &feed.stop_times[t] {
+            for st in feed.stop_times.iter(t) {
                 let v = &mut at[feed.station_of(st.stop) as usize];
                 if !v.contains(&r) {
                     v.push(r);
@@ -831,7 +831,7 @@ mod tests {
             // Two route ids share the number 200.
             routes: vec![route("r1", "200"), route("r2", "907"), route("r3", "200")],
             trips: vec![trip(0), trip(1), trip(2)],
-            stop_times: vec![vec![st(0), st(1)], vec![st(1), st(2)], vec![st(0), st(1)]],
+            stop_times: vec![vec![st(0), st(1)], vec![st(1), st(2)], vec![st(0), st(1)]].into(),
             bus_lines: b.finish(),
             ..Default::default()
         };

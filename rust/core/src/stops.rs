@@ -70,9 +70,9 @@ impl StopIndex {
             Mode::Bus => 3,
         };
         let mut served: HashMap<u32, Mode> = HashMap::new();
-        for (t, times) in feed.trips.iter().zip(&feed.stop_times) {
+        for (i, t) in feed.trips.iter().enumerate() {
             let m = feed.routes[t.route as usize].mode;
-            for st in times {
+            for st in feed.stop_times.iter(i) {
                 let e = served.entry(feed.station_of(st.stop)).or_insert(m);
                 if rank(m) < rank(*e) {
                     *e = m;

@@ -12,3 +12,5 @@ version = "0.1.0"
 [profile.release]
 opt-level = 3
 lto = "thin"
+# The app's library carried 12 MB of symbol names (of 40 MB); nothing on the phone reads them.
+strip = true

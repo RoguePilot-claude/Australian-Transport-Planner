@@ -934,7 +934,7 @@ pub fn build_with(feed: &Feed, date: Date, links: &[WalkingLink], modes: &[Mode]
             let mut parts = Vec::new();
             let mut prev_last: Option<crate::gtfs::StopTime> = None;
             for &part in &chain {
-                let times = &feed.stop_times[part as usize];
+                let times = feed.stop_times.get(part as usize);
                 if times.is_empty() {
                     continue;
                 }

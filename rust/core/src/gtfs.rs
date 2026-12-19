@@ -167,11 +167,119 @@ pub struct Trip {
 }
 
 /// One timed stop of a trip; a trip's stop times are kept in stop_sequence order.
-#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq, Hash)]
 pub struct StopTime {
     pub stop: u32,
     pub arrival: i32,
     pub departure: i32,
+}
+
+/// Every trip's stop times, kept by pattern: trips that call at the same stops with the same
+/// gaps between them share one list of times (counted from the first departure), and each
+/// trip keeps only its pattern and when it leaves. Melbourne's 20.7 million stop times come
+/// to about 23,000 patterns: 17 MB instead of 249 MB, in memory and in the saved file.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+pub struct StopTimes {
+    /// Every pattern's times, one after another, from 0 at its first departure.
+    times: Vec<StopTime>,
+    /// Pattern p is `times[starts[p]..starts[p + 1]]`.
+    starts: Vec<u32>,
+    /// Each trip's pattern and first departure.
+    trips: Vec<(u32, i32)>,
+}
+
+impl StopTimes {
+    /// From each trip's stop times in order, sharing patterns.
+    pub fn from_lists(lists: impl IntoIterator<Item = Vec<StopTime>>) -> StopTimes {
+        let mut out = StopTimes { starts: vec![0], ..Default::default() };
+        let mut seen: HashMap<Vec<StopTime>, u32> = HashMap::new();
+        for list in lists {
+            let first = list.first().map_or(0, |s| s.departure);
+            let rel: Vec<StopTime> = list.iter().map(|s| StopTime { stop: s.stop, arrival: s.arrival - first, departure: s.departure - first }).collect();
+            let p = match seen.get(&rel) {
+                Some(&p) => p,
+                None => {
+                    let p = out.starts.len() as u32 - 1;
+                    out.times.extend_from_slice(&rel);
+                    out.starts.push(out.times.len() as u32);
+                    seen.insert(rel, p);
+                    p
+                }
+            };
+            out.trips.push((p, first));
+        }
+        out
+    }
+
+    /// The number of trips.
+    pub fn len(&self) -> usize {
+        self.trips.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.trips.is_empty()
+    }
+
+    /// The number of patterns.
+    pub fn patterns(&self) -> usize {
+        self.starts.len().saturating_sub(1)
+    }
+
+    /// Trip `t`'s stop times, in order.
+    pub fn iter(&self, t: usize) -> impl ExactSizeIterator<Item = StopTime> + Clone + '_ {
+        let (p, first) = self.trips[t];
+        let (a, b) = (self.starts[p as usize] as usize, self.starts[p as usize + 1] as usize);
+        self.times[a..b].iter().map(move |s| StopTime { stop: s.stop, arrival: s.arrival + first, departure: s.departure + first })
+    }
+
+    /// Trip `t`'s stop times, in order, as a list.
+    pub fn get(&self, t: usize) -> Vec<StopTime> {
+        self.iter(t).collect()
+    }
+
+    /// Every trip's stop times, in trip order.
+    pub fn lists(&self) -> impl Iterator<Item = Vec<StopTime>> + '_ {
+        (0..self.len()).map(|t| self.get(t))
+    }
+
+    /// About how much memory these take.
+    pub fn bytes(&self) -> usize {
+        self.times.capacity() * std::mem::size_of::<StopTime>() + self.starts.capacity() * 4 + self.trips.capacity() * 8
+    }
+
+    /// How many stop times there are over all trips.
+    pub fn count(&self) -> usize {
+        self.trips.iter().map(|&(p, _)| (self.starts[p as usize + 1] - self.starts[p as usize]) as usize).sum()
+    }
+
+    /// Adds a trip's stop times as a pattern of its own.
+    pub fn push(&mut self, list: &[StopTime]) {
+        if self.starts.is_empty() {
+            self.starts.push(0);
+        }
+        let first = list.first().map_or(0, |s| s.departure);
+        let p = self.starts.len() as u32 - 1;
+        self.times.extend(list.iter().map(|s| StopTime { stop: s.stop, arrival: s.arrival - first, departure: s.departure - first }));
+        self.starts.push(self.times.len() as u32);
+        self.trips.push((p, first));
+    }
+
+    /// Adds `other`'s trips after these, their stops moved on by `stops0`.
+    fn absorb(&mut self, other: StopTimes, stops0: u32) {
+        if self.starts.is_empty() {
+            self.starts.push(0);
+        }
+        let (p0, t0) = (self.starts.len() as u32 - 1, self.times.len() as u32);
+        self.times.extend(other.times.into_iter().map(|s| StopTime { stop: s.stop + stops0, ..s }));
+        self.starts.extend(other.starts.iter().skip(1).map(|&s| s + t0));
+        self.trips.extend(other.trips.into_iter().map(|(p, f)| (p + p0, f)));
+    }
+}
+
+impl From<Vec<Vec<StopTime>>> for StopTimes {
+    fn from(lists: Vec<Vec<StopTime>>) -> StopTimes {
+        StopTimes::from_lists(lists)
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -224,8 +332,8 @@ pub struct Feed {
     pub stops: Vec<Stop>,
     pub routes: Vec<Route>,
     pub trips: Vec<Trip>,
-    /// Stop times per trip, same index as [Feed::trips].
-    pub stop_times: Vec<Vec<StopTime>>,
+    /// Stop times per trip, same index as [Feed::trips], kept by pattern.
+    pub stop_times: StopTimes,
     pub services: Vec<String>,
     pub calendars: Vec<Calendar>,
     pub calendar_dates: Vec<CalendarDate>,
@@ -424,9 +532,7 @@ impl Feed {
         self.trips.extend(
             other.trips.into_iter().map(|t| Trip { id: id(t.id), route: t.route + routes0, service: t.service + services0, ..t }),
         );
-        self.stop_times.extend(
-            other.stop_times.into_iter().map(|v| v.into_iter().map(|st| StopTime { stop: st.stop + stops0, ..st }).collect()),
-        );
+        self.stop_times.absorb(other.stop_times, stops0);
         self.services.extend(other.services.into_iter().map(id));
         self.calendars.extend(other.calendars.into_iter().map(|c| Calendar { service: c.service + services0, ..c }));
         self.calendar_dates.extend(other.calendar_dates.into_iter().map(|c| CalendarDate { service: c.service + services0, ..c }));
@@ -563,13 +669,10 @@ impl Feed {
             let seq: u32 = h.get(r, "stop_sequence").parse().unwrap_or(0);
             times[t as usize].push((seq, StopTime { stop, arrival, departure }));
         })?;
-        feed.stop_times = times
-            .into_iter()
-            .map(|mut v| {
-                v.sort_by_key(|(s, _)| *s);
-                v.into_iter().map(|(_, st)| st).collect()
-            })
-            .collect();
+        feed.stop_times = StopTimes::from_lists(times.into_iter().map(|mut v| {
+            v.sort_by_key(|(s, _)| *s);
+            v.into_iter().map(|(_, st)| st).collect()
+        }));
 
         read_csv(zip, "transfers.txt", false, |h, r| {
             let (Some(&from_stop), Some(&to_stop)) = (stop_ix.get(h.get(r, "from_stop_id")), stop_ix.get(h.get(r, "to_stop_id"))) else { return };
@@ -635,7 +738,7 @@ impl Feed {
     }
 
     pub fn stop_time_count(&self) -> usize {
-        self.stop_times.iter().map(Vec::len).sum()
+        self.stop_times.count()
     }
 
     /// The first and last day any service runs, from calendar.txt.
@@ -652,8 +755,14 @@ impl Feed {
 
     pub fn save_cache(&self, path: &Path) -> Result<()> {
         let tmp = path.with_extension("tmp");
+        self.write_cache(&tmp)?;
+        std::fs::rename(tmp, path)?;
+        Ok(())
+    }
+
+    fn write_cache(&self, tmp: &Path) -> Result<()> {
         {
-            let mut w = BufWriter::new(File::create(&tmp)?);
+            let mut w = BufWriter::new(File::create(tmp)?);
             w.write_all_magic()?;
             bincode::serialize_into(&mut w, self)?;
             // Platform numbers, one per stop, after the feed: an older cache simply ends
@@ -668,19 +777,24 @@ impl Feed {
             bincode::serialize_into(&mut w, &self.tram_lines)?;
             bincode::serialize_into(&mut w, &self.train_lines)?;
             bincode::serialize_into(&mut w, &self.ferry_lines)?;
+            w.flush()?;
         }
-        std::fs::rename(tmp, path)?;
         Ok(())
     }
 
     pub fn load_cache(path: &Path) -> Result<Feed> {
-        let mut r = BufReader::new(File::open(path)?);
+        let file = File::open(path)?;
+        let stamp = file.metadata().and_then(|m| m.modified()).ok();
+        let mut r = BufReader::new(file);
         let mut magic = [0u8; 8];
         r.read_exact(&mut magic)?;
-        if &magic != CACHE_MAGIC {
+        let old = &magic == OLD_CACHE_MAGIC;
+        if &magic != CACHE_MAGIC && !old {
             return Err(Error::Missing("Timetable cache is from another version; import again".into()));
         }
-        let mut feed: Feed = bincode::deserialize_from(&mut r)?;
+        // A cache saved before patterns: read as it was, then shared out into patterns. It's
+        // saved again in the new layout once it's all read (below).
+        let mut feed: Feed = if old { bincode::deserialize_from::<_, FeedV2>(&mut r)?.into() } else { bincode::deserialize_from(&mut r)? };
         let platforms: Vec<String> = bincode::deserialize_from(&mut r).unwrap_or_default();
         if platforms.len() == feed.stops.len() {
             for (s, p) in feed.stops.iter_mut().zip(platforms) {
@@ -697,6 +811,18 @@ impl Feed {
         feed.tram_lines = bincode::deserialize_from(&mut r).unwrap_or_default();
         feed.train_lines = bincode::deserialize_from(&mut r).unwrap_or_default();
         feed.ferry_lines = bincode::deserialize_from(&mut r).unwrap_or_default();
+        if old {
+            // Smaller and quicker to read next time. Written beside it under its own name,
+            // and put in its place only if nothing (such as the weekly update) has saved a
+            // newer timetable meanwhile; if it can't be saved, the old one still loads.
+            drop(r);
+            let tmp = path.with_extension("v3tmp");
+            let same = || std::fs::metadata(path).and_then(|m| m.modified()).ok() == stamp;
+            if feed.write_cache(&tmp).is_ok() && stamp.is_some() && same() {
+                let _ = std::fs::rename(&tmp, path);
+            }
+            let _ = std::fs::remove_file(&tmp);
+        }
         Ok(feed)
     }
 }
@@ -711,8 +837,41 @@ fn part_name(mode: Mode) -> &'static str {
     }
 }
 
-// Version 2 added stop positions, line colours and the track shapes for the map.
-const CACHE_MAGIC: &[u8; 8] = b"MTPFEED2";
+// Version 2 added stop positions, line colours and the track shapes for the map. Version 3
+// keeps stop times by pattern ([StopTimes]); version 2 caches still load.
+const CACHE_MAGIC: &[u8; 8] = b"ATPFEED3";
+const OLD_CACHE_MAGIC: &[u8; 8] = b"MTPFEED2";
+
+/// [Feed] as version 2 caches saved it: each trip's stop times as a list.
+#[derive(Deserialize)]
+struct FeedV2 {
+    stops: Vec<Stop>,
+    routes: Vec<Route>,
+    trips: Vec<Trip>,
+    stop_times: Vec<Vec<StopTime>>,
+    services: Vec<String>,
+    calendars: Vec<Calendar>,
+    calendar_dates: Vec<CalendarDate>,
+    transfers: Vec<Transfer>,
+    shapes: Vec<Vec<(f64, f64)>>,
+}
+
+impl From<FeedV2> for Feed {
+    fn from(f: FeedV2) -> Feed {
+        Feed {
+            stops: f.stops,
+            routes: f.routes,
+            trips: f.trips,
+            stop_times: StopTimes::from_lists(f.stop_times),
+            services: f.services,
+            calendars: f.calendars,
+            calendar_dates: f.calendar_dates,
+            transfers: f.transfers,
+            shapes: f.shapes,
+            ..Default::default()
+        }
+    }
+}
 
 trait WriteMagic {
     fn write_all_magic(&mut self) -> io::Result<()>;
@@ -876,7 +1035,7 @@ mod tests {
         let ids: Vec<&str> = feed.stops.iter().map(|s| s.id.as_str()).collect();
         assert_eq!(ids, vec!["1", "tram:1", "bus:1"]);
         assert_eq!(feed.routes.iter().map(|r| r.mode).collect::<Vec<_>>(), vec![Mode::Train, Mode::Tram, Mode::Bus]);
-        assert_eq!(feed.stop_times[2][0].stop, 2);
+        assert_eq!(feed.stop_times.get(2)[0].stop, 2);
         assert_eq!(feed.trips[2].service, 2);
         assert_eq!(feed.services, vec!["S", "tram:S", "bus:S"]);
         assert_eq!(feed.mode_counts(), (1, 1, 1, 0));
@@ -891,6 +1050,82 @@ mod tests {
         let plain = Feed::read_zip(Cursor::new(&tram)).unwrap();
         assert_eq!(plain.routes[0].mode, Mode::Tram);
         assert!(Feed::extract_parts_from_stream(Cursor::new(&train), &dir).unwrap().is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn trips_with_the_same_stops_and_gaps_share_a_pattern() {
+        let st = |stop, t| StopTime { stop, arrival: t, departure: t + 30 };
+        let lists = vec![
+            vec![st(0, 100), st(1, 400)],
+            vec![st(0, 1000), st(1, 1300)], // same gaps, later
+            vec![st(0, 2000), st(1, 2400)], // slower
+            vec![],
+            vec![st(2, 50)],
+        ];
+        let mut times = StopTimes::from_lists(lists.clone());
+        assert_eq!(times.len(), 5);
+        assert_eq!(times.patterns(), 4);
+        assert_eq!(times.count(), 7);
+        assert_eq!(times.lists().collect::<Vec<_>>(), lists);
+        assert_eq!(times.iter(1).len(), 2);
+        // A part added after keeps its own stops, moved on, and its own patterns.
+        times.absorb(StopTimes::from_lists(vec![vec![st(0, 10), st(1, 310)]]), 10);
+        assert_eq!(times.get(5), vec![st(10, 10), st(11, 310)]);
+        assert_eq!(times.get(1), lists[1]);
+        times.push(&[st(3, 5)]);
+        assert_eq!(times.get(6), vec![st(3, 5)]);
+    }
+
+    #[test]
+    fn a_cache_from_before_patterns_still_loads_and_is_saved_anew() {
+        #[derive(Serialize)]
+        struct OldFeed<'a> {
+            stops: &'a Vec<Stop>,
+            routes: &'a Vec<Route>,
+            trips: &'a Vec<Trip>,
+            stop_times: Vec<Vec<StopTime>>,
+            services: &'a Vec<String>,
+            calendars: &'a Vec<Calendar>,
+            calendar_dates: &'a Vec<CalendarDate>,
+            transfers: &'a Vec<Transfer>,
+            shapes: &'a Vec<Vec<(f64, f64)>>,
+        }
+        let mut f = Feed::default();
+        f.trips.push(Trip { id: "t1".into(), route: 0, service: 0, headsign: "B".into() });
+        f.trips.push(Trip { id: "t2".into(), route: 0, service: 0, headsign: "B".into() });
+        let lists = vec![
+            vec![StopTime { stop: 0, arrival: 60, departure: 60 }, StopTime { stop: 1, arrival: 360, departure: 360 }],
+            vec![StopTime { stop: 0, arrival: 960, departure: 960 }, StopTime { stop: 1, arrival: 1260, departure: 1260 }],
+        ];
+        let dir = std::env::temp_dir().join(format!("atp-v2-cache-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("feed.cache");
+        {
+            let mut w = BufWriter::new(File::create(&path).unwrap());
+            w.write_all(OLD_CACHE_MAGIC).unwrap();
+            let old = OldFeed {
+                stops: &f.stops,
+                routes: &f.routes,
+                trips: &f.trips,
+                stop_times: lists.clone(),
+                services: &f.services,
+                calendars: &f.calendars,
+                calendar_dates: &f.calendar_dates,
+                transfers: &f.transfers,
+                shapes: &f.shapes,
+            };
+            bincode::serialize_into(&mut w, &old).unwrap();
+        }
+        let back = Feed::load_cache(&path).unwrap();
+        assert_eq!(back.stop_times.lists().collect::<Vec<_>>(), lists);
+        assert_eq!(back.stop_times.patterns(), 1);
+        assert_eq!(back.trips.len(), 2);
+        // Saved again in the new layout, which loads the same.
+        let mut magic = [0u8; 8];
+        File::open(&path).unwrap().read_exact(&mut magic).unwrap();
+        assert_eq!(&magic, CACHE_MAGIC);
+        assert_eq!(Feed::load_cache(&path).unwrap().stop_times, back.stop_times);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
