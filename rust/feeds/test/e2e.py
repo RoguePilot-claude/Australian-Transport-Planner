@@ -3,7 +3,8 @@
 
 Usage: test/e2e.py <base URL> <status URL> [status bearer token]
 The fake agency must run on 127.0.0.1:9790 (FAKE=... to change), with fake keys for
-Melbourne, Sydney and Canberra (as id:secret) and none for Auckland.
+Melbourne and Sydney (and Canberra as id:secret, when it's in the app) and none for Auckland.
+A city or kind that isn't in routes.json is skipped.
 """
 import json, os, sys, time, urllib.error, urllib.request
 
@@ -15,7 +16,7 @@ routes = json.load(open(os.path.join(here, "..", "worker", "src", "routes.json")
 
 
 def route(city, kind, contains=""):
-    return next(r["route"] for r in routes if r["city"] == city and r["kind"] == kind and contains in r["route"])
+    return next((r["route"] for r in routes if r["city"] == city and r["kind"] == kind and contains in r["route"]), None)
 
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -74,19 +75,23 @@ for city in ("brisbane", "adelaide"):
         want(agency_calls(p.split("/", 2)[2])[-1]["keys"], {}, f"{city} {kind} sends no key")
 
 can = route("canberra", "timetable")
-# The home server mirrors at start; give it a moment.
-for _ in range(10):
-    if get(can) == 200:
-        break
-    time.sleep(1)
-want(get(can), 200, "canberra keyed timetable")
-want(get(can, headers={"Range": "bytes=0-9"}), 206, "canberra timetable, a range")
-want(agency_calls(can.split("/", 2)[2])[-1]["keys"], {"authorization": "Basic <id:secret>"}, "canberra signs in with Basic id:secret")
+if can:
+    # The self-host server mirrors at start; give it a moment.
+    for _ in range(10):
+        if get(can) == 200:
+            break
+        time.sleep(1)
+    want(get(can), 200, "canberra keyed timetable")
+    want(get(can, headers={"Range": "bytes=0-9"}), 206, "canberra timetable, a range")
+    want(agency_calls(can.split("/", 2)[2])[-1]["keys"], {"authorization": "Basic <id:secret>"}, "canberra signs in with Basic id:secret")
+else:
+    print("skip canberra (not in the app)")
 want(get(route("sydney", "timetable", "sydneytrains"), headers={"Range": "bytes=0-9"}), 206, "sydney keyed timetable, a range")
 want(get(route("sydney", "timetable", "buses")), 200, "sydney keyed timetable, whole")
 
 for city in ("melbourne", "auckland", "brisbane", "adelaide", "perth", "hobart"):
-    want(get(route(city, "timetable")), 302, f"{city} open timetable redirected")
+    if route(city, "timetable"):
+        want(get(route(city, "timetable")), 302, f"{city} open timetable redirected")
 
 want(get("/sydney/evil.example.com/steal"), 404, "unknown path")
 want(get(vic, method="POST"), 405, "POST refused")
