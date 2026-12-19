@@ -143,6 +143,12 @@ export struct HomeTrain {
 // used to them; no names, logos or artwork of theirs). Every colour the screens use comes
 // from here, so the looks stay alike in how they're laid out.
 // The home-screen widgets take their colours from the same ones (core/src/look.rs).
+// Text size: the phone's font size setting (Settings > Display > Font size), so the app's
+// writing grows with it. 1 is the normal size; the app caps it at 1.4 so screens still fit.
+export global Type {
+    in-out property <float> scale: 1.0;
+}
+
 export global Look {
     in-out property <int> id;
     out property <bool> legacy: id == 6;
@@ -236,8 +242,8 @@ export global Look {
         : id == 7 ? #ffffff : id == 8 ? #f08a32 : id == 9 ? #ffffff : id == 10 ? #ffffff : id == 11 ? #ffffff
         : Palette.foreground;
     out property <brush> header-sub: id == 0 ? #9fb3d9 : id == 1 ? #8a8a8a : id == 3 ? #a5b4fc
-        : id == 7 ? #e2d2ff : id == 8 ? #b8a58a : id == 9 ? #8fc3ea : id == 10 ? #cbedfd : id == 11 ? #ffb066
-        : Palette.foreground.with-alpha(0.6);
+        : id == 7 ? #f7f2ff : id == 8 ? #b8a58a : id == 9 ? #8fc3ea : id == 10 ? #cbedfd : id == 11 ? #ffb066
+        : Palette.foreground.with-alpha(0.72);
     // The tabs at the bottom.
     out property <brush> nav-bg: id == 0 ? #ffffff : id == 1 ? #0a0a0a : id == 3 ? #1b1f3a.with-alpha(0.94)
         : id == 7 ? #ffffff : id == 8 ? #161110 : id == 9 ? #ffffff : id == 10 ? #ffffff : qn ? #121010 : id == 11 ? #ffffff
@@ -258,17 +264,18 @@ export global Look {
 }
 
 // Colours that read well in both the light and the dark theme.
-global Tone {
+export global Tone {
     out property <bool> dark: Palette.color-scheme == ColorScheme.dark;
-    out property <color> train: dark ? #64b5f6 : #0072ce;
-    out property <color> bus: dark ? #ffb74d : #e65100;
-    out property <color> bus-fill: dark ? #ffb74d.with-alpha(0.16) : #e65100.with-alpha(0.10);
-    out property <color> good: dark ? #81c784 : #2e7d32;
-    out property <color> tram: dark ? #aed581 : #558b2f;
-    out property <color> ferry: dark ? #4dd0c8 : #00897b;
-    out property <color> late: dark ? #ffb74d : #e65100;
-    out property <color> warn: dark ? #ffb74d : #b45309;
-    out property <color> bad: dark ? #ef9a9a : #c62828;
+    out property <color> train: dark ? #7cc4f8 : #0062b1;
+    // The light colours are dark enough for small writing on a light page (WCAG AA).
+    out property <color> bus: dark ? #ffb74d : #a8380a;
+    out property <color> bus-fill: dark ? #ffb74d.with-alpha(0.16) : #a8380a.with-alpha(0.10);
+    out property <color> good: dark ? #81c784 : #24692a;
+    out property <color> tram: dark ? #aed581 : #3d6b1f;
+    out property <color> ferry: dark ? #4dd0c8 : #00796b;
+    out property <color> late: dark ? #ffb74d : #a8380a;
+    out property <color> warn: dark ? #ffb74d : #934207;
+    out property <color> bad: dark ? #ef9a9a : #b01e1e;
     public pure function level(l: int) -> color {
         if l == 3 { return bad; }
         if l == 2 { return late; }
@@ -300,13 +307,15 @@ component Btn inherits HorizontalLayout {
         border-color: root.primary ? Look.accent : Look.border;
         t := Text {
             text: Look.caps ? root.text.to-uppercase() : root.text;
-            font-size: 14px;
+            font-size: 14px * Type.scale;
             font-weight: 600;
             horizontal-alignment: center;
             vertical-alignment: center;
             color: !root.enabled ? Look.ink.with-alpha(0.35) : root.primary ? Look.accent-ink : Look.ink;
         }
         ta := TouchArea {
+            accessible-role: button;
+            accessible-label: root.text;
             enabled: root.enabled;
             clicked => { root.clicked(); }
         }
@@ -319,11 +328,11 @@ component SettingsGroup inherits VerticalLayout {
     in property <string> text;
     // Room above it, so each group reads as its own.
     padding-top: 10px;
-    Text { text: root.text; font-size: 18px; font-weight: 600; color: Look.ink; wrap: word-wrap; }
+    Text { text: root.text; font-size: 18px * Type.scale; font-weight: 600; color: Look.ink; wrap: word-wrap; }
 }
 
 component SectionTitle inherits Text {
-    font-size: Look.legacy ? 14px : 12px;
+    font-size: (Look.legacy ? 14px : 12px) * Type.scale;
     font-weight: Look.legacy ? 600 : 700;
     letter-spacing: Look.legacy ? 0px : 1.2px;
     color: Look.legacy ? Look.ink : Look.accent;
@@ -358,9 +367,9 @@ component Pill inherits Rectangle {
     background: root.tone.with-alpha(0.15);
     border-width: 1px;
     border-color: root.tone;
-    height: 20px;
+    height: 20px * Type.scale;
     width: t.preferred-width + 10px;
-    t := Text { text: root.text; font-size: 11px; font-weight: 600; color: root.tone; vertical-alignment: center; }
+    t := Text { text: root.text; font-size: 11px * Type.scale; font-weight: 600; color: root.tone; vertical-alignment: center; }
 }
 
 // One line on the map: SVG path data in map pixels, its colour and width.
@@ -438,11 +447,13 @@ component TabButton inherits Rectangle {
     in property <string> text;
     in property <bool> active;
     callback clicked();
+    accessible-role: tab;
+    accessible-label: root.text + (root.active ? ", open" : "");
     min-height: 56px;
     horizontal-stretch: 1;
     Text {
         text: root.text;
-        font-size: 15px;
+        font-size: 15px * Type.scale;
         font-weight: root.active ? 600 : 400;
         color: root.active ? Look.accent : Look.ink.with-alpha(0.75);
     }
@@ -461,6 +472,8 @@ component NavButton inherits Rectangle {
     in property <string> icon;
     in property <bool> active;
     callback clicked();
+    accessible-role: tab;
+    accessible-label: root.text + (root.active ? ", open" : "");
     horizontal-stretch: 1;
     // The Departure Board marks the open tab with a solid block.
     if Look.block-tab && root.active: Rectangle {
@@ -496,7 +509,7 @@ component NavButton inherits Rectangle {
         Text {
             text: Look.caps ? root.text.to-uppercase() : root.text;
             horizontal-alignment: center;
-            font-size: 11px;
+            font-size: 11px * Type.scale;
             font-weight: root.active ? 700 : 500;
             color: root.active ? (Look.block-tab ? Look.nav-active-ink : Look.legacy || Look.system ? Look.accent : Look.nav-active-ink) : Look.nav-ink;
         }
@@ -509,7 +522,9 @@ component Chip inherits Rectangle {
     in property <string> text;
     in property <bool> active;
     callback clicked();
-    height: 34px;
+    accessible-role: button;
+    accessible-label: root.text + (root.active ? ", chosen" : "");
+    height: 34px * Type.scale;
     min-width: 56px;
     border-radius: 17px;
     background: root.active ? Look.accent : Look.surface;
@@ -520,7 +535,7 @@ component Chip inherits Rectangle {
             text: root.text;
             vertical-alignment: center;
             horizontal-alignment: center;
-            font-size: 13px;
+            font-size: 13px * Type.scale;
             font-weight: 600;
             color: root.active ? Look.accent-ink : Look.ink;
         }
@@ -542,12 +557,12 @@ component BrokenTrip inherits Rectangle {
     VerticalLayout {
         padding: 14px;
         spacing: 6px;
-        Text { text: "⚠ This trip needs a new plan"; wrap: word-wrap; font-size: 18px; font-weight: 700; color: Tone.bad; }
-        Text { text: root.what; wrap: word-wrap; font-size: 14px; font-weight: 600; color: Look.ink; }
+        Text { text: "⚠ This trip needs a new plan"; wrap: word-wrap; font-size: 18px * Type.scale; font-weight: 700; color: Tone.bad; }
+        Text { text: root.what; wrap: word-wrap; font-size: 14px * Type.scale; font-weight: 600; color: Look.ink; }
         Text {
             text: root.fix != "" ? root.fix : "Looking for another way…";
             wrap: word-wrap;
-            font-size: 14px;
+            font-size: 14px * Type.scale;
             color: Look.ink;
         }
         HorizontalLayout {
@@ -595,17 +610,17 @@ component LineStatus inherits Card {
         padding: 12px;
         spacing: 8px;
         SectionTitle { text: "Line status"; }
-        if root.note != "": Text { text: root.note; wrap: word-wrap; font-size: 13px; color: Look.ink.with-alpha(0.75); }
+        if root.note != "": Text { text: root.note; wrap: word-wrap; font-size: 13px * Type.scale; color: Look.ink.with-alpha(0.75); }
         for l in root.lines: VerticalLayout {
             spacing: 2px;
             HorizontalLayout {
                 spacing: 8px;
                 Rectangle {
                     width: max(64px, n.preferred-width + 12px);
-                    height: 22px;
+                    height: 22px * Type.scale;
                     border-radius: Look.pill-radius;
                     background: l.tone;
-                    n := Text { text: l.name; font-size: 12px; font-weight: 700; color: l.ink; }
+                    n := Text { text: l.name; font-size: 12px * Type.scale; font-weight: 700; color: l.ink; }
                 }
                 VerticalLayout {
                     alignment: center;
@@ -616,11 +631,11 @@ component LineStatus inherits Card {
                     text: l.summary;
                     wrap: word-wrap;
                     vertical-alignment: center;
-                    font-size: 13px;
+                    font-size: 13px * Type.scale;
                     color: l.level >= 2 ? Tone.level(l.level) : Look.ink.with-alpha(0.8);
                 }
             }
-            for a in l.alerts: Text { text: "• " + a; wrap: word-wrap; font-size: 12px; color: Look.ink.with-alpha(0.8); }
+            for a in l.alerts: Text { text: "• " + a; wrap: word-wrap; font-size: 12px * Type.scale; color: Look.ink.with-alpha(0.8); }
         }
     }
 }
@@ -629,7 +644,7 @@ component LineStatus inherits Card {
 // A leg's line as a small coloured label: "Cranbourne", "Tram 19", or "Walk 4" in grey.
 component LinePill inherits Rectangle {
     in property <LegRow> leg;
-    height: 22px;
+    height: 22px * Type.scale;
     min-width: 30px;
     max-width: t.preferred-width + 16px;
     preferred-width: t.preferred-width + 16px;
@@ -640,7 +655,7 @@ component LinePill inherits Rectangle {
         x: 8px;
         width: parent.width - 16px;
         text: root.leg.kind == "walk" ? "Walk " + root.leg.mins : Look.caps ? root.leg.line.to-uppercase() : root.leg.line;
-        font-size: 12px;
+        font-size: 12px * Type.scale;
         font-weight: 700;
         vertical-alignment: center;
         overflow: elide;
@@ -659,41 +674,41 @@ component Nearby inherits Card {
         padding: 12px;
         spacing: 8px;
         SectionTitle { text: "Leaving near you"; }
-        if root.note != "": Text { text: root.note; wrap: word-wrap; font-size: 13px; color: Look.ink.with-alpha(0.75); }
+        if root.note != "": Text { text: root.note; wrap: word-wrap; font-size: 13px * Type.scale; color: Look.ink.with-alpha(0.75); }
         if root.can-ask: HorizontalLayout { alignment: start; Btn { text: "Show what's leaving near me"; clicked => { root.ask(); } } }
         for st in root.stops: VerticalLayout {
             spacing: 4px;
             HorizontalLayout {
                 spacing: 6px;
-                Text { text: st.name; horizontal-stretch: 1; wrap: word-wrap; font-size: 14px; font-weight: 700; color: Look.ink; }
-                Text { text: st.away; font-size: 12px; color: Look.ink.with-alpha(0.6); vertical-alignment: center; }
+                Text { text: st.name; horizontal-stretch: 1; wrap: word-wrap; font-size: 14px * Type.scale; font-weight: 700; color: Look.ink; }
+                Text { text: st.away; font-size: 12px * Type.scale; color: Look.ink.with-alpha(0.75); vertical-alignment: center; }
             }
             for d in st.deps: HorizontalLayout {
                 spacing: 8px;
                 accessible-role: text;
                 accessible-label: d.line + " to " + d.headsign + ", " + d.mins + (d.live != "" ? ", " + d.live : "");
-                Text { text: d.mins; width: 52px; font-size: 15px; font-weight: 800; vertical-alignment: center; color: d.level == 3 ? Tone.bad : Look.ink; }
+                Text { text: d.mins; width: 52px; font-size: 15px * Type.scale; font-weight: 800; vertical-alignment: center; color: d.level == 3 ? Tone.bad : Look.ink; }
                 VerticalLayout {
                     alignment: center;
                     Rectangle {
                         width: max(44px, ln.preferred-width + 12px);
-                        height: 22px;
+                        height: 22px * Type.scale;
                         border-radius: Look.pill-radius;
                         background: d.tone;
-                        ln := Text { text: d.line; font-size: 12px; font-weight: 700; color: d.ink; }
+                        ln := Text { text: d.line; font-size: 12px * Type.scale; font-weight: 700; color: d.ink; }
                     }
                 }
                 VerticalLayout {
                     horizontal-stretch: 1;
                     alignment: center;
-                    Text { text: d.headsign; wrap: word-wrap; font-size: 13px; color: Look.ink; }
+                    Text { text: d.headsign; wrap: word-wrap; font-size: 13px * Type.scale; color: Look.ink; }
                     Text {
                         text: d.time + (d.platform != "" ? " · Plat " + d.platform : "");
-                        font-size: 11px;
-                        color: Look.ink.with-alpha(0.6);
+                        font-size: 11px * Type.scale;
+                        color: Look.ink.with-alpha(0.75);
                     }
                 }
-                if d.live != "": Text { text: d.live; vertical-alignment: center; font-size: 12px; font-weight: 700; color: d.level <= 1 ? Tone.good : Tone.level(d.level); }
+                if d.live != "": Text { text: d.live; vertical-alignment: center; font-size: 12px * Type.scale; font-weight: 700; color: d.level <= 1 ? Tone.good : Tone.level(d.level); }
             }
         }
     }
@@ -712,7 +727,7 @@ component JourneyRow inherits VerticalLayout {
         spacing: 8px;
         Text {
             text: root.r.has-journey && root.r.legs.length > 0 ? root.r.legs[0].depart : "No trip";
-            font-size: root.r.first ? 26px : 19px;
+            font-size: (root.r.first ? 26px : 19px) * Type.scale;
             font-weight: 800;
             vertical-alignment: center;
             color: Look.ink;
@@ -721,23 +736,23 @@ component JourneyRow inherits VerticalLayout {
         // as Translink prints them ("+0" on time, red when early or late).
         if Look.queensland && root.r.offset != "": Text {
             text: root.r.offset;
-            font-size: 15px;
+            font-size: 15px * Type.scale;
             font-weight: 700;
             vertical-alignment: center;
-            color: root.r.offset == "+0" ? Look.ink.with-alpha(0.65) : Tone.bad;
+            color: root.r.offset == "+0" ? Look.ink.with-alpha(0.75) : Tone.bad;
         }
         // How soon it leaves: on the first train, and on every one in Sydney style, as Opal
         // Travel counts down each departure.
         if (root.r.first || Look.sydney) && root.r.depart-mins >= 0: VerticalLayout {
             alignment: center;
             Rectangle {
-                height: 22px;
+                height: 22px * Type.scale;
                 width: soon.preferred-width + 14px;
                 border-radius: Look.pill-radius;
                 background: Tone.good.with-alpha(0.16);
                 soon := Text {
                     text: root.r.depart-mins == 0 ? (Look.caps ? "NOW" : "now") : (Look.caps ? "IN " + root.r.depart-mins + " MIN" : "in " + root.r.depart-mins + " min");
-                    font-size: 12px;
+                    font-size: 12px * Type.scale;
                     font-weight: 700;
                     vertical-alignment: center;
                     color: Tone.good;
@@ -750,15 +765,15 @@ component JourneyRow inherits VerticalLayout {
             Text {
                 text: (Look.caps ? "ARR " : "Arrive ") + root.r.arrive;
                 horizontal-alignment: right;
-                font-size: 15px;
+                font-size: 15px * Type.scale;
                 font-weight: 700;
                 color: Look.ink;
             }
             Text {
                 text: root.r.minutes + " min · " + (root.r.changes == "0" || root.r.changes == "" ? "direct" : root.r.changes + (root.r.changes == "1" ? " change" : " changes"));
                 horizontal-alignment: right;
-                font-size: 12px;
-                color: Look.ink.with-alpha(0.65);
+                font-size: 12px * Type.scale;
+                color: Look.ink.with-alpha(0.75);
             }
         }
     }
@@ -767,7 +782,7 @@ component JourneyRow inherits VerticalLayout {
         for l[j] in root.r.legs: HorizontalLayout {
             horizontal-stretch: 0;
             spacing: 4px;
-            if j > 0: Text { text: "›"; vertical-alignment: center; font-size: 14px; color: Look.ink.with-alpha(0.4); }
+            if j > 0: Text { text: "›"; vertical-alignment: center; font-size: 14px * Type.scale; color: Look.ink.with-alpha(0.4); }
             LinePill { leg: l; }
         }
         Rectangle { horizontal-stretch: 1; }
@@ -790,14 +805,14 @@ component JourneyRow inherits VerticalLayout {
             text: Look.caps ? self.status.to-uppercase() : self.status;
             wrap: word-wrap;
             vertical-alignment: center;
-            font-size: 12px;
+            font-size: 12px * Type.scale;
             color: root.r.live-level >= 2 ? Tone.level(root.r.live-level) : Look.ink.with-alpha(0.75);
         }
         if root.r.fastest && root.r.others > 0: VerticalLayout { alignment: center; Pill { text: "Fastest"; tone: Tone.good; } }
         if root.r.pinned: VerticalLayout { alignment: center; Pill { text: "PINNED"; tone: Look.accent; } }
-        Text { text: root.open ? "˄" : "˅"; vertical-alignment: center; font-size: 14px; color: Look.ink.with-alpha(0.5); }
+        Text { text: root.open ? "˄" : "˅"; vertical-alignment: center; font-size: 14px * Type.scale; color: Look.ink.with-alpha(0.5); }
     }
-    if root.r.bus-note != "": Text { text: "Replacement bus"; font-size: 11px; font-weight: 600; color: Tone.bus; }
+    if root.r.bus-note != "": Text { text: "Replacement bus"; font-size: 11px * Type.scale; font-weight: 600; color: Tone.bus; }
 }
 
 // The big card for the next train in the plan, in the Departure Board, Aurora, Purple Train
@@ -848,8 +863,8 @@ component NextTrain inherits Rectangle {
                 }
                 VerticalLayout {
                     alignment: center;
-                    Text { text: root.r.depart-mins == 0 ? "now" : root.r.depart-mins; horizontal-alignment: center; font-size: 30px; font-weight: 800; color: Look.ink; }
-                    if root.r.depart-mins > 0: Text { text: "min"; horizontal-alignment: center; font-size: 12px; color: Look.ink.with-alpha(0.7); }
+                    Text { text: root.r.depart-mins == 0 ? "now" : root.r.depart-mins; horizontal-alignment: center; font-size: 30px * Type.scale; font-weight: 800; color: Look.ink; }
+                    if root.r.depart-mins > 0: Text { text: "min"; horizontal-alignment: center; font-size: 12px * Type.scale; color: Look.ink.with-alpha(0.7); }
                 }
             }
         }
@@ -859,14 +874,14 @@ component NextTrain inherits Rectangle {
             spacing: 4px;
             Text {
                 text: Look.board || Look.rusty ? "NEXT TRAIN" : "Next train";
-                font-size: 12px;
+                font-size: 12px * Type.scale;
                 font-weight: 700;
                 letter-spacing: 1.5px;
                 color: Look.board ? #ffb300 : Look.rusty ? #f08a32 : Look.purple ? #7c3aed : #a5b4fc;
             }
             if Look.board || Look.rusty: Text {
                 text: root.r.depart-mins == 0 ? "NOW" : root.r.depart-mins + " MIN";
-                font-size: 46px;
+                font-size: 46px * Type.scale;
                 font-weight: Look.rusty ? 900 : 700;
                 color: Look.board ? #ffb300 : #f08a32;
             }
@@ -874,7 +889,7 @@ component NextTrain inherits Rectangle {
                 text: (Look.caps ? "DEP " : "Leaves ") + (root.r.legs.length > 0 ? root.r.legs[0].depart : "") + (Look.caps ? "  ARR " : " · arrives ") + root.r.arrive;
                 // Wraps rather than widening the page on a narrow phone.
                 wrap: word-wrap;
-                font-size: Look.board ? 15px : 19px;
+                font-size: (Look.board ? 15px : 19px) * Type.scale;
                 font-weight: 700;
                 color: Look.ink;
             }
@@ -883,7 +898,7 @@ component NextTrain inherits Rectangle {
                     + (root.r.platform != "" ? " · Plat " + root.r.platform : "")
                     + " · " + root.r.minutes + " min";
                 text: Look.caps ? self.what.to-uppercase() : self.what;
-                font-size: 13px;
+                font-size: 13px * Type.scale;
                 overflow: elide;
                 color: Look.ink.with-alpha(0.75);
             }
@@ -922,6 +937,8 @@ component ModeToggle inherits Rectangle {
     in property <color> tone;
     in property <bool> on;
     callback clicked();
+    accessible-role: button;
+    accessible-label: root.text + (root.on ? " shown on the map" : " hidden on the map");
     height: 30px;
     border-radius: 15px;
     background: root.on ? root.tone : (ta.pressed ? #eeeeee : #ffffffee);
@@ -929,7 +946,7 @@ component ModeToggle inherits Rectangle {
     border-color: root.tone;
     Text {
         text: root.text;
-        font-size: 12px;
+        font-size: 12px * Type.scale;
         font-weight: 600;
         horizontal-alignment: center;
         vertical-alignment: center;
@@ -982,7 +999,7 @@ component IconChoice inherits Rectangle {
                     }
                     Text {
                         text: name;
-                        font-size: 12px;
+                        font-size: 12px * Type.scale;
                         font-weight: i == root.index ? 700 : 400;
                         horizontal-alignment: center;
                         wrap: word-wrap;
@@ -1001,9 +1018,9 @@ component IconChoice inherits Rectangle {
         }
         Text {
             text: "The app closes while your phone swaps the icon. Open it again from the new one.";
-            font-size: 12px;
+            font-size: 12px * Type.scale;
             wrap: word-wrap;
-            color: Look.ink.with-alpha(0.65);
+            color: Look.ink.with-alpha(0.75);
         }
     }
 }
@@ -1327,7 +1344,7 @@ component JourneyMap inherits Rectangle {
         scale := Text {
             x: 4px;
             text: root.scale-text;
-            font-size: 11px;
+            font-size: 11px * Type.scale;
             vertical-alignment: center;
             height: parent.height;
             color: root.credit != "" ? #202124 : Look.ink.with-alpha(0.7);
@@ -1343,7 +1360,7 @@ component JourneyMap inherits Rectangle {
         credit := Text {
             x: 4px;
             text: root.credit;
-            font-size: 10px;
+            font-size: 10px * Type.scale;
             vertical-alignment: center;
             height: parent.height;
             color: #202124;
@@ -1363,7 +1380,7 @@ component Legend inherits VerticalLayout {
             border-radius: 3px;
             background: l.color;
         }
-        Text { text: l.text; font-size: 12px; color: Look.ink; vertical-alignment: center; }
+        Text { text: l.text; font-size: 12px * Type.scale; color: Look.ink; vertical-alignment: center; }
     }
 }
 
@@ -1414,7 +1431,7 @@ component TimeRow inherits HorizontalLayout {
     Text {
         width: 40px;
         text: root.time;
-        font-size: root.small ? 12px : 13px;
+        font-size: (root.small ? 12px : 13px) * Type.scale;
         font-weight: root.small ? 400 : 600;
         color: Look.ink.with-alpha(root.dim ? 0.4 : 0.9);
         vertical-alignment: top;
@@ -1440,7 +1457,7 @@ component LegBlock inherits VerticalLayout {
             horizontal-stretch: 1;
             text: leg.what;
             wrap: word-wrap;
-            font-size: 12px;
+            font-size: 12px * Type.scale;
             color: Look.ink.with-alpha(0.75);
             vertical-alignment: center;
         }
@@ -1461,7 +1478,7 @@ component LegBlock inherits VerticalLayout {
                     horizontal-stretch: 1;
                     text: leg.from;
                     wrap: word-wrap;
-                    font-size: 14px;
+                    font-size: 14px * Type.scale;
                     font-weight: 600;
                     color: Look.ink.with-alpha(leg.depart-past ? 0.5 : 1.0);
                 }
@@ -1469,9 +1486,9 @@ component LegBlock inherits VerticalLayout {
                     alignment: start;
                     Text {
                         text: leg.offset;
-                        font-size: 13px;
+                        font-size: 13px * Type.scale;
                         font-weight: 700;
-                        color: leg.offset == "+0" ? Look.ink.with-alpha(0.65) : Tone.bad;
+                        color: leg.offset == "+0" ? Look.ink.with-alpha(0.75) : Tone.bad;
                     }
                 }
                 if leg.platform != "": VerticalLayout {
@@ -1495,11 +1512,11 @@ component LegBlock inherits VerticalLayout {
                 Text {
                     text: leg.what;
                     wrap: word-wrap;
-                    font-size: 12px;
+                    font-size: 12px * Type.scale;
                     color: leg.kind == "bus" ? Tone.bus : Look.ink.with-alpha(0.8);
                 }
-                if leg.note != "": Text { text: leg.note; wrap: word-wrap; font-size: 12px; color: Look.accent; }
-                if leg.live != "": Text { text: leg.live; wrap: word-wrap; font-size: 12px; font-weight: 600; color: Tone.level(leg.live-level); }
+                if leg.note != "": Text { text: leg.note; wrap: word-wrap; font-size: 12px * Type.scale; color: Look.accent; }
+                if leg.live != "": Text { text: leg.live; wrap: word-wrap; font-size: 12px * Type.scale; font-weight: 600; color: Tone.level(leg.live-level); }
                 // How full it is: a box for each carriage, front first, as Sydney's apps
                 // draw them, or the whole train in words.
                 if leg.cars.length > 0: HorizontalLayout {
@@ -1512,9 +1529,9 @@ component LegBlock inherits VerticalLayout {
                         background: c <= 1 ? Tone.good : c == 2 ? Tone.good.with-alpha(0.55) : c == 3 ? Tone.late : c <= 6 ? Tone.bad : Look.ink.with-alpha(0.2);
                     }
                 }
-                if leg.crowd != "": Text { text: leg.crowd; wrap: word-wrap; font-size: 12px; color: Look.ink.with-alpha(0.75); }
+                if leg.crowd != "": Text { text: leg.crowd; wrap: word-wrap; font-size: 12px * Type.scale; color: Look.ink.with-alpha(0.75); }
                 // The backup for a change, in one short line: "Next train 15 min later · arrives 09:25".
-                if leg.backup != "": Text { text: Look.caps ? leg.backup.to-uppercase() : leg.backup; font-size: 11px; color: Look.ink.with-alpha(0.6); overflow: elide; }
+                if leg.backup != "": Text { text: Look.caps ? leg.backup.to-uppercase() : leg.backup; font-size: 11px * Type.scale; color: Look.ink.with-alpha(0.75); overflow: elide; }
                 // Tap to show or hide the stops on the way.
                 Rectangle {
                     height: 26px;
@@ -1523,13 +1540,15 @@ component LegBlock inherits VerticalLayout {
                         Text {
                             text: leg.stops.length == 0 ? "Non-stop · " + leg.minutes
                                 : (leg.stops.length == 1 ? "1 stop · " : leg.stops.length + " stops · ") + leg.minutes + (leg.open ? "  ˄" : "  ˅");
-                            font-size: 12px;
+                            font-size: 12px * Type.scale;
                             font-weight: 600;
                             vertical-alignment: center;
-                            color: leg.stops.length == 0 ? Look.ink.with-alpha(0.6) : Look.accent;
+                            color: leg.stops.length == 0 ? Look.ink.with-alpha(0.75) : Look.accent;
                         }
                     }
                     TouchArea {
+                        accessible-role: button;
+                        accessible-label: leg.open ? "Hide the stops on the way" : "Show the stops on the way";
                         enabled: leg.stops.length > 0;
                         clicked => { root.toggled(); }
                     }
@@ -1547,7 +1566,7 @@ component LegBlock inherits VerticalLayout {
                 horizontal-stretch: 1;
                 text: st.name;
                 overflow: elide;
-                font-size: 12px;
+                font-size: 12px * Type.scale;
                 color: Look.ink.with-alpha(st.past ? 0.4 : 0.85);
             }
         }
@@ -1565,7 +1584,7 @@ component LegBlock inherits VerticalLayout {
                     horizontal-stretch: 1;
                     text: leg.to;
                     wrap: word-wrap;
-                    font-size: 14px;
+                    font-size: 14px * Type.scale;
                     font-weight: 600;
                     color: Look.ink.with-alpha(leg.arrive-past ? 0.5 : 1.0);
                 }
@@ -1607,14 +1626,14 @@ component Problems inherits Rectangle {
                 wrap: word-wrap;
                 vertical-alignment: center;
                 horizontal-stretch: 1;
-                font-size: 13px;
+                font-size: 13px * Type.scale;
                 font-weight: 600;
                 color: Tone.level(root.trip.live-level == 0 ? 2 : root.trip.live-level);
             }
             if root.trip.alerts.length > 0: Text {
                 text: root.open ? "Hide" : "Details ›";
                 vertical-alignment: center;
-                font-size: 13px;
+                font-size: 13px * Type.scale;
                 color: Look.accent;
             }
         }
@@ -1622,12 +1641,14 @@ component Problems inherits Rectangle {
             spacing: 6px;
             for a in root.trip.alerts: VerticalLayout {
                 spacing: 2px;
-                Text { text: "⚠ " + a.header; wrap: word-wrap; font-size: 13px; font-weight: 600; color: Tone.late; }
-                if a.description != "": Text { text: a.description; wrap: word-wrap; font-size: 12px; color: Look.ink.with-alpha(0.85); }
+                Text { text: "⚠ " + a.header; wrap: word-wrap; font-size: 13px * Type.scale; font-weight: 600; color: Tone.late; }
+                if a.description != "": Text { text: a.description; wrap: word-wrap; font-size: 12px * Type.scale; color: Look.ink.with-alpha(0.85); }
             }
         }
     }
     TouchArea {
+        accessible-role: button;
+        accessible-label: "Show the alerts";
         enabled: root.trip.alerts.length > 0;
         clicked => { root.open = !root.open; }
     }
@@ -1644,7 +1665,7 @@ component BusNote inherits Rectangle {
         padding: 8px;
         spacing: 8px;
         Pill { text: "BUS"; tone: Tone.bus; }
-        Text { text: root.text + ". Buses take longer and stop outside the station."; wrap: word-wrap; font-size: 13px; color: Tone.bus; horizontal-stretch: 1; }
+        Text { text: root.text + ". Buses take longer and stop outside the station."; wrap: word-wrap; font-size: 13px * Type.scale; color: Tone.bus; horizontal-stretch: 1; }
     }
 }
 
@@ -1667,7 +1688,7 @@ component StationField inherits VerticalLayout {
     // Lets go of the keyboard (and its text handles) once planning starts.
     public function unfocus() { field.clear-focus(); }
     spacing: 4px;
-    Text { text: label; font-size: 13px; color: Look.ink.with-alpha(0.7); }
+    Text { text: label; font-size: 13px * Type.scale; color: Look.ink.with-alpha(0.7); }
     HorizontalLayout {
         spacing: 6px;
         field := LineEdit {
@@ -1714,10 +1735,10 @@ component AppUpdateNotice inherits Rectangle {
     VerticalLayout {
         padding: 12px;
         spacing: 8px;
-        Text { text: root.text; wrap: word-wrap; font-size: 13px; color: Look.ink; }
+        Text { text: root.text; wrap: word-wrap; font-size: 13px * Type.scale; color: Look.ink; }
         if root.busy != "": VerticalLayout {
             spacing: 4px;
-            Text { text: root.busy; font-size: 12px; wrap: word-wrap; color: Look.ink; }
+            Text { text: root.busy; font-size: 12px * Type.scale; wrap: word-wrap; color: Look.ink; }
             ProgressIndicator { progress: root.progress; indeterminate: root.progress < 0; height: 6px; }
         }
         if root.busy == "": HorizontalLayout {
@@ -1728,7 +1749,7 @@ component AppUpdateNotice inherits Rectangle {
         }
         Text {
             text: root.note != "" ? root.note : "It downloads here, then Android asks you to confirm the install (the first time, it asks to allow installs from ATP).";
-            font-size: 12px;
+            font-size: 12px * Type.scale;
             wrap: word-wrap;
             color: root.note != "" ? Tone.warn : Look.ink.with-alpha(0.7);
         }
@@ -2030,7 +2051,7 @@ export component AppWindow inherits Window {
     // 3 live updates on or off.
     callback setting-choose(int, int);
 
-    property <length> tabs-height: 56px;
+    property <length> tabs-height: 56px * Type.scale;
     // The look picked in Settings (see Look), and the layout it uses: 0 tabs on top (the Old
     // look), 1 tabs at the bottom, 2 the map first with the rest under it, 3 one home screen.
     in-out property <int> look <=> Look.id;
@@ -2052,7 +2073,7 @@ export component AppWindow inherits Window {
         }
     }
     // Layout 1's band at the top with the app's name and the tab's title (not over the map).
-    property <length> band-height: root.layout == 1 && root.tab != 1 ? 88px : 0px;
+    property <length> band-height: root.layout == 1 && root.tab != 1 ? 88px * Type.scale : 0px;
     // Layout 3's home screen: the next trains for the first saved trip, and what the pinned
     // trip is doing now ("Leaves in 12 min").
     in property <string> home-title;
@@ -2063,11 +2084,11 @@ export component AppWindow inherits Window {
     in property <string> pin-fix;
     callback pin-fix-plan(bool);
     property <length> bottom-inset: root.safe-area-insets.bottom;
-    property <length> nav-height: root.layout == 1 ? (Look.float-nav ? 78px : 66px) + root.bottom-inset : 0px;
+    property <length> nav-height: root.layout == 1 ? (Look.float-nav ? 78px : 66px) * Type.scale + root.bottom-inset : 0px;
     // Layout 2: how tall the map is above the rest (dragged with the handle), the whole
     // screen while the Map chip is on.
     in-out property <length> split: root.height * 0.42;
-    property <length> chips-height: 54px;
+    property <length> chips-height: 54px * Type.scale;
     property <length> map-height: root.tab == 1 ? root.height - root.top-inset - root.chips-height - root.bottom-inset : root.split;
     property <length> head-height: root.layout == 0 ? root.tabs-height : root.layout == 2 ? root.map-height + root.chips-height : root.layout == 3 ? 52px : root.band-height;
     property <length> content-top: root.top-inset + root.head-height;
@@ -2169,7 +2190,7 @@ export component AppWindow inherits Window {
                 spacing: 2px;
                 Text {
                     text: "ATP";
-                    font-size: 11px;
+                    font-size: 11px * Type.scale;
                     font-weight: 700;
                     letter-spacing: Look.aurora ? 0.4px : 1.6px;
                     color: Look.header-sub;
@@ -2177,7 +2198,7 @@ export component AppWindow inherits Window {
                 Text {
                     property <string> title: Look.tab-title(root.tab);
                     text: Look.caps ? self.title.to-uppercase() : self.title;
-                    font-size: 28px;
+                    font-size: 28px * Type.scale;
                     font-weight: 800;
                     vertical-alignment: bottom;
                     color: Look.header-ink;
@@ -2234,7 +2255,7 @@ export component AppWindow inherits Window {
             }
             HorizontalLayout {
                 y: 14px;
-                height: 34px;
+                height: 34px * Type.scale;
                 padding-left: 12px;
                 padding-right: 12px;
                 spacing: 6px;
@@ -2257,7 +2278,7 @@ export component AppWindow inherits Window {
                 horizontal-stretch: 1;
                 vertical-alignment: center;
                 text: root.tab == 5 ? "Trains" : root.tab == 0 ? "Plan a trip" : root.tab == 1 ? "Map" : root.tab == 2 ? "Saved trips" : root.tab == 3 ? "Settings" : "Your trip";
-                font-size: root.tab == 5 ? 22px : 17px;
+                font-size: (root.tab == 5 ? 22px : 17px) * Type.scale;
                 font-weight: 700;
                 color: Look.ink;
             }
@@ -2274,7 +2295,7 @@ export component AppWindow inherits Window {
                 spacing: 14px;
                 alignment: start;
 
-                if Look.legacy: Text { text: "ATP"; font-size: 24px; font-weight: 600; color: Look.ink; }
+                if Look.legacy: Text { text: "ATP"; font-size: 24px * Type.scale; font-weight: 600; color: Look.ink; }
                 // The timetable itself is on the Settings tab; here only a warning when it's
                 // missing or out of date.
                 if root.timetable-warning != "": Rectangle {
@@ -2285,7 +2306,7 @@ export component AppWindow inherits Window {
                     VerticalLayout {
                         padding: 12px;
                         spacing: 8px;
-                        Text { text: root.timetable-warning; wrap: word-wrap; font-size: 13px; color: Look.ink; }
+                        Text { text: root.timetable-warning; wrap: word-wrap; font-size: 13px * Type.scale; color: Look.ink; }
                         HorizontalLayout {
                             alignment: start;
                             Btn { text: "Open Settings"; clicked => { root.tab = 3; } }
@@ -2303,11 +2324,11 @@ export component AppWindow inherits Window {
                 }
                 if root.busy != "": VerticalLayout {
                     spacing: 4px;
-                    Text { text: root.busy; font-size: 13px; wrap: word-wrap; color: Look.ink; }
+                    Text { text: root.busy; font-size: 13px * Type.scale; wrap: word-wrap; color: Look.ink; }
                     ProgressIndicator { progress: root.progress; indeterminate: root.progress < 0; height: 6px; }
                 }
                 if root.error != "": Text { text: root.error; color: Tone.bad; wrap: word-wrap; }
-                for w in root.warnings: Text { text: w; font-size: 12px; wrap: word-wrap; color: Look.ink.with-alpha(0.7); }
+                for w in root.warnings: Text { text: w; font-size: 12px * Type.scale; wrap: word-wrap; color: Look.ink.with-alpha(0.7); }
 
                 // Live delays at a glance; the key itself is on the Settings tab.
                 if root.live-ready: HorizontalLayout {
@@ -2316,7 +2337,7 @@ export component AppWindow inherits Window {
                         horizontal-stretch: 1;
                         vertical-alignment: center;
                         text: "Live: " + root.live-status;
-                        font-size: 12px;
+                        font-size: 12px * Type.scale;
                         wrap: word-wrap;
                         color: Look.ink.with-alpha(0.75);
                     }
@@ -2324,7 +2345,7 @@ export component AppWindow inherits Window {
                 }
                 if !root.live-ready: Text {
                     text: root.live-status;
-                    font-size: 12px;
+                    font-size: 12px * Type.scale;
                     wrap: word-wrap;
                     color: Look.ink.with-alpha(0.75);
                 }
@@ -2398,10 +2419,10 @@ export component AppWindow inherits Window {
                             clicked => { root.pick-date(); }
                         }
                     }
-                    Text { text: root.date-label; font-size: 13px; color: Look.ink.with-alpha(0.7); }
+                    Text { text: root.date-label; font-size: 13px * Type.scale; color: Look.ink.with-alpha(0.7); }
                 }
 
-                if root.options-note != "": Text { text: root.options-note; wrap: word-wrap; font-size: 13px; color: Look.ink.with-alpha(0.75); }
+                if root.options-note != "": Text { text: root.options-note; wrap: word-wrap; font-size: 13px * Type.scale; color: Look.ink.with-alpha(0.75); }
 
                 Btn {
                     text: "Plan";
@@ -2429,7 +2450,7 @@ export component AppWindow inherits Window {
                         clicked => { root.later(); }
                     }
                 }
-                if root.result-note != "": Text { text: root.result-note; wrap: word-wrap; font-size: 13px; color: Look.ink.with-alpha(0.75); }
+                if root.result-note != "": Text { text: root.result-note; wrap: word-wrap; font-size: 13px * Type.scale; color: Look.ink.with-alpha(0.75); }
                 // Before a plan: what leaves the stops around you next.
                 if root.results.length == 0: Nearby {
                     stops: root.nearby;
@@ -2462,12 +2483,12 @@ export component AppWindow inherits Window {
                         spacing: 6px;
                         if root.layout == 0: HorizontalLayout {
                             spacing: 6px;
-                            Text { text: "Option"; horizontal-stretch: 1; font-weight: 600; font-size: 12px; color: Look.ink; }
-                            Text { text: "Arrive"; width: 50px; font-weight: 600; font-size: 12px; color: Look.ink; }
-                            Text { text: "Min"; width: 32px; font-weight: 600; font-size: 12px; color: Look.ink; }
-                            Text { text: "Chg"; width: 30px; font-weight: 600; font-size: 12px; color: Look.ink; }
-                            Text { text: "Wait"; width: 34px; font-weight: 600; font-size: 12px; color: Look.ink; }
-                            Text { text: "Walk"; width: 34px; font-weight: 600; font-size: 12px; color: Look.ink; }
+                            Text { text: "Option"; horizontal-stretch: 1; font-weight: 600; font-size: 12px * Type.scale; color: Look.ink; }
+                            Text { text: "Arrive"; width: 50px; font-weight: 600; font-size: 12px * Type.scale; color: Look.ink; }
+                            Text { text: "Min"; width: 32px; font-weight: 600; font-size: 12px * Type.scale; color: Look.ink; }
+                            Text { text: "Chg"; width: 30px; font-weight: 600; font-size: 12px * Type.scale; color: Look.ink; }
+                            Text { text: "Wait"; width: 34px; font-weight: 600; font-size: 12px * Type.scale; color: Look.ink; }
+                            Text { text: "Walk"; width: 34px; font-weight: 600; font-size: 12px * Type.scale; color: Look.ink; }
                         }
                         // Rows that are folded away take no room: no spacing between them here.
                         VerticalLayout {
@@ -2499,25 +2520,27 @@ export component AppWindow inherits Window {
                                         padding-bottom: 4px;
                                         VerticalLayout {
                                             horizontal-stretch: 1;
-                                            if r.first && r.has-journey && r.legs.length > 0: Text { text: "Leaves " + r.legs[0].depart; font-size: 12px; font-weight: 600; color: Look.ink; }
-                                            Text { text: (i == root.expanded ? "˄ " : "˅ ") + r.label; wrap: word-wrap; font-size: 12px; font-weight: r.fastest ? 600 : 400; color: Look.ink; }
+                                            if r.first && r.has-journey && r.legs.length > 0: Text { text: "Leaves " + r.legs[0].depart; font-size: 12px * Type.scale; font-weight: 600; color: Look.ink; }
+                                            Text { text: (i == root.expanded ? "˄ " : "˅ ") + r.label; wrap: word-wrap; font-size: 12px * Type.scale; font-weight: r.fastest ? 600 : 400; color: Look.ink; }
                                             if r.pinned: HorizontalLayout { alignment: start; Pill { text: "PINNED"; tone: Look.accent; } }
-                                            if r.platform != "": Text { text: "Platform " + r.platform; font-size: 11px; color: Look.ink.with-alpha(0.7); }
-                                            if r.bus-note != "": Text { text: "Replacement bus"; font-size: 11px; font-weight: 600; color: Tone.bus; }
+                                            if r.platform != "": Text { text: "Platform " + r.platform; font-size: 11px * Type.scale; color: Look.ink.with-alpha(0.7); }
+                                            if r.bus-note != "": Text { text: "Replacement bus"; font-size: 11px * Type.scale; font-weight: 600; color: Tone.bus; }
                                             if r.live-level >= 2 || r.alerts.length > 0: Text {
                                                 text: r.live-level == 3 ? "⚠ Disruption" : r.live-level == 2 ? "Running late" : "⚠ Alerts";
-                                                font-size: 11px;
+                                                font-size: 11px * Type.scale;
                                                 color: Tone.level(r.live-level <= 1 ? 2 : r.live-level);
                                             }
                                         }
-                                        Text { text: r.arrive; width: 50px; font-size: 12px; font-weight: r.fastest ? 600 : 400; color: Look.ink; }
-                                        Text { text: r.minutes; width: 32px; font-size: 12px; color: Look.ink; }
-                                        Text { text: r.changes; width: 30px; font-size: 12px; color: Look.ink; }
-                                        Text { text: r.wait; width: 34px; font-size: 12px; color: Look.ink; }
-                                        Text { text: r.walk; width: 34px; font-size: 12px; color: Look.ink; }
+                                        Text { text: r.arrive; width: 50px; font-size: 12px * Type.scale; font-weight: r.fastest ? 600 : 400; color: Look.ink; }
+                                        Text { text: r.minutes; width: 32px; font-size: 12px * Type.scale; color: Look.ink; }
+                                        Text { text: r.changes; width: 30px; font-size: 12px * Type.scale; color: Look.ink; }
+                                        Text { text: r.wait; width: 34px; font-size: 12px * Type.scale; color: Look.ink; }
+                                        Text { text: r.walk; width: 34px; font-size: 12px * Type.scale; color: Look.ink; }
                                     }
                                     }
                                     TouchArea {
+                                        accessible-role: button;
+                                        accessible-label: (r.has-journey && r.legs.length > 0 ? "Leaves " + r.legs[0].depart + ", " : "") + "arrives " + r.arrive + ", " + r.label + (i == root.expanded ? ", open" : "");
                                         clicked => {
                                             if root.expanded == i {
                                                 root.expanded = -1;
@@ -2536,13 +2559,13 @@ export component AppWindow inherits Window {
                                     spacing: 8px;
                                     if r.depart-in != "": Text {
                                         text: r.depart-in;
-                                        font-size: 12px;
+                                        font-size: 12px * Type.scale;
                                         font-weight: 600;
                                         color: Look.ink.with-alpha(0.8);
                                     }
                                     if r.bus-note != "": BusNote { text: r.bus-note; }
                                     if r.live-summary != "" || r.alerts.length > 0: Problems { trip: r; open <=> root.problems-open; }
-                                    if !r.has-journey: Text { text: "No trains fit this option at the chosen time."; wrap: word-wrap; font-size: 13px; color: Look.ink; }
+                                    if !r.has-journey: Text { text: "No trains fit this option at the chosen time."; wrap: word-wrap; font-size: 13px * Type.scale; color: Look.ink; }
                                     if r.has-journey: TripTimeline {
                                         legs: r.legs;
                                         toggled(l) => { root.legs-toggled(i, l); }
@@ -2586,11 +2609,15 @@ export component AppWindow inherits Window {
                                   text: r.open
                                       ? "˄ Hide the other " + (r.others == 1 ? "way" : r.others + " ways") + " to change on this train"
                                       : "˅ " + r.others + (r.others == 1 ? " other way" : " other ways") + " to change on this train";
-                                  font-size: 12px;
+                                  font-size: 12px * Type.scale;
                                   font-weight: 600;
                                   color: Tone.train;
                               }
-                              TouchArea { clicked => { root.toggle-train(r.train); } }
+                              TouchArea {
+                                  accessible-role: button;
+                                  accessible-label: r.open ? "Hide the other ways to change on this train" : "Show the other ways to change on this train";
+                                  clicked => { root.toggle-train(r.train); }
+                              }
                           }
                         }
                         }
@@ -2638,7 +2665,7 @@ export component AppWindow inherits Window {
                     if f.detail != "": Text {
                         text: f.detail;
                         overflow: elide;
-                        font-size: 12px;
+                        font-size: 12px * Type.scale;
                         color: Look.ink.with-alpha(0.7);
                     }
                 }
@@ -2662,7 +2689,7 @@ export component AppWindow inherits Window {
                         text: root.location-ask == 1
                             ? "Allow location to see a blue pin where you are and the stops nearby. Your location stays on your phone."
                             : "To see where you are, open the app's settings, tap Permissions, then Location, and choose Allow only while using the app.";
-                        font-size: 12px;
+                        font-size: 12px * Type.scale;
                         wrap: word-wrap;
                         color: Look.ink.with-alpha(0.75);
                     }
@@ -2685,7 +2712,7 @@ export component AppWindow inherits Window {
                     vertical-alignment: center;
                     text: root.map-note != "" ? root.map-note : root.pick-target == 1 ? "Tap a stop to plan from it." : "Tap a stop to plan to it.";
                     wrap: word-wrap;
-                    font-size: 13px;
+                    font-size: 13px * Type.scale;
                     color: Look.ink;
                 }
                 if root.pick-target != 0: Btn {
@@ -2707,7 +2734,7 @@ export component AppWindow inherits Window {
                     horizontal-stretch: 1;
                     alignment: center;
                     Text { text: root.map-title; font-weight: 600; wrap: word-wrap; color: Look.ink; }
-                    Text { text: root.map-subtitle; font-size: 12px; wrap: word-wrap; color: Look.ink.with-alpha(0.75); }
+                    Text { text: root.map-subtitle; font-size: 12px * Type.scale; wrap: word-wrap; color: Look.ink.with-alpha(0.75); }
                 }
                 if !root.map-pinned: VerticalLayout {
                     alignment: center;
@@ -2722,7 +2749,7 @@ export component AppWindow inherits Window {
             if root.route-shown && root.pick-target == 0 && root.map-finds.length == 0 && !root.map-empty: Legend { rows: root.map-legend; }
             if root.route-shown && root.pick-target == 0 && root.map-finds.length == 0 && !root.map-empty && root.map-live != "": Text {
                 text: root.map-live;
-                font-size: 12px;
+                font-size: 12px * Type.scale;
                 wrap: word-wrap;
                 color: Look.link;
             }
@@ -2779,7 +2806,7 @@ export component AppWindow inherits Window {
                         if root.train-line != "": VerticalLayout {
                             alignment: center;
                             Rectangle {
-                                height: 22px;
+                                height: 22px * Type.scale;
                                 min-width: 30px;
                                 preferred-width: lt.preferred-width + 16px;
                                 max-width: lt.preferred-width + 16px;
@@ -2790,7 +2817,7 @@ export component AppWindow inherits Window {
                                     x: 8px;
                                     width: parent.width - 16px;
                                     text: Look.caps ? root.train-line.to-uppercase() : root.train-line;
-                                    font-size: 12px;
+                                    font-size: 12px * Type.scale;
                                     font-weight: 700;
                                     vertical-alignment: center;
                                     overflow: elide;
@@ -2808,7 +2835,7 @@ export component AppWindow inherits Window {
                         }
                         if root.train-status != "": Text {
                             text: root.train-status;
-                            font-size: 12px;
+                            font-size: 12px * Type.scale;
                             font-weight: 600;
                             vertical-alignment: center;
                             color: Tone.level(root.train-level);
@@ -2818,26 +2845,28 @@ export component AppWindow inherits Window {
                             height: 28px;
                             border-radius: 14px;
                             background: xta.pressed ? Look.ink.with-alpha(0.12) : Look.ink.with-alpha(0.05);
-                            Text { text: "×"; font-size: 20px; color: Look.ink.with-alpha(0.75); horizontal-alignment: center; vertical-alignment: center; }
-                            xta := TouchArea { clicked => { root.train-closed(); } }
+                            Text { text: "×"; font-size: 20px * Type.scale; color: Look.ink.with-alpha(0.75); horizontal-alignment: center; vertical-alignment: center; }
+                            xta := TouchArea { accessible-role: button; accessible-label: "Close"; clicked => { root.train-closed(); } }
                         }
                     }
                     if root.train-facts != "" || root.train-detail != "": Text {
                         text: root.train-facts != "" ? root.train-facts : root.train-detail;
-                        font-size: 12px;
+                        font-size: 12px * Type.scale;
                         wrap: word-wrap;
                         color: Look.ink;
                     }
                     if root.train-feed != "": Text {
                         text: root.train-feed;
-                        font-size: 11px;
+                        font-size: 11px * Type.scale;
                         wrap: word-wrap;
-                        color: Look.ink.with-alpha(0.65);
+                        color: Look.ink.with-alpha(0.75);
                     }
                     if root.train-stops.length > 0: ScrollView {
                         height: min(78px, root.train-stops.length * 26px);
                         VerticalLayout {
                             for s[i] in root.train-stops: TouchArea {
+                                accessible-role: button;
+                                accessible-label: "Plan to " + s.name + ", " + s.time;
                                 height: 26px;
                                 enabled: i > 0;
                                 clicked => { root.train-stop-picked(i); }
@@ -2848,17 +2877,17 @@ export component AppWindow inherits Window {
                                         text: i == 0 ? s.name + " (next)" : s.name;
                                         vertical-alignment: center;
                                         overflow: elide;
-                                        font-size: 13px;
+                                        font-size: 13px * Type.scale;
                                         font-weight: i == 0 ? 600 : 400;
                                         color: i == 0 ? Look.ink : Look.link;
                                     }
                                     if s.platform != "": Text {
                                         text: "Plat " + s.platform;
-                                        font-size: 11px;
+                                        font-size: 11px * Type.scale;
                                         vertical-alignment: center;
-                                        color: Look.ink.with-alpha(0.6);
+                                        color: Look.ink.with-alpha(0.75);
                                     }
-                                    Text { text: s.time; font-size: 13px; vertical-alignment: center; color: Look.ink.with-alpha(0.8); }
+                                    Text { text: s.time; font-size: 13px * Type.scale; vertical-alignment: center; color: Look.ink.with-alpha(0.8); }
                                 }
                             }
                         }
@@ -2876,7 +2905,7 @@ export component AppWindow inherits Window {
                             horizontal-stretch: 1;
                             alignment: center;
                             Text { text: root.stop-name; font-weight: 600; wrap: word-wrap; color: Look.ink; }
-                            Text { text: root.stop-detail; font-size: 12px; wrap: word-wrap; color: Look.ink.with-alpha(0.75); }
+                            Text { text: root.stop-detail; font-size: 12px * Type.scale; wrap: word-wrap; color: Look.ink.with-alpha(0.75); }
                         }
                         VerticalLayout {
                             alignment: center;
@@ -2907,7 +2936,7 @@ export component AppWindow inherits Window {
                 spacing: 14px;
                 alignment: start;
 
-                if root.layout == 0 || root.layout == 2: Text { text: root.layout == 2 ? Look.tab-title(3) : "Settings"; font-size: 24px; font-weight: 600; color: Look.ink; }
+                if root.layout == 0 || root.layout == 2: Text { text: root.layout == 2 ? Look.tab-title(3) : "Settings"; font-size: 24px * Type.scale; font-weight: 600; color: Look.ink; }
 
                 // Settings in groups, each under a heading: the city and its live info first
                 // (Rogue's ask), then planning, alerts, the map, the look, and the timetable and
@@ -2924,7 +2953,7 @@ export component AppWindow inherits Window {
                 }
                 if root.city-note != "": Text {
                     text: root.city-note;
-                    font-size: 12px;
+                    font-size: 12px * Type.scale;
                     wrap: word-wrap;
                     color: Look.ink.with-alpha(0.75);
                 }
@@ -2941,14 +2970,14 @@ export component AppWindow inherits Window {
                                 horizontal-stretch: 1;
                                 alignment: center;
                                 SectionTitle { text: "Live info and API keys"; }
-                                Text { text: root.live-status; font-size: 12px; wrap: word-wrap; color: Look.ink.with-alpha(0.75); }
+                                Text { text: root.live-status; font-size: 12px * Type.scale; wrap: word-wrap; color: Look.ink.with-alpha(0.75); }
                             }
                             if root.live-ready && !root.key-editing: VerticalLayout {
                                 alignment: center;
                                 Btn { text: "Refresh"; enabled: !root.live-busy; clicked => { root.refresh-live(); } }
                             }
                         }
-                        if root.server-note != "": Text { text: root.server-note; font-size: 12px; wrap: word-wrap; color: Look.ink.with-alpha(0.75); }
+                        if root.server-note != "": Text { text: root.server-note; font-size: 12px * Type.scale; wrap: word-wrap; color: Look.ink.with-alpha(0.75); }
                         if !root.key-editing && root.key-useful: HorizontalLayout {
                             alignment: start;
                             spacing: 8px;
@@ -2967,9 +2996,9 @@ export component AppWindow inherits Window {
                             VerticalLayout {
                                 padding: 10px;
                                 spacing: 6px;
-                                Text { text: "Live info works without a key, through the ATP server. A free key of your own asks the agency directly."; wrap: word-wrap; font-size: 13px; color: Look.ink; }
-                                Text { text: "1. " + root.key-steps; wrap: word-wrap; font-size: 13px; color: Look.ink; }
-                                Text { text: "2. Come back here, tap Add API key and paste it. It's kept on this phone only."; wrap: word-wrap; font-size: 13px; color: Look.ink; }
+                                Text { text: "Live info works without a key, through the ATP server. A free key of your own asks the agency directly."; wrap: word-wrap; font-size: 13px * Type.scale; color: Look.ink; }
+                                Text { text: "1. " + root.key-steps; wrap: word-wrap; font-size: 13px * Type.scale; color: Look.ink; }
+                                Text { text: "2. Come back here, tap Add API key and paste it. It's kept on this phone only."; wrap: word-wrap; font-size: 13px * Type.scale; color: Look.ink; }
                                 HorizontalLayout {
                                     alignment: start;
                                     Btn { text: "Open " + root.key-agency + "'s site"; clicked => { root.open-key-site(); } }
@@ -2981,7 +3010,7 @@ export component AppWindow inherits Window {
                             Text {
                                 text: "Paste the API key from your " + root.key-agency + " account. It is kept on this phone only.";
                                 wrap: word-wrap;
-                                font-size: 12px;
+                                font-size: 12px * Type.scale;
                                 color: Look.ink.with-alpha(0.8);
                             }
                             LineEdit {
@@ -3034,7 +3063,7 @@ export component AppWindow inherits Window {
                 }
                 Text {
                     text: "Tap a setting to see all its choices. Changes apply the next time you plan.";
-                    font-size: 12px;
+                    font-size: 12px * Type.scale;
                     wrap: word-wrap;
                     color: Look.ink.with-alpha(0.7);
                 }
@@ -3068,7 +3097,7 @@ export component AppWindow inherits Window {
                             Btn { text: "Save"; primary: true; enabled: root.home-text != "" && root.work-text != ""; clicked => { root.save-home(); } }
                             if root.home-set: Btn { text: "Clear"; clicked => { root.clear-home(); } }
                         }
-                        Text { text: root.home-note; font-size: 12px; wrap: word-wrap; color: Look.ink.with-alpha(0.75); }
+                        Text { text: root.home-note; font-size: 12px * Type.scale; wrap: word-wrap; color: Look.ink.with-alpha(0.75); }
                     }
                 }
 
@@ -3115,7 +3144,7 @@ export component AppWindow inherits Window {
                 }
                 if root.line-style-note != "": Text {
                     text: root.line-style-note;
-                    font-size: 12px;
+                    font-size: 12px * Type.scale;
                     wrap: word-wrap;
                     color: Look.ink.with-alpha(0.75);
                 }
@@ -3141,8 +3170,8 @@ export component AppWindow inherits Window {
                         padding: 12px;
                         spacing: 8px;
                         SectionTitle { text: "Timetable"; }
-                        Text { text: root.feed-summary; font-size: 12px; wrap: word-wrap; color: Look.ink.with-alpha(0.75); }
-                        if root.timetable-note != "": Text { text: root.timetable-note; font-size: 12px; wrap: word-wrap; color: Tone.warn; }
+                        Text { text: root.feed-summary; font-size: 12px * Type.scale; wrap: word-wrap; color: Look.ink.with-alpha(0.75); }
+                        if root.timetable-note != "": Text { text: root.timetable-note; font-size: 12px * Type.scale; wrap: word-wrap; color: Tone.warn; }
                         HorizontalLayout {
                             spacing: 8px;
                             alignment: start;
@@ -3151,13 +3180,13 @@ export component AppWindow inherits Window {
                         }
                         if root.busy != "": VerticalLayout {
                             spacing: 4px;
-                            Text { text: root.busy; font-size: 12px; wrap: word-wrap; color: Look.ink; }
+                            Text { text: root.busy; font-size: 12px * Type.scale; wrap: word-wrap; color: Look.ink; }
                             ProgressIndicator { progress: root.progress; indeterminate: root.progress < 0; height: 6px; }
                         }
-                        if root.error != "": Text { text: root.error; font-size: 12px; color: Tone.bad; wrap: word-wrap; }
+                        if root.error != "": Text { text: root.error; font-size: 12px * Type.scale; color: Tone.bad; wrap: word-wrap; }
                         Text {
                             text: root.download-note;
-                            font-size: 12px;
+                            font-size: 12px * Type.scale;
                             wrap: word-wrap;
                             color: Look.ink.with-alpha(0.7);
                         }
@@ -3175,7 +3204,7 @@ export component AppWindow inherits Window {
                         padding: 12px;
                         spacing: 8px;
                         SectionTitle { text: "App"; }
-                        Text { text: root.app-update-status; font-size: 12px; wrap: word-wrap; color: Look.ink.with-alpha(0.75); }
+                        Text { text: root.app-update-status; font-size: 12px * Type.scale; wrap: word-wrap; color: Look.ink.with-alpha(0.75); }
                         HorizontalLayout {
                             spacing: 8px;
                             alignment: start;
@@ -3193,10 +3222,10 @@ export component AppWindow inherits Window {
                         }
                         if root.app-update-busy != "": VerticalLayout {
                             spacing: 4px;
-                            Text { text: root.app-update-busy; font-size: 12px; wrap: word-wrap; color: Look.ink; }
+                            Text { text: root.app-update-busy; font-size: 12px * Type.scale; wrap: word-wrap; color: Look.ink; }
                             ProgressIndicator { progress: root.app-update-progress; indeterminate: root.app-update-progress < 0; height: 6px; }
                         }
-                        if root.app-update-note != "": Text { text: root.app-update-note; font-size: 12px; wrap: word-wrap; color: Tone.warn; }
+                        if root.app-update-note != "": Text { text: root.app-update-note; font-size: 12px * Type.scale; wrap: word-wrap; color: Tone.warn; }
                     }
                 }
                 SettingChoice {
@@ -3216,7 +3245,7 @@ export component AppWindow inherits Window {
                 padding: 16px;
                 spacing: 12px;
                 alignment: start;
-                if root.layout == 0 || root.layout == 2: Text { text: root.layout == 0 ? "Current trip" : Look.auckland ? Look.tab-title(4) : "Your trip"; font-size: 22px; font-weight: 600; color: Look.ink; }
+                if root.layout == 0 || root.layout == 2: Text { text: root.layout == 0 ? "Current trip" : Look.auckland ? Look.tab-title(4) : "Your trip"; font-size: 22px * Type.scale; font-weight: 600; color: Look.ink; }
                 if !root.has-pin: Text {
                     text: root.pin-note != "" ? root.pin-note : "No trip pinned. Plan a trip, open an option and tap Pin trip.";
                     wrap: word-wrap;
@@ -3235,13 +3264,13 @@ export component AppWindow inherits Window {
                     VerticalLayout {
                         padding: 12px;
                         spacing: 4px;
-                        Text { text: root.pin-title; wrap: word-wrap; font-size: 17px; font-weight: 600; color: Look.ink; }
-                        if root.layout != 0 && root.pin-status != "": Text { text: root.pin-status; wrap: word-wrap; font-size: 28px; font-weight: 700; color: Look.accent; }
-                        if root.pin-date != "": Text { text: root.pin-date; font-size: 13px; color: Look.accent; }
-                        Text { text: root.pin-when; wrap: word-wrap; font-size: 13px; color: Look.ink.with-alpha(0.85); }
-                        if root.pin-next != "": Text { text: root.pin-next; wrap: word-wrap; font-size: 15px; font-weight: 600; color: Tone.train; }
-                        Text { text: root.pin-row.label; wrap: word-wrap; font-size: 12px; color: Look.ink.with-alpha(0.7); }
-                        if root.pin-note != "": Text { text: root.pin-note; wrap: word-wrap; font-size: 12px; color: Tone.warn; }
+                        Text { text: root.pin-title; wrap: word-wrap; font-size: 17px * Type.scale; font-weight: 600; color: Look.ink; }
+                        if root.layout != 0 && root.pin-status != "": Text { text: root.pin-status; wrap: word-wrap; font-size: 28px * Type.scale; font-weight: 700; color: Look.accent; }
+                        if root.pin-date != "": Text { text: root.pin-date; font-size: 13px * Type.scale; color: Look.accent; }
+                        Text { text: root.pin-when; wrap: word-wrap; font-size: 13px * Type.scale; color: Look.ink.with-alpha(0.85); }
+                        if root.pin-next != "": Text { text: root.pin-next; wrap: word-wrap; font-size: 15px * Type.scale; font-weight: 600; color: Tone.train; }
+                        Text { text: root.pin-row.label; wrap: word-wrap; font-size: 12px * Type.scale; color: Look.ink.with-alpha(0.7); }
+                        if root.pin-note != "": Text { text: root.pin-note; wrap: word-wrap; font-size: 12px * Type.scale; color: Tone.warn; }
                         HorizontalLayout {
                             spacing: 8px;
                             alignment: start;
@@ -3279,7 +3308,7 @@ export component AppWindow inherits Window {
                 padding: 16px;
                 spacing: 12px;
                 alignment: start;
-                if root.timetable-warning != "": Text { text: root.timetable-warning; wrap: word-wrap; font-size: 13px; color: Tone.warn; }
+                if root.timetable-warning != "": Text { text: root.timetable-warning; wrap: word-wrap; font-size: 13px * Type.scale; color: Tone.warn; }
                 if root.app-update-notice != "": AppUpdateNotice {
                     text: root.app-update-notice;
                     ready: root.app-update-ready;
@@ -3302,11 +3331,11 @@ export component AppWindow inherits Window {
                     VerticalLayout {
                         padding: 14px;
                         spacing: 4px;
-                        Text { text: "Pinned · " + root.pin-title; wrap: word-wrap; font-size: 13px; color: Look.accent-ink; }
-                        Text { text: root.pin-status != "" ? root.pin-status : root.pin-date; wrap: word-wrap; font-size: 28px; font-weight: 700; color: Look.accent-ink; }
-                        if root.pin-next != "": Text { text: root.pin-next; wrap: word-wrap; font-size: 13px; color: Look.accent-ink; }
+                        Text { text: "Pinned · " + root.pin-title; wrap: word-wrap; font-size: 13px * Type.scale; color: Look.accent-ink; }
+                        Text { text: root.pin-status != "" ? root.pin-status : root.pin-date; wrap: word-wrap; font-size: 28px * Type.scale; font-weight: 700; color: Look.accent-ink; }
+                        if root.pin-next != "": Text { text: root.pin-next; wrap: word-wrap; font-size: 13px * Type.scale; color: Look.accent-ink; }
                     }
-                    TouchArea { clicked => { root.tab = 4; } }
+                    TouchArea { accessible-role: button; accessible-label: "Open the pinned trip"; clicked => { root.tab = 4; } }
                 }
                 Rectangle {
                     height: 52px;
@@ -3318,16 +3347,18 @@ export component AppWindow inherits Window {
                         padding-left: 14px;
                         padding-right: 8px;
                         spacing: 8px;
-                        Text { horizontal-stretch: 1; vertical-alignment: center; text: "Where to?"; font-size: 15px; color: Look.ink.with-alpha(0.75); }
+                        Text { horizontal-stretch: 1; vertical-alignment: center; text: "Where to?"; font-size: 15px * Type.scale; color: Look.ink.with-alpha(0.75); }
                         VerticalLayout { alignment: center; Btn { text: "Map"; clicked => { root.tab = 1; } } }
                     }
                     TouchArea {
+                        accessible-role: button;
+                        accessible-label: "Where to? Plan a trip";
                         width: parent.width - 80px;
                         x: 0;
                         clicked => { root.tab = 0; }
                     }
                 }
-                if root.favourites.length > 0: Text { text: "Saved"; font-size: 13px; font-weight: 600; color: Look.ink.with-alpha(0.8); }
+                if root.favourites.length > 0: Text { text: "Saved"; font-size: 13px * Type.scale; font-weight: 600; color: Look.ink.with-alpha(0.8); }
                 for f[i] in root.favourites: Rectangle {
                     border-radius: 12px;
                     background: Look.surface;
@@ -3335,12 +3366,12 @@ export component AppWindow inherits Window {
                         padding: 8px;
                         padding-left: 14px;
                         spacing: 8px;
-                        Text { horizontal-stretch: 1; vertical-alignment: center; text: f.title; overflow: elide; font-size: 14px; font-weight: 600; color: Look.ink; }
+                        Text { horizontal-stretch: 1; vertical-alignment: center; text: f.title; overflow: elide; font-size: 14px * Type.scale; font-weight: 600; color: Look.ink; }
                         Btn { text: "Plan"; primary: true; enabled: root.ready && root.busy == ""; clicked => { root.plan-favourite(i, false); } }
                         Btn { text: "Back"; enabled: root.ready && root.busy == ""; clicked => { root.plan-favourite(i, true); } }
                     }
                 }
-                if root.home-trains.length > 0: Text { text: "Next from " + root.home-title; wrap: word-wrap; font-size: 13px; font-weight: 600; color: Look.ink.with-alpha(0.8); }
+                if root.home-trains.length > 0: Text { text: "Next from " + root.home-title; wrap: word-wrap; font-size: 13px * Type.scale; font-weight: 600; color: Look.ink.with-alpha(0.8); }
                 for t in root.home-trains: Rectangle {
                     border-radius: 12px;
                     background: Look.surface;
@@ -3350,18 +3381,18 @@ export component AppWindow inherits Window {
                         VerticalLayout {
                             horizontal-stretch: 1;
                             spacing: 2px;
-                            Text { text: t.depart + " → " + t.arrive; font-size: 15px; font-weight: 700; color: Look.ink; }
-                            Text { text: t.label; wrap: word-wrap; font-size: 12px; color: Look.ink.with-alpha(0.8); }
-                            if t.detail != "": Text { text: t.detail; wrap: word-wrap; font-size: 11px; color: Look.ink.with-alpha(0.7); }
+                            Text { text: t.depart + " → " + t.arrive; font-size: 15px * Type.scale; font-weight: 700; color: Look.ink; }
+                            Text { text: t.label; wrap: word-wrap; font-size: 12px * Type.scale; color: Look.ink.with-alpha(0.8); }
+                            if t.detail != "": Text { text: t.detail; wrap: word-wrap; font-size: 11px * Type.scale; color: Look.ink.with-alpha(0.7); }
                         }
-                        Text { text: t.badge; vertical-alignment: center; font-size: 15px; font-weight: 700; color: Tone.train; }
+                        Text { text: t.badge; vertical-alignment: center; font-size: 15px * Type.scale; font-weight: 700; color: Tone.train; }
                     }
-                    TouchArea { clicked => { root.plan-favourite(0, false); } }
+                    TouchArea { accessible-role: button; accessible-label: "Plan this trip"; clicked => { root.plan-favourite(0, false); } }
                 }
                 if root.favourites.length == 0: Text {
                     text: "Save a trip after planning it (☆ Save trip) and it shows here with its next trains.";
                     wrap: word-wrap;
-                    font-size: 13px;
+                    font-size: 13px * Type.scale;
                     color: Look.ink.with-alpha(0.8);
                 }
                 Nearby {
@@ -3382,7 +3413,7 @@ export component AppWindow inherits Window {
                 padding: 16px;
                 spacing: 12px;
                 alignment: start;
-                if root.layout == 0 || root.layout == 2: Text { text: root.layout == 2 ? Look.tab-title(2) : "Saved trips"; font-size: 22px; font-weight: 600; color: Look.ink; }
+                if root.layout == 0 || root.layout == 2: Text { text: root.layout == 2 ? Look.tab-title(2) : "Saved trips"; font-size: 22px * Type.scale; font-weight: 600; color: Look.ink; }
                 if root.favourites.length == 0: Text {
                     text: "Nothing saved yet. Pick From and To on the Trip tab and tap ☆ Save trip.";
                     wrap: word-wrap;
@@ -3390,7 +3421,7 @@ export component AppWindow inherits Window {
                 }
                 if root.favourites.length > 0: VerticalLayout {
                     spacing: 4px;
-                    Text { text: "Leave after"; font-size: 13px; color: Look.ink.with-alpha(0.7); }
+                    Text { text: "Leave after"; font-size: 13px * Type.scale; color: Look.ink.with-alpha(0.7); }
                     HorizontalLayout {
                         spacing: 8px;
                         Rectangle {
@@ -3417,13 +3448,13 @@ export component AppWindow inherits Window {
                             clicked => { root.pick-date(); }
                         }
                     }
-                    Text { text: root.date-label; font-size: 13px; color: Look.ink.with-alpha(0.7); }
+                    Text { text: root.date-label; font-size: 13px * Type.scale; color: Look.ink.with-alpha(0.7); }
                 }
                 for f[i] in root.favourites: Card {
                     VerticalLayout {
                         padding: 12px;
                         spacing: 8px;
-                        Text { text: f.title; font-size: 16px; font-weight: 600; wrap: word-wrap; color: Look.ink; }
+                        Text { text: f.title; font-size: 16px * Type.scale; font-weight: 600; wrap: word-wrap; color: Look.ink; }
                         HorizontalLayout {
                             spacing: 8px;
                             alignment: start;
@@ -3511,10 +3542,10 @@ export component AppWindow inherits Window {
             ask-box := VerticalLayout {
                 padding: 16px;
                 spacing: 10px;
-                Text { text: "Where are home and work?"; font-size: 18px; font-weight: 600; color: Look.ink; }
+                Text { text: "Where are home and work?"; font-size: 18px * Type.scale; font-weight: 600; color: Look.ink; }
                 Text {
                     text: "Pick the two stations or stops you travel between most. The home screen, the widget and the Home button use them, and you can change them in Settings.";
-                    font-size: 13px;
+                    font-size: 13px * Type.scale;
                     wrap: word-wrap;
                     color: Look.ink.with-alpha(0.8);
                 }
@@ -3536,7 +3567,7 @@ export component AppWindow inherits Window {
                     focused => { root.home-focused(2); }
                     picked(s) => { root.home-picked(2, s); }
                 }
-                if root.home-note != "" && !root.home-set: Text { text: root.home-note; font-size: 12px; wrap: word-wrap; color: Look.ink.with-alpha(0.75); }
+                if root.home-note != "" && !root.home-set: Text { text: root.home-note; font-size: 12px * Type.scale; wrap: word-wrap; color: Look.ink.with-alpha(0.75); }
                 HorizontalLayout {
                     spacing: 8px;
                     alignment: start;

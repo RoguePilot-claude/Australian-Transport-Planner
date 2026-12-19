@@ -470,6 +470,15 @@ every day 6 am to 10 pm (as saved until noon, the way back after), or Off. It lo
 every 10 minutes while a window is open, needs live info, and only sounds when the news
 changes. A restart of the phone stops it until the app is next opened.
 
+### Accessibility
+
+Every look follows the phone's font size (Settings > Display > Font size), up to 1.4 times
+normal; the bars and buttons grow with the text so nothing gets cut off. Every button, tab
+and card has a name a screen reader can read out (a test checks all of them, in all 12
+looks), and text and buttons meet the WCAG AA contrast level in every look, light and dark
+(another test checks that). Slint, which draws the app, passes those names to Android's
+screen reader; that part hasn't been tried with TalkBack on a phone yet.
+
 ## 4. Build it yourself
 
 Desktop check (needs [rustup](https://rustup.rs)):

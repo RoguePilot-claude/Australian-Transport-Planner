@@ -387,3 +387,146 @@ mod keyboard {
         assert_eq!(text_box_sites(src), 3);
     }
 }
+
+#[cfg(test)]
+mod contrast {
+    //! Every look's colours meet WCAG AA (4.5:1) for writing: on the page, on cards, on
+    //! buttons, in the header and the tabs, small print, and live news in its colours.
+
+    use super::*;
+    use slint::{Brush, Color, ComponentHandle};
+
+    fn colours(b: &Brush) -> Vec<Color> {
+        match b {
+            Brush::SolidColor(c) => vec![*c],
+            Brush::LinearGradient(g) => g.stops().map(|s| s.color).collect(),
+            Brush::RadialGradient(g) => g.stops().map(|s| s.color).collect(),
+            _ => vec![],
+        }
+    }
+
+    /// `fg` drawn over `bg` (bg taken as solid).
+    fn over(fg: Color, bg: Color) -> Color {
+        let a = fg.alpha() as f32 / 255.0;
+        let mix = |f: u8, b: u8| (f as f32 * a + b as f32 * (1.0 - a)).round() as u8;
+        Color::from_rgb_u8(mix(fg.red(), bg.red()), mix(fg.green(), bg.green()), mix(fg.blue(), bg.blue()))
+    }
+
+    fn lum(c: Color) -> f64 {
+        let ch = |v: u8| {
+            let v = v as f64 / 255.0;
+            if v <= 0.03928 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }
+        };
+        0.2126 * ch(c.red()) + 0.7152 * ch(c.green()) + 0.0722 * ch(c.blue())
+    }
+
+    fn ratio(a: Color, b: Color) -> f64 {
+        let (x, y) = (lum(a), lum(b));
+        (x.max(y) + 0.05) / (x.min(y) + 0.05)
+    }
+
+    /// The worst contrast of `fg` over each colour of `bg`, `bg` itself over `under` when
+    /// it's see-through.
+    fn worst(fg: &Brush, bg: &Brush, under: &Brush) -> f64 {
+        let mut w = f64::MAX;
+        for u in colours(under) {
+            for b in colours(bg) {
+                let b = over(b, u);
+                for f in colours(fg) {
+                    w = w.min(ratio(over(f, b), b));
+                }
+            }
+        }
+        w
+    }
+
+    #[test]
+    fn every_look_reads_well() {
+        i_slint_backend_testing::init_no_event_loop();
+        let app = AppWindow::new().unwrap();
+        let mut problems = Vec::new();
+        for id in 0..12 {
+            app.set_look(id);
+            // Let `changed look` pick the light or dark colours, as on the phone.
+            i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(50));
+            slint::platform::update_timers_and_animations();
+            let l = app.global::<Look>();
+            let (page, surface) = (l.get_page(), l.get_surface());
+            let t = app.global::<Tone>();
+            for (what, c) in [("on time", t.get_good()), ("late", t.get_late()), ("warning", t.get_warn()), ("cancelled", t.get_bad()), ("bus", t.get_bus()), ("train", t.get_train())] {
+                for (on, bg) in [("page", page.clone()), ("card", surface.clone())] {
+                    let r = worst(&Brush::SolidColor(c), &bg, &page);
+                    if r < 4.5 {
+                        problems.push(format!("look {id}: {what} writing on the {on} is {r:.2}:1, needs 4.5"));
+                    }
+                }
+            }
+            let checks: [(&str, Brush, Brush, Brush, f64); 9] = [
+                ("ink on the page", l.get_ink(), page.clone(), page.clone(), 4.5),
+                ("ink on a card", l.get_ink(), surface.clone(), page.clone(), 4.5),
+                ("accent on a card (headings, links)", l.get_accent(), surface.clone(), page.clone(), 4.5),
+                ("button label on the accent", l.get_accent_ink(), l.get_accent(), page.clone(), 4.5),
+                ("header title", l.get_header_ink(), l.get_header_bg(), page.clone(), 4.5),
+                ("header small print", l.get_header_sub(), l.get_header_bg(), page.clone(), 4.5),
+                ("tab names", l.get_nav_ink(), l.get_nav_bg(), page.clone(), 4.5),
+                ("open tab", l.get_nav_active_ink(), l.get_nav_active_bg(), l.get_nav_bg(), 4.5),
+                ("small print (ink at 0.75) on a card", {
+                    let c = colours(&l.get_ink())[0];
+                    Brush::SolidColor(c.with_alpha(0.75))
+                }, surface.clone(), page.clone(), 4.5),
+            ];
+            for (what, fg, bg, under, min) in checks {
+                let r = worst(&fg, &bg, &under);
+                if r < min {
+                    problems.push(format!("look {id}: {what} is {r:.2}:1, needs {min}"));
+                }
+            }
+        }
+        assert!(problems.is_empty(), "{}", problems.join("\n"));
+    }
+}
+
+#[cfg(test)]
+mod labels {
+    //! A screen reader can name every button and tab, in every look, on every screen.
+
+    use super::*;
+    use i_slint_backend_testing::{AccessibleRole, ElementQuery};
+    use slint::{ComponentHandle, VecModel};
+    use std::rc::Rc;
+
+    #[test]
+    fn every_button_and_tab_has_a_name() {
+        i_slint_backend_testing::init_no_event_loop();
+        let app = AppWindow::new().unwrap();
+        app.window().set_size(slint::LogicalSize::new(420., 4000.));
+        app.set_ready(true);
+        app.set_favourites(Rc::new(VecModel::from(vec![FavRow { title: "Westall to Upfield".into() }])).into());
+        app.show().unwrap();
+        let mut problems = Vec::new();
+        let mut buttons = 0;
+        for look in 0..12 {
+            app.set_look(look);
+            for tab in [0, 1, 2, 3, 4, 5] {
+                app.set_tab(tab);
+                i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(50));
+                slint::platform::update_timers_and_animations();
+                for role in [AccessibleRole::Button, AccessibleRole::Tab] {
+                    for e in ElementQuery::from_root(&app).match_accessible_role(role).find_all() {
+                        if e.size().width <= 0. || e.size().height <= 0. || e.computed_opacity() <= 0. {
+                            continue;
+                        }
+                        buttons += 1;
+                        if e.accessible_label().is_none_or(|l| l.trim().is_empty()) {
+                            problems.push(format!("look {look}, tab {tab}: a {role:?} with no name ({:?})", e.id()));
+                        }
+                    }
+                }
+            }
+        }
+        eprintln!("labels: {buttons} buttons and tabs checked");
+        problems.dedup();
+        assert!(buttons > 100, "found only {buttons} buttons");
+        assert!(problems.is_empty(), "{}", problems.join("\n"));
+    }
+}

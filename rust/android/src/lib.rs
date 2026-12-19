@@ -417,6 +417,12 @@ pub fn run(base_dir: PathBuf, external_dir: Option<PathBuf>) -> Result<(), slint
     let recent_stations = recent::decode(&read(RECENT_FILE));
     let current = CurrentTrip::decode(&read(CURRENT_FILE));
     let location_note = read_base(LOCATION_FILE);
+    // Writing grows with the phone's font size, up to 1.4 times, so screens still fit.
+    let font_scale = widget::call_static_string("au.trainplanner.rust.Accessibility", "fontScale")
+        .ok()
+        .and_then(|s| s.trim().parse::<f32>().ok())
+        .unwrap_or(1.0);
+    ui.global::<Type>().set_scale(font_scale.clamp(0.85, 1.4));
     ui.set_look(trainplanner_core::look::look_from(&read_base(LOOK_FILE), &read_base(LAYOUT_FILE)) as i32);
     ui.set_app_icon(app_icon_index(&read_base(APP_ICON_FILE)) as i32);
     show_city(&ui, city());
