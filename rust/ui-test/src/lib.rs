@@ -76,7 +76,7 @@ mod keyboard {
 
     /// Every look in Settings > Look (each picks one of the layouts), counted from the Look
     /// choices in app.slint so a new look is tested without adding it here.
-    fn looks() -> std::ops::Range<i32> {
+    pub(crate) fn looks() -> std::ops::Range<i32> {
         let src = include_str!("../../android/ui/app.slint");
         let at = src.find("title: \"Look\";").expect("the Look setting in app.slint");
         let line = src[at..].lines().find(|l| l.trim_start().starts_with("choices:")).expect("the Look choices");
@@ -599,5 +599,75 @@ mod labels {
         problems.dedup();
         assert!(buttons > 100, "found only {buttons} buttons");
         assert!(problems.is_empty(), "{}", problems.join("\n"));
+    }
+}
+
+#[cfg(test)]
+mod big_text {
+    //! With the phone's font size at its biggest (the app grows its writing up to 1.4 times),
+    //! the main screens still fit a phone's width: words wrap onto more lines rather than
+    //! push the screen wider than the phone, where they'd be cut off.
+
+    use super::*;
+    use i_slint_backend_testing::ElementQuery;
+    use slint::{ComponentHandle, VecModel};
+    use std::rc::Rc;
+    use std::time::Duration;
+
+    const WIDTH: f32 = 411.;
+
+    #[test]
+    fn main_screens_fit_the_width_with_the_biggest_writing() {
+        i_slint_backend_testing::init_no_event_loop();
+        let app = AppWindow::new().unwrap();
+        app.window().set_size(slint::LogicalSize::new(WIDTH, 914.));
+        app.set_ready(true);
+        app.global::<Type>().set_scale(1.4);
+        app.show().unwrap();
+        let leg = LegRow { depart: "08:12".into(), ..Default::default() };
+        let row = OptionRow {
+            arrive: "09:03".into(),
+            minutes: "51".into(),
+            changes: "1".into(),
+            has_journey: true,
+            depart_in: "Leaves in 7 min".into(),
+            depart_mins: 7,
+            platform: "3".into(),
+            first: true,
+            shown: true,
+            others: 3,
+            legs: Rc::new(VecModel::from(vec![leg])).into(),
+            ..Default::default()
+        };
+        let mut problems = Vec::new();
+        for look in super::keyboard::looks() {
+            app.set_look(look);
+            for (tab, planned) in [(0, false), (0, true), (2, false), (3, false), (4, false), (5, false)] {
+                app.set_tab(tab);
+                let rows = if planned { vec![row.clone()] } else { vec![] };
+                app.set_results(Rc::new(VecModel::from(rows)).into());
+                for _ in 0..6 {
+                    i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(50));
+                    slint::platform::update_timers_and_animations();
+                }
+                for e in ElementQuery::from_root(&app).match_descendants().find_all() {
+                    let (p, s) = (e.absolute_position(), e.size());
+                    if s.width <= 0. || s.height <= 0. || e.computed_opacity() <= 0. {
+                        continue;
+                    }
+                    if p.x + s.width > WIDTH + 0.5 {
+                        problems.push(format!(
+                            "look {look}, tab {tab}{}: {} {:?} reaches {:.0} px",
+                            if planned { " with trains planned" } else { "" },
+                            e.type_name().unwrap_or_default(),
+                            e.accessible_label().unwrap_or_default(),
+                            p.x + s.width
+                        ));
+                        break;
+                    }
+                }
+            }
+        }
+        assert!(problems.is_empty(), "wider than the phone:\n{}", problems.join("\n"));
     }
 }

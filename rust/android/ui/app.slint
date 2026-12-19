@@ -300,8 +300,11 @@ component Btn inherits HorizontalLayout {
         clicked => { root.clicked(); }
     }
     if !Look.legacy: Rectangle {
-        min-height: 40px;
-        min-width: t.preferred-width + 28px;
+        // One line when there's room; with big writing (the phone's font size) and little
+        // room, its words go onto more lines rather than off the screen.
+        min-height: max(40px, t.preferred-height + 12px);
+        min-width: t.min-width + 28px;
+        preferred-width: t.preferred-width + 28px;
         border-radius: Look.board ? 3px : Look.rusty ? 5px : 20px;
         background: !root.enabled ? Look.ink.with-alpha(0.06)
             : root.primary ? (ta.pressed ? Look.accent.darker(0.15) : Look.accent)
@@ -309,9 +312,12 @@ component Btn inherits HorizontalLayout {
         border-width: root.primary && root.enabled ? 0px : 1px;
         border-color: root.primary ? Look.accent : Look.border;
         t := Text {
+            x: 14px;
+            width: parent.width - 28px;
             text: Look.caps ? root.text.to-uppercase() : root.text;
             font-size: 14px * Type.scale;
             font-weight: 600;
+            wrap: word-wrap;
             horizontal-alignment: center;
             vertical-alignment: center;
             color: !root.enabled ? Look.ink.with-alpha(0.35) : root.primary ? Look.accent-ink : Look.ink;
@@ -336,6 +342,8 @@ component SettingsGroup inherits VerticalLayout {
 
 component SectionTitle inherits Text {
     font-size: (Look.legacy ? 14px : 12px) * Type.scale;
+    // A long one goes onto a second line with big writing, rather than off the screen.
+    wrap: word-wrap;
     font-weight: Look.legacy ? 600 : 700;
     letter-spacing: Look.legacy ? 0px : 1.2px;
     color: Look.legacy ? Look.ink : Look.accent;
@@ -768,6 +776,7 @@ component JourneyRow inherits VerticalLayout {
             Text {
                 text: (Look.caps ? "ARR " : "Arrive ") + root.r.arrive;
                 horizontal-alignment: right;
+                wrap: word-wrap;
                 font-size: 15px * Type.scale;
                 font-weight: 700;
                 color: Look.ink;
@@ -775,6 +784,7 @@ component JourneyRow inherits VerticalLayout {
             Text {
                 text: root.r.minutes + " min · " + (root.r.changes == "0" || root.r.changes == "" ? "direct" : root.r.changes + (root.r.changes == "1" ? " change" : " changes"));
                 horizontal-alignment: right;
+                wrap: word-wrap;
                 font-size: 12px * Type.scale;
                 color: Look.ink.with-alpha(0.75);
             }
@@ -942,7 +952,7 @@ component ModeToggle inherits Rectangle {
     callback clicked();
     accessible-role: button;
     accessible-label: root.text + (root.on ? " shown on the map" : " hidden on the map");
-    height: 30px;
+    height: 30px * Type.scale;
     border-radius: 15px;
     background: root.on ? root.tone : (ta.pressed ? #eeeeee : #ffffffee);
     border-width: 1.5px;
@@ -1315,7 +1325,7 @@ component JourneyMap inherits Rectangle {
     VerticalLayout {
         x: 8px;
         y: 8px;
-        width: 64px;
+        width: 64px * Type.scale;
         height: self.preferred-height;
         spacing: 6px;
         alignment: start;
@@ -1537,7 +1547,7 @@ component LegBlock inherits VerticalLayout {
                 if leg.backup != "": Text { text: Look.caps ? leg.backup.to-uppercase() : leg.backup; font-size: 11px * Type.scale; color: Look.ink.with-alpha(0.75); overflow: elide; }
                 // Tap to show or hide the stops on the way.
                 Rectangle {
-                    height: 26px;
+                    height: 26px * Type.scale;
                     HorizontalLayout {
                         alignment: start;
                         Text {
@@ -1563,7 +1573,7 @@ component LegBlock inherits VerticalLayout {
             time: st.time;
             small: true;
             dim: st.past;
-            height: 21px;
+            height: 21px * Type.scale;
             Rail { tone: root.tone; dot: 2; dot-y: 9px; }
             Text {
                 horizontal-stretch: 1;
@@ -2497,15 +2507,19 @@ export component AppWindow inherits Window {
                     ask => { root.nearby-ask(); }
                 }
                 // Sort the trains: as planned, fastest, fewer changes or less walking.
-                if root.results.length > 0: HorizontalLayout {
+                // With big writing (the phone's font size) they go two to a row, to fit.
+                if root.results.length > 0: VerticalLayout {
                     spacing: 6px;
-                    alignment: start;
-                    for name[k] in ["Soonest", "Fastest", "Fewer changes", "Less walking"]: Chip {
-                        text: name;
-                        active: k == root.sort-index;
-                        clicked => {
-                            if k != root.sort-index {
-                                root.sort-chosen(k);
+                    for row in Type.scale > 1.15 ? [[0, 1], [2, 3]] : [[0, 1, 2, 3]]: HorizontalLayout {
+                        spacing: 6px;
+                        alignment: start;
+                        for k in row: Chip {
+                            text: ["Soonest", "Fastest", "Fewer changes", "Less walking"][k];
+                            active: k == root.sort-index;
+                            clicked => {
+                                if k != root.sort-index {
+                                    root.sort-chosen(k);
+                                }
                             }
                         }
                     }
@@ -2645,10 +2659,13 @@ export component AppWindow inherits Window {
                            }
                           // Opens or closes the other ways to change on this train.
                           if r.shown && r.first && r.others > 0: Rectangle {
-                              height: 36px;
-                              Text {
+                              // Two lines with big writing rather than past the screen's edge.
+                              min-height: max(36px, others-text.preferred-height + 8px);
+                              others-text := Text {
                                   x: 12px;
+                                  width: parent.width - 24px;
                                   height: parent.height;
+                                  wrap: word-wrap;
                                   vertical-alignment: center;
                                   text: r.open
                                       ? "˄ Hide the other " + (r.others == 1 ? "way" : r.others + " ways") + " to change on this train"
