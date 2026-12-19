@@ -1,0 +1,22 @@
+# Cloudflare quick tunnel to the home server: ~/.config/systemd/user/atp-tunnel.service
+# Outbound only (no router ports). Without a domain this is a "quick tunnel": a random
+# https://<words>.trycloudflare.com address that CHANGES every time it restarts; read it with
+#   journalctl --user -u atp-tunnel -o cat | grep -o 'https://[a-z0-9-]*\.trycloudflare\.com' | tail -1
+# With a domain on Cloudflare, switch to a named tunnel (stable atp.<domain>); see docs/SERVER.md.
+# Only the phone port is carried; /status (8788) stays on this PC.
+[Unit]
+Description=Cloudflare quick tunnel to atp-feeds
+After=network-online.target atp-feeds.service
+Wants=atp-feeds.service
+
+[Service]
+ExecStart=%h/.local/bin/cloudflared tunnel --no-autoupdate --url http://127.0.0.1:8787
+Restart=on-failure
+RestartSec=10
+CPUAffinity=0 1
+Nice=10
+MemoryMax=256M
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=default.target

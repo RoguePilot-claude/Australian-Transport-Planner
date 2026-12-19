@@ -260,18 +260,26 @@ The Rust server in `rust/feeds`: one binary, a few MB of memory, idle almost all
 It keeps the same paths, and its own copy of everything (including Sydney's zips), so
 it doesn't depend on Cloudflare's quotas.
 
-1. **Now (done):** loopback only, run by hand, tried against a fake agency
-   (`upstream_override` sends every agency request to a local stand-in).
-2. **Next, with Rogue's OK:** a user service (`rust/feeds/atp-feeds.service`, no root):
-   two cores, nice 10, 512 MB cap, restart on failure. `loginctl enable-linger` keeps it
-   running with nobody logged in. Real keys go in `~/.config/atp-feeds/keys.env` then.
-3. **Reachable from outside, with Rogue's OK: a Cloudflare Tunnel, no open ports.**
-   `cloudflared` runs as a second user service and only connects outwards to Cloudflare.
-   - The router stays closed and the home address stays hidden.
-   - TLS and the name come from Cloudflare. A throwaway `trycloudflare.com` address works
-     for a test; a lasting one needs the domain above.
-   - The server listens on 127.0.0.1 only, so the tunnel is its only way in. `/status`
-     stays on its own loopback port, which the tunnel doesn't carry.
+Set up on Rogue's PC on 19 Dec 2026:
+
+1. **Server:** `~/.local/bin/atp-feeds`, settings in `~/.config/atp-feeds/feeds.toml`,
+   keys in `~/.config/atp-feeds/keys.env` (mode 600, empty until Rogue fills it in). It
+   runs as the user service `atp-feeds` (`rust/feeds/atp-feeds.service`): two cores,
+   nice 10, 512 MB cap, restart on failure, and linger starts it at boot. After adding or
+   changing keys: `systemctl --user restart atp-feeds` (keys are read at start).
+2. **Tunnel:** `~/.local/bin/cloudflared` (2026.12.2, checksum checked against the release
+   notes) runs as the user service `atp-tunnel` (`rust/feeds/atp-tunnel.service`). It only
+   connects outwards: no router port is open, and the home address stays hidden. It
+   carries the phone port only, so `/status` stays on this PC.
+   - **No domain yet, so it's a quick tunnel:** a random `https://<words>.trycloudflare.com`
+     address that changes every time the tunnel restarts (a reboot included). Cloudflare
+     offers quick tunnels for testing, with no uptime promise. Today's address:
+     `journalctl --user -u atp-tunnel -o cat | grep -o 'https://[a-z0-9-]*\.trycloudflare\.com' | tail -1`
+   - **With a domain on Cloudflare:** `cloudflared tunnel login`, `cloudflared tunnel create
+     atp`, route `atp.<domain>` to it, and change the service to `tunnel run atp`. The
+     address then stays the same.
+3. **Checked from outside:** `/healthz` gives ok, an unknown path 404, `/status` 404, and
+   live feeds 503 until the keys are in.
 4. **Safety from outside:**
    - The same path allowlist, GET only, and phone headers dropped.
    - Agency calls are set by the budget whatever the traffic, so a flood can't get our
