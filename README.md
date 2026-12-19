@@ -409,6 +409,18 @@ and new planning ones under Trips. Each setting is described below.
   on the map coloured by that. Where riding isn't allowed (steps, footpaths where the state
   doesn't allow it, ways marked no bikes, against a one-way street) the route walks it, and
   says so. Earlier and Later move a quarter of an hour. Bike trips aren't pinned yet.
+- **Voice directions** (on the Map tab, under a bike or scooter option): spoken turn by
+  turn as you ride, with the screen off or the phone in a pocket on Android (a location
+  service with its own notification and Stop button; music turns down while it speaks), and
+  while ATP is open on iPhone. A crossing comes before the turn it leads to: "In 200 metres,
+  cross Sydney Road at the lights, then turn left onto the Upfield bike path". It says each
+  turn once ahead of it (about 20 seconds at your speed) and again just before (earlier for
+  a crossing or getting off to walk), how far to the next turn after a long stretch, and
+  where you have to walk the bike or scooter. Off the route for three fixes, it plans again
+  from where you are. On a bike and train trip it guides the ride to the station, then goes
+  on near the station you get off at. Street and path names come with the street map (a
+  `names.bin` beside `bikes.bin`); paths without a name of their own take their signed
+  route's ("Capital City Trail").
 - **Settings > Trips**: **What you ride** (Bike, E-bike, E-scooter), **Longest ride in one
   trip** (no limit, or 5 to 40 km: with a motor each metre climbed counts as about 18 m of
   range; routes over it are listed saying so, and bike and train trips keep the riding in

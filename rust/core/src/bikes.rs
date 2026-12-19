@@ -166,6 +166,18 @@ pub struct BikeInfo {
     pub edge: Vec<u8>,
     pub elev_dm: Vec<i16>,
     pub node: Vec<u8>,
+    /// Street and path names, for spoken directions (a third zip entry, `names.bin`, from
+    /// December 2026's second map on): each edge's name as an index into `names` plus one,
+    /// 0 for none. Both empty when the map has no names.
+    pub names: Vec<String>,
+    pub edge_name: Vec<u32>,
+}
+
+#[derive(Serialize, Deserialize, Default)]
+struct NamesPacked {
+    version: u32,
+    names: Vec<String>,
+    edge_name: Vec<u32>,
 }
 
 const VERSION: u32 = 1;
@@ -186,7 +198,38 @@ fn options() -> impl bincode::Options {
 
 impl BikeInfo {
     pub fn memory_bytes(&self) -> usize {
-        self.edge.len() + self.elev_dm.len() * 2 + self.node.len()
+        self.edge.len() + self.elev_dm.len() * 2 + self.node.len() + self.edge_name.len() * 4 + self.names.iter().map(|n| n.len() + 24).sum::<usize>()
+    }
+
+    /// Edge `e`'s name, if it has one.
+    pub fn name(&self, e: u32) -> Option<&str> {
+        let k = *self.edge_name.get(e as usize)?;
+        if k == 0 {
+            return None;
+        }
+        self.names.get(k as usize - 1).map(|s| s.as_str())
+    }
+
+    /// The names entry for the file, edges in `order`; None when there are no names.
+    pub(crate) fn packed_names(&self, order: &[usize]) -> Option<Result<Vec<u8>, String>> {
+        use bincode::Options;
+        if self.edge_name.is_empty() {
+            return None;
+        }
+        let p = NamesPacked { version: VERSION, names: self.names.clone(), edge_name: order.iter().map(|&e| self.edge_name[e]).collect() };
+        Some(options().serialize(&p).map_err(|e| e.to_string()))
+    }
+
+    /// Adds the names entry read from the file (edges in file order, as the map is read).
+    pub(crate) fn add_names(&mut self, bytes: &[u8]) -> Result<(), String> {
+        use bincode::Options;
+        let p: NamesPacked = options().deserialize(bytes).map_err(|e| e.to_string())?;
+        if p.version != VERSION || p.edge_name.len() != self.edge.len() || p.edge_name.iter().any(|&k| k as usize > p.names.len()) {
+            return Err("names don't fit the street map".into());
+        }
+        self.names = p.names;
+        self.edge_name = p.edge_name;
+        Ok(())
     }
 
     pub fn has_heights(&self) -> bool {
@@ -222,7 +265,7 @@ impl BikeInfo {
             last = last.wrapping_add(d);
             elev_dm.push(last.clamp(i16::MIN as i32, i16::MAX as i32) as i16);
         }
-        Ok(BikeInfo { edge: p.edge, elev_dm, node: p.node })
+        Ok(BikeInfo { edge: p.edge, elev_dm, node: p.node, ..Default::default() })
     }
 }
 
@@ -460,6 +503,20 @@ pub struct BikeRoute {
     pub unpaved_m: f64,
     /// The way, a piece per stretch of one [Part].
     pub pieces: Vec<(Part, Vec<LatLon>)>,
+    /// The edges ridden, in order, for directions (see [crate::guidance]).
+    pub path: Vec<Ridden>,
+}
+
+/// One edge of a route, or part of one at either end.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Ridden {
+    pub edge: u32,
+    /// Ridden from the edge's first node toward its second.
+    pub forward: bool,
+    pub part: Part,
+    pub metres: f64,
+    /// The junction it ends at; None for the last part, which ends at the destination.
+    pub end_node: Option<u32>,
 }
 
 impl BikeRoute {
@@ -616,6 +673,18 @@ impl<'a> BikeMap<'a> {
 
     pub fn has_heights(&self) -> bool {
         self.info.has_heights()
+    }
+
+    pub(crate) fn streets(&self) -> &'a Streets {
+        self.s
+    }
+
+    pub(crate) fn info(&self) -> &'a BikeInfo {
+        self.info
+    }
+
+    pub(crate) fn has_lights(&self, v: u32) -> bool {
+        self.info.node.get(v as usize).is_some_and(|f| f & SIGNALS != 0)
     }
 
     fn height(&self, v: u32) -> Option<f64> {
@@ -983,10 +1052,12 @@ impl<'m, 'a> Search<'m, 'a> {
             }
         };
         let mut heights: Vec<f64> = Vec::new();
+        let mut path: Vec<Ridden> = Vec::new();
         if how == 2 {
             let forward = sb.along_dm >= sa.along_dm;
             let part = m.part(sa.edge, forward, &self.rider);
             let dm = (sb.along_dm as f64 - sa.along_dm as f64).abs();
+            path.push(Ridden { edge: sa.edge, forward, part, metres: dm / 10.0, end_node: None });
             if rough(sa.edge) {
                 unpaved_m += dm / 10.0;
             }
@@ -1011,6 +1082,7 @@ impl<'m, 'a> Search<'m, 'a> {
             let part0 = m.part(sa.edge, forward0, &self.rider);
             add(part0, vec![start, sa.position()], 0.0, &mut pieces);
             let dm0 = (first_to as f64 - sa.along_dm as f64).abs();
+            path.push(Ridden { edge: sa.edge, forward: forward0, part: part0, metres: dm0 / 10.0, end_node: Some(v) });
             if rough(sa.edge) {
                 unpaved_m += dm0 / 10.0;
             }
@@ -1023,12 +1095,14 @@ impl<'m, 'a> Search<'m, 'a> {
                 if rough(pe) {
                     unpaved_m += len as f64 / 10.0;
                 }
+                path.push(Ridden { edge: pe, forward, part: m.part(pe, forward, &self.rider), metres: len as f64 / 10.0, end_node: Some(reached) });
                 add(m.part(pe, forward, &self.rider), s.edge_part(pe, a, b), len as f64, &mut pieces);
                 heights.extend(m.height(reached));
             }
             let from_end = if how == 0 { 0 } else { s.len_dm[e as usize] };
             let forward = how == 0;
             let dm1 = (sb.along_dm as f64 - from_end as f64).abs();
+            path.push(Ridden { edge: e, forward, part: m.part(e, forward, &self.rider), metres: dm1 / 10.0, end_node: None });
             if rough(e) {
                 unpaved_m += dm1 / 10.0;
             }
@@ -1055,7 +1129,7 @@ impl<'m, 'a> Search<'m, 'a> {
         } else {
             (None, None)
         };
-        Some(BikeRoute { rider: self.rider, metres, seconds: secs, climb_m, descent_m, by_part, unpaved_m, pieces })
+        Some(BikeRoute { rider: self.rider, metres, seconds: secs, climb_m, descent_m, by_part, unpaved_m, pieces, path })
     }
 }
 
@@ -1092,7 +1166,7 @@ mod tests {
         }
         let mut s = Streets::from_parts("melbourne", "2026-12-01", &nodes, &edges);
         let elev = if heights { (0..15).map(|v| if v % 5 == 2 { 200 } else { 0 }).collect() } else { Vec::new() };
-        s.set_bikes(BikeInfo { edge: bytes, elev_dm: elev, node: vec![0; 15] });
+        s.set_bikes(BikeInfo { edge: bytes, elev_dm: elev, node: vec![0; 15], ..Default::default() });
         s
     }
 

@@ -177,6 +177,7 @@ fn bike_only(inp: &Input, r: &BikeRoute, start: Seconds, pa: LatLon, pb: LatLon)
         depart_at: start,
         arrive_at: end,
         legs: vec![leg],
+        rides: vec![(r.clone(), format!("You've arrived at {to}."))],
         map: Some(JourneyMap {
             legs: r.map_legs(),
             stops: vec![
@@ -246,6 +247,13 @@ fn with_train(
     }
     map.stops.insert(0, MapStop { station: inp.from, name: from_name.clone(), at: pa, role: MapStopRole::Start });
     let mut walk_mins = r0.walk_minutes();
+    let thing = noun(inp).to_lowercase();
+    let at_first = if after.is_some() {
+        format!("You're at {first_name}. Take the {thing} on board.")
+    } else {
+        format!("You're at {first_name}. Park the {thing} there.")
+    };
+    let mut rides = vec![(r0.clone(), at_first)];
     if let (Some((r1, start1)), Some(pb)) = (after, pb) {
         let last = j.legs.last().unwrap().to();
         let to_name = tt.station(inp.to).name.clone();
@@ -261,6 +269,7 @@ fn with_train(
         }
         map.stops.push(MapStop { station: inp.to, name: to_name, at: pb, role: MapStopRole::End });
         walk_mins += r1.walk_minutes();
+        rides.push((r1.clone(), format!("You've arrived at {}.", tt.station(inp.to).name)));
         map.legs.extend(r1.map_legs());
     }
     bike_legs.extend(std::mem::take(&mut map.legs));
@@ -277,6 +286,7 @@ fn with_train(
         arrive_at: end,
         platform: legs.iter().find(|l| l.kind != "walk" && l.kind != "bike").map(|l| l.platform.clone()).unwrap_or_default(),
         bus_note: note.to_string(),
+        rides,
         legs,
         map: Some(map),
         ..Default::default()
@@ -405,7 +415,7 @@ mod tests {
         let nodes: Vec<(i32, i32)> = (0..=10).map(|k| ((lat * 1e6) as i32, ((144.9 + k as f64 * step) * 1e6).round() as i32)).collect();
         let edges: Vec<RawEdge> = (0..10).map(|k| RawEdge { a: k, b: k + 1, len_dm: 10_000, flags: crate::streets::ROAD, points: vec![] }).collect();
         let mut s = Streets::from_parts("melbourne", "2026-12-01", &nodes, &edges);
-        s.set_bikes(BikeInfo { edge: vec![edge_byte(2, KIND_ROAD, false, 0); 10], elev_dm: Vec::new(), node: vec![0; 11] });
+        s.set_bikes(BikeInfo { edge: vec![edge_byte(2, KIND_ROAD, false, 0); 10], elev_dm: Vec::new(), node: vec![0; 11], ..Default::default() });
         let st = |id: &str, k: f64| {
             let p = at(k);
             Station { gtfs_id: id.into(), name: id.into(), area: String::new(), lat: p.lat, lon: p.lon }

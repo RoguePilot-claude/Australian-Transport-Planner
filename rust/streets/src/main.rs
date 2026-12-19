@@ -71,6 +71,8 @@ fn main() {
     let km_road = |st: u8| -> f64 {
         edges.iter().zip(&info.edge).filter(|(_, &b)| bikes::kind_of(b) == bikes::KIND_ROAD && bikes::stress_of(b) == st).map(|(e, _)| e.len_dm as f64 / 10_000.0).sum()
     };
+    let named = info.edge_name.iter().filter(|&&k| k != 0).count();
+    println!("bench: {city} names: {} names on {named} of {} stretches", info.names.len(), edges.len());
     let signals = info.node.iter().filter(|&&f| f & bikes::SIGNALS != 0).count();
     let heights = info.elev_dm.iter().filter(|&&h| h != bikes::NO_HEIGHT).count();
     println!(
@@ -119,6 +121,7 @@ fn bench_bikes(s: &Streets, nodes: &[(i32, i32)]) {
     let mut tried = 0;
     let mut total_ms = 0.0;
     let mut worst_ms: f64 = 0.0;
+    let mut said = false;
     for k in 0..12usize {
         let (a, b) = (at((k * 7919 * 104_729) % n), at((k * 15_485_863 + 31) % n));
         let d = geo::metres(a, b);
@@ -132,6 +135,15 @@ fn bench_bikes(s: &Streets, nodes: &[(i32, i32)]) {
             total_ms += ms;
             worst_ms = worst_ms.max(ms);
             tried += 1;
+            if let (Some(r), true) = (&r, !said && p == Profile::Quieter) {
+                // What the spoken directions say on a real route, to read in the log.
+                said = true;
+                let g = trainplanner_core::guidance::Guide::new(&m, r, "You've arrived.");
+                println!("bench: directions, {} things to say:", g.maneuvers.len());
+                for mv in g.maneuvers.iter().take(15) {
+                    println!("bench:   {:.0} m: {}", mv.along_m, g.words(mv, None));
+                }
+            }
             if let Some(r) = r {
                 println!(
                     "bench: bike {:.1} km apart, {}: {} min, {}, {} ({:.0}% off busy roads), {ms:.0} ms",
@@ -438,6 +450,8 @@ struct Way {
     flags: u8,
     bike: u8,
     ground: bool,
+    /// Index into the names plus one, 0 for none.
+    name: u32,
 }
 
 /// A stretch with its bike byte (for its first node to its second).
@@ -445,6 +459,7 @@ struct Way {
 struct Edge {
     raw: RawEdge,
     bike: u8,
+    name: u32,
 }
 
 impl Edge {
@@ -466,21 +481,29 @@ type NodeOf<'a> = dyn FnMut(i64, (i32, i32), &mut Vec<(i32, i32)>) -> u32 + 'a;
 fn read(path: &str, dem: Option<&Dem>) -> Result<Graph, String> {
     // Pass 0: ways on signed bike routes (route=bicycle relations), which count as a step
     // calmer: councils sign them along quieter streets.
-    let mut signed: std::collections::HashSet<i64> = std::collections::HashSet::new();
+    // Their names, too, for spoken directions on paths that have none of their own ("the
+    // Capital City Trail").
+    let mut signed: HashMap<i64, String> = HashMap::new();
     ElementReader::from_path(path)
         .map_err(|e| e.to_string())?
         .for_each(|el| {
             if let Element::Relation(r) = el {
                 if r.tags().any(|(k, v)| k == "route" && (v == "bicycle" || v == "mtb")) {
+                    let name = r.tags().find(|(k, _)| *k == "name").map(|(_, v)| v.to_string()).unwrap_or_default();
                     for m in r.members() {
                         if m.member_type == osmpbf::RelMemberType::Way {
-                            signed.insert(m.member_id);
+                            let e = signed.entry(m.member_id).or_default();
+                            if e.is_empty() {
+                                e.clone_from(&name);
+                            }
                         }
                     }
                 }
             }
         })
         .map_err(|e| e.to_string())?;
+    let mut name_ix: HashMap<String, u32> = HashMap::new();
+    let mut names: Vec<String> = Vec::new();
     // Pass 1: walkable and rideable ways.
     let mut ways: Vec<Way> = Vec::new();
     let mut used: HashMap<i64, u16> = HashMap::new();
@@ -492,9 +515,20 @@ fn read(path: &str, dem: Option<&Dem>) -> Result<Graph, String> {
                 let walk = walk_flags(&tags);
                 if let Some(flags) = walk.or_else(|| bike_only_flags(&tags)) {
                     let mut bike = bike_byte(&tags, walk.is_some());
-                    if signed.contains(&w.id()) {
+                    let route = signed.get(&w.id());
+                    if route.is_some() {
                         bike = calmer(bike);
                     }
+                    let own = tags.get("name").copied().unwrap_or("").trim();
+                    let label = if own.is_empty() { route.map(|r| r.trim()).unwrap_or("") } else { own };
+                    let name = if label.is_empty() {
+                        0
+                    } else {
+                        *name_ix.entry(label.to_string()).or_insert_with(|| {
+                            names.push(label.to_string());
+                            names.len() as u32
+                        })
+                    };
                     let ground = !off_ground(&tags);
                     let refs: Vec<i64> = w.refs().collect();
                     if refs.len() >= 2 {
@@ -504,7 +538,7 @@ fn read(path: &str, dem: Option<&Dem>) -> Result<Graph, String> {
                             let c = used.entry(r).or_insert(0);
                             *c = c.saturating_add(add);
                         }
-                        ways.push(Way { refs, flags, bike, ground });
+                        ways.push(Way { refs, flags, bike, ground, name });
                     }
                 }
             }
@@ -575,7 +609,7 @@ fn read(path: &str, dem: Option<&Dem>) -> Result<Graph, String> {
                             let a = node_of(run[start].0, run[start].1, nodes);
                             let b = node_of(run[k].0, run[k].1, nodes);
                             let inner = simplify(&pts, 1.5);
-                            edges.push(Edge { raw: RawEdge { a, b, len_dm: (len_m * 10.0).round() as u32, flags: w.flags, points: inner }, bike: w.bike });
+                            edges.push(Edge { raw: RawEdge { a, b, len_dm: (len_m * 10.0).round() as u32, flags: w.flags, points: inner }, bike: w.bike, name: w.name });
                         }
                         start = k;
                     }
@@ -603,7 +637,9 @@ fn read(path: &str, dem: Option<&Dem>) -> Result<Graph, String> {
     let (nodes, edges) = merge_through_nodes(nodes, edges, &kept);
     let (nodes, edges) = drop_small_pieces(nodes, edges, 300.0);
     let (nodes, edges) = sort_nodes(nodes, edges);
-    let info = bike_info(&nodes, &edges, &on_ground, &lights, dem.is_some().then_some(&height));
+    let mut info = bike_info(&nodes, &edges, &on_ground, &lights, dem.is_some().then_some(&height));
+    info.edge_name = edges.iter().map(|e| e.name).collect();
+    info.names = names;
     Ok((nodes, edges.into_iter().map(|e| e.raw).collect(), info))
 }
 
@@ -723,7 +759,7 @@ fn bike_info(
             }
         }
     }
-    BikeInfo { edge: edges.iter().map(|e| e.bike).collect(), elev_dm, node }
+    BikeInfo { edge: edges.iter().map(|e| e.bike).collect(), elev_dm, node, ..Default::default() }
 }
 
 fn metres(a: (i32, i32), b: (i32, i32)) -> f64 {
@@ -800,8 +836,8 @@ fn merge_through_nodes(nodes: Vec<(i32, i32)>, mut edges: Vec<Edge>, keep: &[boo
         if second.raw.b == v {
             second = second.flipped();
         }
-        if first.raw.a == second.raw.b || first.bike != second.bike {
-            continue; // a loop, or different for bikes
+        if first.raw.a == second.raw.b || first.bike != second.bike || first.name != second.name {
+            continue; // a loop, or different for bikes or by name
         }
         let mut points = first.raw.points;
         points.push(nodes[v as usize]);
@@ -809,6 +845,7 @@ fn merge_through_nodes(nodes: Vec<(i32, i32)>, mut edges: Vec<Edge>, keep: &[boo
         edges[e1] = Edge {
             raw: RawEdge { a: first.raw.a, b: second.raw.b, len_dm: first.raw.len_dm + second.raw.len_dm, flags: first.raw.flags, points },
             bike: first.bike,
+            name: first.name,
         };
         alive[e2] = false;
         let y = second.raw.b as usize;
@@ -971,7 +1008,7 @@ mod tests {
     #[test]
     fn two_stretches_through_a_plain_node_become_one() {
         let nodes = vec![(0, 0), (0, 100), (0, 200), (100, 100)];
-        let e = |a, b, flags| Edge { raw: RawEdge { a, b, len_dm: 100, flags, points: vec![] }, bike: 0 };
+        let e = |a, b, flags| Edge { raw: RawEdge { a, b, len_dm: 100, flags, points: vec![] }, bike: 0, name: 0 };
         let (_, merged) = merge_through_nodes(nodes.clone(), vec![e(0, 1, 0), e(1, 2, 0)], &[]);
         assert_eq!(merged.len(), 1);
         assert_eq!((merged[0].raw.a, merged[0].raw.b, merged[0].raw.len_dm), (0, 2, 200));
@@ -982,7 +1019,7 @@ mod tests {
         // A hilltop stays.
         assert_eq!(merge_through_nodes(nodes.clone(), vec![e(0, 1, 0), e(1, 2, 0)], &[false, true]).1.len(), 2);
         // A one-way street on both sides of the node, the same way, joins; met head on, it doesn't.
-        let ow = |a, b, way: i8| Edge { raw: RawEdge { a, b, len_dm: 100, flags: 0, points: vec![] }, bike: bikes::edge_byte(2, bikes::KIND_ROAD, false, way) };
+        let ow = |a, b, way: i8| Edge { raw: RawEdge { a, b, len_dm: 100, flags: 0, points: vec![] }, bike: bikes::edge_byte(2, bikes::KIND_ROAD, false, way), name: 0 };
         let joined = merge_through_nodes(nodes.clone(), vec![ow(0, 1, 1), ow(2, 1, -1)], &[]).1;
         assert_eq!(joined.len(), 1);
         let j = &joined[0];

@@ -84,6 +84,8 @@ const ENTRY: &str = "streets.bin";
 /// The bike layer, beside the walking map in the same zip (see [crate::bikes]); apps made
 /// before it read only [ENTRY] and never see it.
 const BIKE_ENTRY: &str = "bikes.bin";
+/// Street and path names for spoken directions, beside the bike layer.
+const NAME_ENTRY: &str = "names.bin";
 const NONE: u32 = u32::MAX;
 /// Grid cells for finding the street nearest a point: about 220 m north to south.
 const CELL_DEG: f64 = 0.002;
@@ -277,6 +279,7 @@ impl Streets {
         assert_eq!(b.edge.len(), self.ea.len(), "a bike byte for each edge");
         assert!(b.elev_dm.is_empty() || b.elev_dm.len() == self.lat.len(), "a height for each node, or none");
         assert_eq!(b.node.len(), self.lat.len(), "flags for each node");
+        assert!(b.edge_name.is_empty() || b.edge_name.len() == self.ea.len(), "a name for each edge, or none");
         self.bikes = Some(b);
     }
 
@@ -330,6 +333,10 @@ impl Streets {
             Some(b) => Some(b.packed(&order).map_err(std::io::Error::other)?),
             None => None,
         };
+        let name_bytes = match self.bikes.as_ref().and_then(|b| b.packed_names(&order)) {
+            Some(r) => Some(r.map_err(std::io::Error::other)?),
+            None => None,
+        };
         let tmp = path.with_extension("tmp");
         {
             let mut zip = zip::ZipWriter::new(std::fs::File::create(&tmp)?);
@@ -339,6 +346,10 @@ impl Streets {
             if let Some(bb) = bike_bytes {
                 zip.start_file(BIKE_ENTRY, opts).map_err(std::io::Error::other)?;
                 zip.write_all(&bb)?;
+            }
+            if let Some(nb) = name_bytes {
+                zip.start_file(NAME_ENTRY, opts).map_err(std::io::Error::other)?;
+                zip.write_all(&nb)?;
             }
             zip.finish().map_err(std::io::Error::other)?;
         }
@@ -361,10 +372,14 @@ impl Streets {
             entry.read_to_end(&mut bytes).map_err(|e| e.to_string())?;
         }
         // The bike layer: a damaged or newer one leaves walking as it is.
-        let bike_bytes: Option<Vec<u8>> = zip.by_name(BIKE_ENTRY).ok().and_then(|mut e| {
-            let mut b = Vec::with_capacity(e.size() as usize);
-            e.read_to_end(&mut b).ok().map(|_| b)
-        });
+        let mut entry = |name: &str| -> Option<Vec<u8>> {
+            zip.by_name(name).ok().and_then(|mut e| {
+                let mut b = Vec::with_capacity(e.size() as usize);
+                e.read_to_end(&mut b).ok().map(|_| b)
+            })
+        };
+        let bike_bytes = entry(BIKE_ENTRY);
+        let name_bytes = entry(NAME_ENTRY);
         let p: Packed = options().deserialize(&bytes).map_err(|e| format!("street map: {e}"))?;
         if p.version != VERSION {
             return Err(format!("street map version {} (this app reads {VERSION})", p.version));
@@ -413,6 +428,10 @@ impl Streets {
         }
         s.index();
         s.bikes = bike_bytes.and_then(|b| crate::bikes::BikeInfo::unpacked(&b, n, m).ok());
+        if let (Some(b), Some(nb)) = (s.bikes.as_mut(), name_bytes) {
+            // Names that don't fit are left out; routes work without them.
+            let _ = b.add_names(&nb);
+        }
         Ok(s)
     }
 

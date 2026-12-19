@@ -106,6 +106,9 @@ pub struct OptionView {
     pub others: usize,
     /// Where [Session::plan_trains] put it, so [Session::sort_plan] can go back to that order.
     pub plan_order: usize,
+    /// For a bike or scooter option: each ride, with what's said on arriving, for spoken
+    /// directions ([crate::guidance]).
+    pub rides: Vec<(crate::bikes::BikeRoute, String)>,
 }
 
 /// What the map says about a live train that was tapped.

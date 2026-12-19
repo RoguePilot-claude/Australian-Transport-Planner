@@ -34,7 +34,7 @@ LIB="$ROOT/target/$TARGET/release/libtrainplanner_android.a"
 NATIVE=$(sed -n 's/.*native-static-libs: //p' "$OUT/cargo.log" | tail -1 | perl -pe 's/\e\[[0-9;]*m//g')
 FRAMEWORKS="-framework Foundation -framework UIKit -framework CoreFoundation -framework CoreGraphics -framework CoreText \
   -framework QuartzCore -framework Metal -framework CoreLocation -framework UserNotifications -framework EventKit \
-  -framework EventKitUI -framework Network -framework Security -framework SystemConfiguration -lobjc -lc++ -liconv"
+  -framework EventKitUI -framework AVFoundation -framework Network -framework Security -framework SystemConfiguration -lobjc -lc++ -liconv"
 SYSROOT=$(xcrun --sdk "$SDK" --show-sdk-path)
 # shellcheck disable=SC2086
 xcrun --sdk "$SDK" clang -target "$CLANG_TARGET" -isysroot "$SYSROOT" -o "$APP/ATP" "$LIB" $NATIVE $FRAMEWORKS \

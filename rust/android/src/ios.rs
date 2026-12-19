@@ -17,6 +17,8 @@
 //! - TimetableJob: the weekly timetable update, when the app opens on Wi-Fi (not on mobile
 //!   data or Low Data Mode), since iOS has no job that runs whenever the app likes.
 //! - Restart: iOS apps can't start themselves again, so switching city asks to close ATP.
+//! - RideGuide: spoken directions while riding, with AVSpeechSynthesizer in Australian English
+//!   (the app follows the ride while it's open; see ride.rs).
 //! - Widgets: none yet on iOS (WidgetKit needs an App Group, which a free Apple ID can't sign).
 //!
 //! [main] is the app's entry point: the app's folders, notifications and lifecycle, then
@@ -178,6 +180,10 @@ pub fn call(class: &str, method: &str, arg: Arg) -> Result<String, String> {
         ("AccessBridge", "update") => {
             let t = text().to_string();
             on_main(move |mtm| voiceover::update(mtm, &t)).map(ok)
+        }
+        ("RideGuide", "speak") => {
+            let t = text().to_string();
+            on_main(move |_| speak(&t)).map(ok)
         }
         _ => Err(format!("{class}.{method} isn't on iOS")),
     }
@@ -1277,4 +1283,37 @@ fn app_state(mtm: MainThreadMarker) -> Option<UIApplicationState> {
 #[allow(dead_code)]
 fn view_of(vc: &UIViewController) -> Option<Retained<UIView>> {
     vc.view()
+}
+
+// ---------------------------------------------------------------------------------------
+// Spoken directions (ride.rs): AVSpeechSynthesizer, found by name so nothing else changes.
+
+thread_local! {
+    static SYNTH: RefCell<Option<Retained<AnyObject>>> = const { RefCell::new(None) };
+}
+
+fn speak(text: &str) {
+    let (Some(synth_class), Some(utt_class)) = (AnyClass::get(c"AVSpeechSynthesizer"), AnyClass::get(c"AVSpeechUtterance")) else {
+        log::warn!("ride: no speech on this phone");
+        return;
+    };
+    SYNTH.with(|cell| {
+        let mut cell = cell.borrow_mut();
+        if cell.is_none() {
+            let synth: Retained<AnyObject> = unsafe { msg_send![synth_class, new] };
+            *cell = Some(synth);
+        }
+        let Some(synth) = cell.as_ref() else { return };
+        let words = NSString::from_str(text);
+        let utterance: Option<Retained<AnyObject>> = unsafe { msg_send![utt_class, speechUtteranceWithString: &*words] };
+        let Some(utterance) = utterance else { return };
+        if let Some(voice_class) = AnyClass::get(c"AVSpeechSynthesisVoice") {
+            let lang = NSString::from_str("en-AU");
+            let voice: Option<Retained<AnyObject>> = unsafe { msg_send![voice_class, voiceWithLanguage: &*lang] };
+            if let Some(v) = voice {
+                let _: () = unsafe { msg_send![&*utterance, setVoice: &*v] };
+            }
+        }
+        let _: () = unsafe { msg_send![&**synth, speakUtterance: &*utterance] };
+    });
 }

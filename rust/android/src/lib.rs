@@ -48,6 +48,7 @@ slint::include_modules!();
 mod access;
 mod appcheck;
 mod location;
+mod ride;
 mod tiles_store;
 mod update;
 mod walking;
@@ -673,6 +674,7 @@ pub fn run(base_dir: PathBuf, external_dir: Option<PathBuf>) -> Result<(), slint
     appcheck::start(&ui, &app);
     wire_options(&ui, &app);
     wire_map_view(&ui, &app);
+    wire_ride(&ui, &app);
     wire_map_search(&ui, &app);
     wire_location(&ui, &app);
     wire_map_picks(&ui, &app);
@@ -694,6 +696,7 @@ pub fn run(base_dir: PathBuf, external_dir: Option<PathBuf>) -> Result<(), slint
         }
         open_pinned_if_asked(ui, app);
         location_tick(ui, app);
+        ride_tick(ui);
     });
     let glide_timer = every(&ui, &app, Duration::from_millis(80), glide_tick);
     // TalkBack: whether it's on every few seconds, and while it is, what's on screen.
@@ -3051,11 +3054,69 @@ fn show_selected_map(ui: &AppWindow, app: &Shared) {
             None => (String::new(), String::new(), Vec::new(), true),
         }
     };
+    let can_ride = {
+        let g = app.lock().unwrap();
+        !g.map_pinned && !g.route_hidden && g.views.get(g.selected).is_some_and(|v| !v.rides.is_empty())
+    };
+    ui.set_ride_can_start(can_ride);
     ui.set_map_title(title.into());
     ui.set_map_subtitle(subtitle.into());
     ui.set_map_legend(ModelRc::new(VecModel::from(legend)));
     ui.set_map_empty(empty);
     draw_map(ui, app);
+}
+
+/// Voice directions on the map: starting them for the bike or scooter option shown, and
+/// stopping them (ride.rs).
+fn wire_ride(ui: &AppWindow, app: &Shared) {
+    let weak = ui.as_weak();
+    let a = app.clone();
+    ui.on_ride_start(move || {
+        let ui = weak.unwrap();
+        let (streets, rides, max_ride) = {
+            let g = a.lock().unwrap();
+            let s = g.session.settings();
+            (
+                g.session.streets(),
+                g.views.get(g.selected).map(|v| v.rides.clone()).unwrap_or_default(),
+                (s.max_ride_km > 0).then_some(s.max_ride_km as f64 * 1000.0),
+            )
+        };
+        let Some(streets) = streets else {
+            ui.set_map_note("Voice directions need the street map: Settings > Map, Download walking map.".into());
+            return;
+        };
+        if location::permission() != location::Permission::Granted {
+            location::start();
+            ui.set_map_note("Allow location, then tap Voice directions again.".into());
+            return;
+        }
+        match ride::start(streets, rides, max_ride) {
+            Ok(banner) => {
+                ui.set_ride_on(true);
+                ui.set_ride_banner(banner.into());
+                location::follow(true);
+            }
+            Err(e) => ui.set_map_note(e.into()),
+        }
+    });
+    ui.on_ride_stop(move || {
+        ride::stop();
+    });
+}
+
+/// Each second: the next thing to do on screen while directions are on (and on iPhone, the
+/// ride followed from the map's location).
+fn ride_tick(ui: &AppWindow) {
+    #[cfg(target_os = "ios")]
+    ride::tick();
+    let on = ride::on();
+    if on {
+        ui.set_ride_banner(ride::banner().into());
+    }
+    if ui.get_ride_on() != on {
+        ui.set_ride_on(on);
+    }
 }
 
 fn legend_rows(m: &JourneyMap) -> Vec<LegendRow> {

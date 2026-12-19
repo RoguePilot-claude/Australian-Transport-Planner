@@ -14,6 +14,7 @@ pub mod current;
 pub mod date;
 pub mod freshness;
 pub mod geo;
+pub mod guidance;
 pub mod gtfs;
 pub mod home;
 pub mod departures;

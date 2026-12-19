@@ -30,6 +30,10 @@
     <!-- Installing a newer build the app downloaded (AppInstaller.java). Android still asks
          once to allow installs from this app, and confirms every install itself. -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <!-- Spoken directions while riding (RideGuide.java): a location service that keeps going
+         with the screen off, started only from the open app with Voice directions. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />
 
     <application
         android:hasCode="true"
@@ -111,6 +115,10 @@
             </intent-filter>
         </receiver>
 
+        <service
+            android:name=".RideGuide"
+            android:exported="false"
+            android:foregroundServiceType="location" />
         <service
             android:name=".TimetableJob"
             android:exported="false"

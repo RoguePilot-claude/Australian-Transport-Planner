@@ -1959,6 +1959,13 @@ export component AppWindow inherits Window {
     in-out property <int> expanded: -1;
 
     in property <string> map-title;
+    // Spoken directions for the bike or scooter route on the map (ride.rs): whether the route
+    // shown has rides to guide, whether directions are on, and the next thing to do.
+    in property <bool> ride-can-start;
+    in property <bool> ride-on;
+    in property <string> ride-banner;
+    callback ride-start();
+    callback ride-stop();
     in property <string> map-network;
     in property <[MapLine]> map-lines;
     in property <[MapLine]> map-routes;
@@ -2959,6 +2966,40 @@ export component AppWindow inherits Window {
                 if !root.map-pinned: VerticalLayout {
                     alignment: center;
                     Btn { text: "›"; enabled: root.selected < root.results.length - 1; clicked => { root.select(root.selected + 1); } }
+                }
+            }
+            // Spoken directions: start them for the route shown, then the next thing to do.
+            if root.ride-on || (root.ride-can-start && root.route-shown && root.pick-target == 0 && root.map-finds.length == 0): HorizontalLayout {
+                spacing: 6px;
+                if root.ride-on: Text {
+                    horizontal-stretch: 1;
+                    text: root.ride-banner;
+                    wrap: word-wrap;
+                    font-weight: 600;
+                    color: Look.ink;
+                    vertical-alignment: center;
+                }
+                if !root.ride-on: Text {
+                    horizontal-stretch: 1;
+                    text: "Turn-by-turn, spoken, with the screen off too";
+                    wrap: word-wrap;
+                    font-size: 12px * Type.scale;
+                    color: Look.ink.with-alpha(0.75);
+                    vertical-alignment: center;
+                }
+                VerticalLayout {
+                    alignment: center;
+                    Btn {
+                        text: root.ride-on ? "Stop directions" : "Voice directions";
+                        primary: !root.ride-on;
+                        clicked => {
+                            if root.ride-on {
+                                root.ride-stop();
+                            } else {
+                                root.ride-start();
+                            }
+                        }
+                    }
                 }
             }
             if root.route-shown && root.pick-target == 0 && root.map-finds.length == 0 && root.map-empty: Text {
