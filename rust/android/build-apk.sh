@@ -27,7 +27,7 @@ if [ -z "${CARGO_APK_RELEASE_KEYSTORE:-}" ]; then
   export CARGO_APK_RELEASE_KEYSTORE="$HOME/.android/debug.keystore" CARGO_APK_RELEASE_KEYSTORE_PASSWORD=android
 fi
 cargo apk build --release --target "$TARGET"
-APK="$(cd .. && pwd)/target/release/apk/MelbourneTrainPlannerRust.apk"
+APK="$(cd .. && pwd)/target/release/apk/AustralianTransportPlanner.apk"
 
 # cargo-apk can't add Java code or a widget, so rebuild the APK around its native libraries
 # with the SDK's own tools: our manifest and widget resources (aapt2), the widget class

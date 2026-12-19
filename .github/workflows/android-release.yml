@@ -85,7 +85,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           mkdir out
-          cp rust/target/release/apk/MelbourneTrainPlannerRust.apk out/TrainPlanner-Rust-arm64.apk
+          cp rust/target/release/apk/AustralianTransportPlanner.apk out/TrainPlanner-Rust-arm64.apk
           if [ "${GITHUB_REF_TYPE}" = tag ]; then
             TAG="$GITHUB_REF_NAME"; TITLE="$GITHUB_REF_NAME"; PRE=""
             case "$TAG" in *-*) PRE="--prerelease" ;; esac  # v0.2.0-test1 is a test build

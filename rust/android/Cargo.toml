@@ -23,7 +23,7 @@ slint-build = "1.19.1"
 
 [package.metadata.android]
 package = "au.trainplanner.rust"
-apk_name = "MelbourneTrainPlannerRust"
+apk_name = "AustralianTransportPlanner"
 build_targets = ["aarch64-linux-android", "x86_64-linux-android"]
 # Slint draws with Skia (C++), which needs the NDK's libc++_shared.so in the APK.
 # build-apk.sh copies it here from your NDK before building.

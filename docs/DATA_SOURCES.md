@@ -216,7 +216,7 @@ whatever zone the phone is in.
 
 ## New app builds
 
-- GitHub's REST API, no account: `https://api.github.com/repos/RoguePilot-claude/Melbourne-train-planner/releases?per_page=30`.
+- GitHub's REST API, no account: `https://api.github.com/repos/RoguePilot-claude/Australian-Transport-Planner/releases?per_page=30`.
   Unauthenticated calls are limited to 60 an hour per address; the app asks at most about
   once a day. Only links on github.com (and GitHub's download host) are opened.
 

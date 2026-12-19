@@ -467,7 +467,7 @@ cargo install cargo-apk
 sdkmanager "ndk;30.0.16248370"
 export ANDROID_HOME=~/Android/Sdk
 rust/android/build-apk.sh          # phone (arm64); `x86_64` for the emulator
-adb install rust/target/release/apk/MelbourneTrainPlannerRust.apk
+adb install rust/target/release/apk/AustralianTransportPlanner.apk
 ```
 cargo-apk can't add Java code, so `build-apk.sh` rebuilds the APK around cargo-apk's native
 libraries with the SDK's aapt2, javac, d8, zipalign and apksigner, adding the widget and the

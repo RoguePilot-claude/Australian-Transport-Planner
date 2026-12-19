@@ -68,7 +68,7 @@ pub fn show(ui: &AppWindow, dir: &Path) {
 /// Asks GitHub for its list of releases and returns the newest build with an APK.
 fn fetch() -> Result<Option<appupdate::Release>, String> {
     let resp = ureq::get(RELEASES_URL)
-        .set("User-Agent", "Melbourne-train-planner-app")
+        .set("User-Agent", "Australian-Transport-Planner-app")
         .set("Accept", "application/vnd.github+json")
         .timeout(Duration::from_secs(20))
         .call()
@@ -206,7 +206,7 @@ fn fetch_apk(dir: &Path, r: &appupdate::Release, progress: &dyn Fn(String, f32))
     let agent = ureq::AgentBuilder::new()
         .timeout_connect(Duration::from_secs(20))
         .timeout_read(Duration::from_secs(60))
-        .user_agent("Melbourne-train-planner-app")
+        .user_agent("Australian-Transport-Planner-app")
         .build();
     let resp = agent.get(&r.apk_url).call().map_err(|e| match e {
         ureq::Error::Status(code, _) => format!("The download failed (GitHub answered {code}). Try again later."),

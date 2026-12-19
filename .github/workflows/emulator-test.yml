@@ -92,7 +92,7 @@ jobs:
           # The timetable as the app keeps it, made here so a test needn't wait for the import.
           (cd rust && cargo run -q --release -p trainplanner-cli -- "$RUNNER_TEMP/gtfs.zip" Westall Upfield 08:00 \
             "$(TZ=Australia/Melbourne date +%F)" --save-cache "$RUNNER_TEMP/feed.cache" | tail -20)
-          export APK=rust/target/release/apk/MelbourneTrainPlannerRust.apk ZIP="$RUNNER_TEMP/gtfs.zip" CACHE="$RUNNER_TEMP/feed.cache"
+          export APK=rust/target/release/apk/AustralianTransportPlanner.apk ZIP="$RUNNER_TEMP/gtfs.zip" CACHE="$RUNNER_TEMP/feed.cache"
           # The keyboard check first, on a fresh install; its result decides the job after
           # the other steps have run.
           keyboard=0

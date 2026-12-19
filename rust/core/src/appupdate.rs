@@ -7,9 +7,9 @@
 use serde::Deserialize;
 
 /// GitHub's list of this repository's releases, newest first. Read without signing in.
-pub const RELEASES_URL: &str = "https://api.github.com/repos/RoguePilot-claude/Melbourne-train-planner/releases?per_page=30";
+pub const RELEASES_URL: &str = "https://api.github.com/repos/RoguePilot-claude/Australian-Transport-Planner/releases?per_page=30";
 /// The releases page, for when a release has no APK link we can use.
-pub const RELEASES_PAGE: &str = "https://github.com/RoguePilot-claude/Melbourne-train-planner/releases";
+pub const RELEASES_PAGE: &str = "https://github.com/RoguePilot-claude/Australian-Transport-Planner/releases";
 /// Check by itself at most this often (a little under a day, so a daily habit still checks).
 pub const CHECK_EVERY_SECS: i64 = 20 * 3600;
 
@@ -195,9 +195,9 @@ mod tests {
 
     const SAMPLE: &str = r#"[
       {"tag_name": "build-55", "draft": false, "prerelease": true,
-       "html_url": "https://github.com/RoguePilot-claude/Melbourne-train-planner/releases/tag/build-55",
+       "html_url": "https://github.com/RoguePilot-claude/Australian-Transport-Planner/releases/tag/build-55",
        "assets": [{"name": "TrainPlanner-Rust-arm64.apk",
-                   "browser_download_url": "https://github.com/RoguePilot-claude/Melbourne-train-planner/releases/download/build-55/TrainPlanner-Rust-arm64.apk"}]},
+                   "browser_download_url": "https://github.com/RoguePilot-claude/Australian-Transport-Planner/releases/download/build-55/TrainPlanner-Rust-arm64.apk"}]},
       {"tag_name": "build-57", "draft": true, "html_url": "https://github.com/x",
        "assets": [{"name": "a.apk", "browser_download_url": "https://github.com/a.apk"}]},
       {"tag_name": "build-56", "draft": false, "html_url": "https://github.com/r/56", "assets": []},
