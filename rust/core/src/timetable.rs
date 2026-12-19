@@ -464,6 +464,11 @@ impl Timetable {
         best
     }
 
+    /// The trips that stop at `station`.
+    pub fn station_trip_list(&self, station: u32) -> Option<&[u32]> {
+        self.station_trips.get(station as usize).map(Vec::as_slice)
+    }
+
     pub fn station(&self, i: u32) -> &Station {
         &self.stations[i as usize]
     }

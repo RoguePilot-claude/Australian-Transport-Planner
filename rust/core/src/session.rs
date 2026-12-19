@@ -373,6 +373,15 @@ impl Session {
         self.built.as_ref().filter(|b| b.0 == date).map(|b| b.1.clone())
     }
 
+    /// The next `max` services from the stop with the feed's id `stop_id` (its station, so
+    /// every platform) from `now` on `date`: the station's name and the services. None when
+    /// the timetable for that day doesn't know the stop (or leaves its kind out).
+    pub fn departures_at(&mut self, date: Date, stop_id: &str, now: Seconds, max: usize, feed: Option<&LiveFeed>) -> Option<(String, Vec<crate::departures::Departure>)> {
+        let tt = self.timetable_for(date)?;
+        let st = *tt.stop_station.get(stop_id)?;
+        Some((tt.station(st).name.clone(), crate::departures::departures(&tt, st, now, max, feed)))
+    }
+
     /// How each line runs on `date` by the live `feed` (see [crate::linestatus]).
     pub fn line_status(&mut self, date: Date, feed: &LiveFeed) -> Vec<crate::linestatus::LineStatus> {
         self.timetable_for(date).map(|tt| crate::linestatus::line_status(&tt, feed)).unwrap_or_default()

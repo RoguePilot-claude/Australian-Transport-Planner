@@ -14,6 +14,7 @@ pub mod freshness;
 pub mod geo;
 pub mod gtfs;
 pub mod home;
+pub mod departures;
 pub mod favourites;
 pub mod links;
 pub mod linestatus;

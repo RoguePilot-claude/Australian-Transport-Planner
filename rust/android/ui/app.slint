@@ -103,6 +103,25 @@ export struct LineRow {
     alerts: [string],
 }
 
+// Nearby departures: a stop near you and what leaves it next.
+export struct NearbyDep {
+    mins: string, // "now", "4 min"
+    time: string,
+    line: string,
+    tone: color,
+    ink: color,
+    headsign: string,
+    platform: string,
+    live: string, // "+3", "Cancelled", or empty
+    level: int, // as Tone.level takes it
+}
+
+export struct NearbyStop {
+    name: string,
+    away: string, // "250 m"
+    deps: [NearbyDep],
+}
+
 export struct FavRow {
     title: string,
 }
@@ -626,6 +645,57 @@ component LinePill inherits Rectangle {
         vertical-alignment: center;
         overflow: elide;
         color: root.leg.kind == "walk" ? Look.ink.with-alpha(0.7) : root.leg.ink;
+    }
+}
+
+// What leaves the stops around you next, as the cities' apps open with: each stop with
+// its distance, then each service's minutes, line, where it's going and live news.
+component Nearby inherits Card {
+    in property <[NearbyStop]> stops;
+    in property <string> note;
+    in property <bool> can-ask;
+    callback ask();
+    VerticalLayout {
+        padding: 12px;
+        spacing: 8px;
+        SectionTitle { text: "Leaving near you"; }
+        if root.note != "": Text { text: root.note; wrap: word-wrap; font-size: 13px; color: Look.ink.with-alpha(0.75); }
+        if root.can-ask: HorizontalLayout { alignment: start; Btn { text: "Show what's leaving near me"; clicked => { root.ask(); } } }
+        for st in root.stops: VerticalLayout {
+            spacing: 4px;
+            HorizontalLayout {
+                spacing: 6px;
+                Text { text: st.name; horizontal-stretch: 1; wrap: word-wrap; font-size: 14px; font-weight: 700; color: Look.ink; }
+                Text { text: st.away; font-size: 12px; color: Look.ink.with-alpha(0.6); vertical-alignment: center; }
+            }
+            for d in st.deps: HorizontalLayout {
+                spacing: 8px;
+                accessible-role: text;
+                accessible-label: d.line + " to " + d.headsign + ", " + d.mins + (d.live != "" ? ", " + d.live : "");
+                Text { text: d.mins; width: 52px; font-size: 15px; font-weight: 800; vertical-alignment: center; color: d.level == 3 ? Tone.bad : Look.ink; }
+                VerticalLayout {
+                    alignment: center;
+                    Rectangle {
+                        width: max(44px, ln.preferred-width + 12px);
+                        height: 22px;
+                        border-radius: Look.pill-radius;
+                        background: d.tone;
+                        ln := Text { text: d.line; font-size: 12px; font-weight: 700; color: d.ink; }
+                    }
+                }
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    alignment: center;
+                    Text { text: d.headsign; wrap: word-wrap; font-size: 13px; color: Look.ink; }
+                    Text {
+                        text: d.time + (d.platform != "" ? " · Plat " + d.platform : "");
+                        font-size: 11px;
+                        color: Look.ink.with-alpha(0.6);
+                    }
+                }
+                if d.live != "": Text { text: d.live; vertical-alignment: center; font-size: 12px; font-weight: 700; color: d.level <= 1 ? Tone.good : Tone.level(d.level); }
+            }
+        }
     }
 }
 
@@ -1878,6 +1948,11 @@ export component AppWindow inherits Window {
     // The line status list on the Now tab and the home screen, and a line about it (no key,
     // still loading, how old it is).
     in property <[LineRow]> line-status;
+    // Nearby departures on the Trip tab (before a plan) and the home screen.
+    in property <[NearbyStop]> nearby;
+    in property <string> nearby-note;
+    in property <bool> nearby-can-ask;
+    callback nearby-ask();
     in property <string> line-status-note;
     in property <[string]> modes-choices;
     in-out property <int> modes-index;
@@ -2355,6 +2430,13 @@ export component AppWindow inherits Window {
                     }
                 }
                 if root.result-note != "": Text { text: root.result-note; wrap: word-wrap; font-size: 13px; color: Look.ink.with-alpha(0.75); }
+                // Before a plan: what leaves the stops around you next.
+                if root.results.length == 0: Nearby {
+                    stops: root.nearby;
+                    note: root.nearby-note;
+                    can-ask: root.nearby-can-ask;
+                    ask => { root.nearby-ask(); }
+                }
                 // Sort the trains: as planned, fastest, fewer changes or less walking.
                 if root.results.length > 0: HorizontalLayout {
                     spacing: 6px;
@@ -3281,6 +3363,12 @@ export component AppWindow inherits Window {
                     wrap: word-wrap;
                     font-size: 13px;
                     color: Look.ink.with-alpha(0.8);
+                }
+                Nearby {
+                    stops: root.nearby;
+                    note: root.nearby-note;
+                    can-ask: root.nearby-can-ask;
+                    ask => { root.nearby-ask(); }
                 }
                 LineStatus { lines: root.line-status; note: root.line-status-note; }
                 Rectangle { height: 40px; }

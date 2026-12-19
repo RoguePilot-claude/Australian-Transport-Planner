@@ -192,6 +192,11 @@ there by that time, latest leaving first.
   today, and **Map** for its map. It's kept if the app closes, until half an hour after the
   trip arrives (a trip for a later day stays until then), or until **Unpin**, on the Current
   tab or in the pinned option's details.
+- **Leaving near you** (on the Trip tab before you plan, and on the home screen in One
+  home screen): the next few services from up to three stops around you, each with its
+  distance, then the minutes until it leaves, its line, where it's going, the platform and
+  live news ("+3", "On time", "Cancelled"). It uses your position only once you've allowed
+  it (**Show what's leaving near me**, or Near me on the map) and updates every 30 seconds.
 - **Line status** (under the pinned trip on the **Current** tab, also called Now, and on the
   home screen in One home screen) lists every train line as Good service, trains running
   5+ min late, alerts or trains cancelled, with the alerts' headlines, worst first; trams,

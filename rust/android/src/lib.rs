@@ -1656,6 +1656,21 @@ fn wire_location(ui: &AppWindow, app: &Shared) {
         }
         locate(&ui, &a, true);
     });
+    // Nearby departures' button: ask for your position, staying on this tab.
+    let weak = ui.as_weak();
+    let a = app.clone();
+    ui.on_nearby_ask(move || {
+        let ui = weak.unwrap();
+        {
+            let mut g = a.lock().unwrap();
+            g.loc_asked = true;
+            g.loc_later = false;
+            save_location(&g);
+        }
+        ui.set_nearby_can_ask(false);
+        ui.set_nearby_note("Finding where you are…".into());
+        locate(&ui, &a, false);
+    });
     let weak = ui.as_weak();
     let a = app.clone();
     ui.on_location_allow(move || {
@@ -1692,6 +1707,9 @@ fn wire_location(ui: &AppWindow, app: &Shared) {
         location_tick(&ui, &a);
         // The Now tab and the home screen list how each line is running: fresh live info
         // for it when what's kept is more than two minutes old.
+        if tab == 0 || tab == 5 {
+            show_nearby(&ui, &a);
+        }
         if tab == 4 || tab == 5 {
             let stale = a.lock().unwrap().live_got.is_none_or(|t| t.elapsed() > Duration::from_secs(120));
             show_lines(&ui, &a);
@@ -1858,6 +1876,9 @@ fn half_minute_tick(ui: &AppWindow, a: &Shared) {
     show_timetable(ui, a);
     show_pin(ui, a);
     show_home(ui, a);
+    if ui.get_tab() == 0 || ui.get_tab() == 5 {
+        show_nearby(ui, a);
+    }
     let due = {
         let g = a.lock().unwrap();
         let (today, now) = local_now();
@@ -3594,6 +3615,7 @@ fn locate(ui: &AppWindow, app: &Shared, centre: bool) {
                         draw_map(&ui, &a);
                     }
                     show_stop(&ui, &a);
+                    show_nearby(&ui, &a);
                     if std::mem::take(&mut a.lock().unwrap().suggest_near) {
                         suggest_stops_near(&ui, &a, p, "you", true);
                     }
@@ -4011,6 +4033,87 @@ fn depart_in(depart_at: i32, now: i32) -> String {
         }
         _ => String::new(),
     }
+}
+
+/// Nearby departures (Trip tab before a plan, home screen): the next few services from up
+/// to three stops around you, from the timetable with the live info kept. Asks for your
+/// position only when you've allowed it; otherwise offers a button.
+fn show_nearby(ui: &AppWindow, app: &Shared) {
+    use trainplanner_core::live::LiveLevel;
+    let granted = matches!(location::permission(), Permission::Granted);
+    let mut g = app.lock().unwrap();
+    // The phone's latest position, when allowed (it may have moved since).
+    if granted {
+        if let Fix::At(p, acc, age) = location::fix() {
+            if g.me.is_none() || age < 300 {
+                g.me = Some(p);
+                g.me_acc = acc;
+            }
+        }
+    }
+    let Some(me) = g.me else {
+        drop(g);
+        ui.set_nearby(ModelRc::new(VecModel::from(Vec::<NearbyStop>::new())));
+        ui.set_nearby_note(if granted { "Finding where you are…" } else { "" }.into());
+        ui.set_nearby_can_ask(!granted);
+        if granted {
+            locate(ui, app, false);
+        }
+        return;
+    };
+    let Some(ix) = g.stops.clone() else {
+        drop(g);
+        ui.set_nearby_note("Loading the timetable…".into());
+        ui.set_nearby_can_ask(false);
+        return;
+    };
+    let (today, now) = local_now();
+    let modes = g.session.settings().modes.list().to_vec();
+    let live = g.live.clone();
+    let mut stops = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    for (i, metres) in ix.suggest_near(me, &modes, 6) {
+        if stops.len() == 3 {
+            break;
+        }
+        let id = ix.get(i).id.clone();
+        let Some((name, deps)) = g.session.departures_at(today, &id, now, 3, live.as_ref()) else { continue };
+        if deps.is_empty() || !seen.insert(name.clone()) {
+            continue;
+        }
+        let rows: Vec<NearbyDep> = deps
+            .iter()
+            .map(|d| {
+                let (tone, ink) = line_tones(d.color);
+                let m = (d.at - now).max(0) / 60;
+                let (live_text, lvl) = match (d.cancelled, d.offset) {
+                    (true, _) => ("Cancelled".to_string(), LiveLevel::Problem),
+                    (_, Some(0)) => ("On time".to_string(), LiveLevel::OnTime),
+                    (_, Some(o)) if o > 0 => (format!("+{o}"), LiveLevel::Late),
+                    (_, Some(o)) => (format!("{o}"), LiveLevel::Late),
+                    _ => (String::new(), LiveLevel::None),
+                };
+                NearbyDep {
+                    mins: if d.cancelled { "—".into() } else if m == 0 { "now".into() } else { format!("{m} min").into() },
+                    time: clock(d.at).into(),
+                    line: d.line.as_str().into(),
+                    tone,
+                    ink,
+                    headsign: d.headsign.as_str().into(),
+                    platform: d.platform.as_str().into(),
+                    live: live_text.into(),
+                    level: level(lvl),
+                }
+            })
+            .collect();
+        let away = if metres < 1000.0 { format!("{:.0} m", (metres / 10.0).round() * 10.0) } else { format!("{:.1} km", metres / 1000.0) };
+        stops.push(NearbyStop { name: name.into(), away: away.into(), deps: ModelRc::new(VecModel::from(rows)) });
+    }
+    drop(g);
+    let note = if stops.is_empty() { "Nothing leaving the stops near you in the next while." } else { "" };
+    ui.set_nearby(ModelRc::new(VecModel::from(stops)));
+    ui.set_nearby_note(note.into());
+    ui.set_nearby_can_ask(false);
 }
 
 /// The line status list (Now tab, home screen) from the live info kept.
