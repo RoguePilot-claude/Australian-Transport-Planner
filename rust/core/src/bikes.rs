@@ -968,6 +968,11 @@ impl<'m, 'a> Search<'m, 'a> {
                     let came_part = self.m.part(came, s.eb[came as usize] == v, &self.rider);
                     if !came_part.busy() && !st.part.busy() && self.m.hard_crossing(v, came, e) {
                         extra = self.rider.profile.crossing();
+                    } else if !came_part.busy() && st.part.busy() {
+                        // Getting onto a busy road from a path or a quiet street: worth it for
+                        // a long way, not to cut a few metres off and back (the line zig-zags
+                        // from one side's path to the other's).
+                        extra = self.rider.profile.crossing() / 2.0;
                     }
                 }
                 let h = self.estimate(u, goal_at);

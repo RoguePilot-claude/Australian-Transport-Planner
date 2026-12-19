@@ -1320,6 +1320,10 @@ component JourneyMap inherits Rectangle {
         commands: l.path != "" ? l.path : "M -10 -10 L -11 -11";
         stroke: l.color;
         stroke-width: l.width;
+        // Round joins and ends: a bike route comes in many short pieces, and sharp (mitred)
+        // corners on them stick out as spikes, worst while the map is dragged or zoomed.
+        stroke-line-join: round;
+        stroke-line-cap: round;
     }
     Path {
         x: 0; y: 0;
@@ -1331,6 +1335,7 @@ component JourneyMap inherits Rectangle {
         commands: root.network != "" ? root.network : "M -10 -10 L -11 -11";
         stroke: Look.ink.with-alpha(0.16);
         stroke-width: 2px;
+        stroke-line-join: round;
     }
     for l in root.lines: Path {
         x: 0; y: 0;
@@ -1342,6 +1347,10 @@ component JourneyMap inherits Rectangle {
         commands: l.path != "" ? l.path : "M -10 -10 L -11 -11";
         stroke: l.color;
         stroke-width: l.width;
+        // Round joins and ends: a bike route comes in many short pieces, and sharp (mitred)
+        // corners on them stick out as spikes, worst while the map is dragged or zoomed.
+        stroke-line-join: round;
+        stroke-line-cap: round;
     }
     if root.me-shown && root.me-r > 10px: Rectangle {
         x: root.me-x - root.me-r; y: root.me-y - root.me-r;
@@ -3150,7 +3159,10 @@ export component AppWindow inherits Window {
                 wrap: word-wrap;
                 color: Look.link;
             }
-            JourneyMap {
+            // One map at a time: the riding screen has its own, and both telling the app their
+            // size left the ordinary map drawn for the riding screen's (lines off the streets
+            // while dragging).
+            if !(root.nav-open && root.ride-on): JourneyMap {
                 vertical-stretch: 1;
                 network: root.map-network;
                 lines: root.map-lines;

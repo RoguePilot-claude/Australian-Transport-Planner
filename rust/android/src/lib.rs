@@ -3958,7 +3958,8 @@ fn move_map(ui: &AppWindow, app: &Shared) {
     let quick = {
         let g = app.lock().unwrap();
         match g.drawn {
-            Some(drawn) if !g.fit_pending && g.centre_pending.is_none() => Some((
+            // Moved by the view box over what's drawn, only when that was drawn at this size.
+            Some(drawn) if !g.fit_pending && g.centre_pending.is_none() && drawn.width == g.view.width && drawn.height == g.view.height => Some((
                 drawn,
                 g.view,
                 shown_map(&g),
