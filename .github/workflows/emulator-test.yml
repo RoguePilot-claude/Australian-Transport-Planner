@@ -14,9 +14,11 @@ on:
 permissions:
   contents: write
 
+# A run started by a push finishes (the next one waits), so the keyboard check gets a result
+# even while changes keep landing; a run started by hand replaces the one running.
 concurrency:
   group: emulator-test
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'workflow_dispatch' }}
 
 env:
   NDK_VERSION: "30.0.16248370"
