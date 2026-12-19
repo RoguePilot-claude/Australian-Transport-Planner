@@ -1345,10 +1345,11 @@ component JourneyMap inherits Rectangle {
         ModeToggle { text: "Buses"; tone: #e67300; on: root.show-buses; clicked => { root.toggle(2); } }
         if root.has-ferries: ModeToggle { text: "Ferries"; tone: #00897b; on: root.show-ferries; clicked => { root.toggle(3); } }
     }
+    // As wide as its widest button, so big writing (the phone's font size) still fits.
     VerticalLayout {
-        x: root.width - 60px;
+        x: root.width - self.width - 8px;
         y: 8px;
-        width: 52px;
+        width: max(52px, self.preferred-width);
         height: self.preferred-height;
         spacing: 6px;
         alignment: start;
