@@ -275,6 +275,8 @@ pub enum MapLegKind {
     /// An ordinary bus route.
     RouteBus,
     Ferry,
+    /// Riding a bike (see [crate::bikes]): coloured by what it rides on.
+    Bike,
 }
 
 /// One line to draw: a train or bus on one line, or a walk. `color` is 0xAARRGGBB.
@@ -343,6 +345,7 @@ impl JourneyMap {
                     MapLegKind::Tram => "tram",
                     MapLegKind::RouteBus => "route bus",
                     MapLegKind::Ferry => "ferry",
+                    MapLegKind::Bike => "bike",
                 };
                 format!(
                     "{{\"type\":\"Feature\",\"properties\":{{\"kind\":{},\"line\":{},\"color\":{}}},\"geometry\":{{\"type\":\"LineString\",\"coordinates\":[{}]}}}}",

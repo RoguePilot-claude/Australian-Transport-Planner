@@ -6,6 +6,7 @@
 //! Algorithm, and compare where to change.
 
 pub mod appupdate;
+pub mod bikes;
 pub mod city;
 pub mod routelines;
 pub mod current;

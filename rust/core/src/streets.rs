@@ -70,6 +70,9 @@ pub const STEEP: u8 = 16;
 /// A street with traffic (a road, not a footpath or path): where a footpath beside it and
 /// the road meet the same point, the road joins the two sides.
 pub const ROAD: u8 = 32;
+/// Not for walking (foot=no, or a road with no footpath): on the map only for bikes
+/// (see [crate::bikes]). Walks never use it; street maps made before bikes have none.
+pub const NO_FOOT: u8 = 64;
 /// Flags a step-free walk avoids.
 pub const NOT_STEP_FREE: u8 = STEPS | NO_WHEELCHAIR;
 
@@ -78,6 +81,9 @@ pub const WALK_M_PER_S: f64 = 1.2;
 
 const VERSION: u32 = 1;
 const ENTRY: &str = "streets.bin";
+/// The bike layer, beside the walking map in the same zip (see [crate::bikes]); apps made
+/// before it read only [ENTRY] and never see it.
+const BIKE_ENTRY: &str = "bikes.bin";
 const NONE: u32 = u32::MAX;
 /// Grid cells for finding the street nearest a point: about 220 m north to south.
 const CELL_DEG: f64 = 0.002;
@@ -123,23 +129,25 @@ pub struct Streets {
     pub city: String,
     /// The day of the OpenStreetMap data it was made from, YYYY-MM-DD.
     pub osm_date: String,
-    lat: Vec<i32>,
-    lon: Vec<i32>,
-    ea: Vec<u32>,
-    eb: Vec<u32>,
-    len_dm: Vec<u32>,
-    flags: Vec<u8>,
+    pub(crate) lat: Vec<i32>,
+    pub(crate) lon: Vec<i32>,
+    pub(crate) ea: Vec<u32>,
+    pub(crate) eb: Vec<u32>,
+    pub(crate) len_dm: Vec<u32>,
+    pub(crate) flags: Vec<u8>,
     /// Points of edge e are geom[geom_start[e]..geom_start[e + 1]].
     geom_start: Vec<u32>,
     geom: Vec<(i32, i32)>,
     /// Edges at node v are adj[adj_start[v]..adj_start[v + 1]].
-    adj_start: Vec<u32>,
-    adj: Vec<u32>,
+    pub(crate) adj_start: Vec<u32>,
+    pub(crate) adj: Vec<u32>,
     /// Edges passing through each grid cell: the cells' keys in order, and cell k's edges
     /// are grid_edges[grid_start[k]..grid_start[k + 1]].
     grid_keys: Vec<u64>,
     grid_start: Vec<u32>,
     grid_edges: Vec<u32>,
+    /// The bike layer, when the file has one.
+    pub(crate) bikes: Option<crate::bikes::BikeInfo>,
 }
 
 fn to_deg(v: i32) -> f64 {
@@ -255,10 +263,25 @@ impl Streets {
             + self.adj.len() * 4
             + self.grid_keys.len() * 12
             + self.grid_edges.len() * 4
+            + self.bikes.as_ref().map_or(0, |b| b.memory_bytes())
+    }
+
+    /// The bike layer, if this street map has one (maps made from December 2026 on).
+    pub fn bikes(&self) -> Option<&crate::bikes::BikeInfo> {
+        self.bikes.as_ref()
+    }
+
+    /// Gives the map its bike layer (the maker's): one byte per edge in this map's order, and
+    /// per node its height and flags.
+    pub fn set_bikes(&mut self, b: crate::bikes::BikeInfo) {
+        assert_eq!(b.edge.len(), self.ea.len(), "a bike byte for each edge");
+        assert!(b.elev_dm.is_empty() || b.elev_dm.len() == self.lat.len(), "a height for each node, or none");
+        assert_eq!(b.node.len(), self.lat.len(), "flags for each node");
+        self.bikes = Some(b);
     }
 
     /// Its points, a to b.
-    fn edge_points(&self, e: u32) -> Vec<(i32, i32)> {
+    pub(crate) fn edge_points(&self, e: u32) -> Vec<(i32, i32)> {
         let e = e as usize;
         let mut v = Vec::with_capacity(2 + (self.geom_start[e + 1] - self.geom_start[e]) as usize);
         v.push((self.lat[self.ea[e] as usize], self.lon[self.ea[e] as usize]));
@@ -302,12 +325,21 @@ impl Streets {
             }
         }
         let bytes = options().serialize(&p).map_err(std::io::Error::other)?;
+        // The bike layer's edges in the same order as the file's.
+        let bike_bytes = match &self.bikes {
+            Some(b) => Some(b.packed(&order).map_err(std::io::Error::other)?),
+            None => None,
+        };
         let tmp = path.with_extension("tmp");
         {
             let mut zip = zip::ZipWriter::new(std::fs::File::create(&tmp)?);
             let opts = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
             zip.start_file(ENTRY, opts).map_err(std::io::Error::other)?;
             zip.write_all(&bytes)?;
+            if let Some(bb) = bike_bytes {
+                zip.start_file(BIKE_ENTRY, opts).map_err(std::io::Error::other)?;
+                zip.write_all(&bb)?;
+            }
             zip.finish().map_err(std::io::Error::other)?;
         }
         std::fs::rename(tmp, path)
@@ -322,9 +354,17 @@ impl Streets {
     pub fn read_from<R: Read + std::io::Seek>(reader: R) -> Result<Streets, String> {
         use bincode::Options;
         let mut zip = zip::ZipArchive::new(reader).map_err(|e| format!("not a street map: {e}"))?;
-        let mut entry = zip.by_name(ENTRY).map_err(|e| format!("not a street map: {e}"))?;
-        let mut bytes = Vec::with_capacity(entry.size() as usize);
-        entry.read_to_end(&mut bytes).map_err(|e| e.to_string())?;
+        let mut bytes = Vec::new();
+        {
+            let mut entry = zip.by_name(ENTRY).map_err(|e| format!("not a street map: {e}"))?;
+            bytes.reserve(entry.size() as usize);
+            entry.read_to_end(&mut bytes).map_err(|e| e.to_string())?;
+        }
+        // The bike layer: a damaged or newer one leaves walking as it is.
+        let bike_bytes: Option<Vec<u8>> = zip.by_name(BIKE_ENTRY).ok().and_then(|mut e| {
+            let mut b = Vec::with_capacity(e.size() as usize);
+            e.read_to_end(&mut b).ok().map(|_| b)
+        });
         let p: Packed = options().deserialize(&bytes).map_err(|e| format!("street map: {e}"))?;
         if p.version != VERSION {
             return Err(format!("street map version {} (this app reads {VERSION})", p.version));
@@ -372,13 +412,19 @@ impl Streets {
             s.geom_start.push(s.geom.len() as u32);
         }
         s.index();
+        s.bikes = bike_bytes.and_then(|b| crate::bikes::BikeInfo::unpacked(&b, n, m).ok());
         Ok(s)
     }
 
     /// The street nearest `p`, within `max_m` metres: for a step-free walk, one a wheelchair
     /// can use.
     pub fn snap(&self, p: LatLon, max_m: f64, step_free: bool) -> Option<Snap> {
-        self.snap_where(p, max_m, |f| !(step_free && f & NOT_STEP_FREE != 0))
+        self.snap_where(p, max_m, |f| f & NO_FOOT == 0 && !(step_free && f & NOT_STEP_FREE != 0))
+    }
+
+    /// The nearest edge of any kind within `max_m`, bike-only ones too.
+    pub(crate) fn snap_any(&self, p: LatLon, max_m: f64, keep: impl Fn(u32) -> bool) -> Option<Snap> {
+        self.snap_edge_where(p, max_m, keep)
     }
 
     /// Where `p` meets the street map: the nearest street or path within `max_m`, and, when
@@ -386,7 +432,7 @@ impl Streets {
     /// road often sit on footpaths OpenStreetMap only joins at a corner far off; the road
     /// between them joins them, and a search from both finds the way across.
     pub fn snaps(&self, p: LatLon, max_m: f64, step_free: bool) -> Vec<Snap> {
-        let ok = |f: u8| !(step_free && f & NOT_STEP_FREE != 0);
+        let ok = |f: u8| f & NO_FOOT == 0 && !(step_free && f & NOT_STEP_FREE != 0);
         let Some(near) = self.snap_where(p, max_m, ok) else { return Vec::new() };
         let mut out = vec![near];
         if self.flags[near.edge as usize] & ROAD == 0 {
@@ -399,6 +445,10 @@ impl Streets {
     }
 
     fn snap_where(&self, p: LatLon, max_m: f64, keep: impl Fn(u8) -> bool) -> Option<Snap> {
+        self.snap_edge_where(p, max_m, |e| keep(self.flags[e as usize]))
+    }
+
+    fn snap_edge_where(&self, p: LatLon, max_m: f64, keep: impl Fn(u32) -> bool) -> Option<Snap> {
         if self.ea.is_empty() || p.lat.is_nan() || p.lon.is_nan() {
             return None;
         }
@@ -413,7 +463,7 @@ impl Streets {
         for y in c.0 - reach_y..=c.0 + reach_y {
             for x in c.1 - reach_x..=c.1 + reach_x {
                 for &e in self.cell_edges((y, x)) {
-                    if !keep(self.flags[e as usize]) || seen.contains(&e) {
+                    if !keep(e) || seen.contains(&e) {
                         continue;
                     }
                     seen.push(e);
@@ -450,7 +500,7 @@ impl Streets {
     }
 
     /// The points of edge `e` from `from_dm` to `to_dm` along it (either way round).
-    fn edge_part(&self, e: u32, from_dm: u32, to_dm: u32) -> Vec<LatLon> {
+    pub(crate) fn edge_part(&self, e: u32, from_dm: u32, to_dm: u32) -> Vec<LatLon> {
         let pts = self.edge_points(e);
         let len = self.len_dm[e as usize] as f64;
         let drawn = self.drawn_length(e);
@@ -488,7 +538,7 @@ pub struct Snap {
     pub edge: u32,
     pub along_dm: u32,
     pub off_dm: u32,
-    at: (i32, i32),
+    pub(crate) at: (i32, i32),
 }
 
 impl Snap {
@@ -641,7 +691,7 @@ impl<'a> Walker<'a> {
             for k in lo..hi {
                 let e = s.adj[k];
                 let f = s.flags[e as usize];
-                if step_free && f & NOT_STEP_FREE != 0 {
+                if f & NO_FOOT != 0 || (step_free && f & NOT_STEP_FREE != 0) {
                     continue;
                 }
                 let nd = d + s.len_dm[e as usize];

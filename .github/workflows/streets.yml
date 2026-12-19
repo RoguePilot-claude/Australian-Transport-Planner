@@ -1,5 +1,6 @@
-# Makes each city's street map for walking (core/src/streets.rs) from OpenStreetMap and,
-# when asked, publishes them on the `streets` release, where the app downloads them.
+# Makes each city's street map for walking and bikes (core/src/streets.rs, core/src/bikes.rs)
+# from OpenStreetMap and the Copernicus DEM (heights, for hills on bike routes) and, when
+# asked, publishes them on the `streets` release, where the app downloads them.
 # Runs by itself on the 3rd of each month (published), from the Actions tab, or on a push to
 # a streets/* branch (made and measured, not published).
 #
@@ -78,8 +79,44 @@ jobs:
           wait
           ls -l "$RUNNER_TEMP/osm" "$RUNNER_TEMP/gtfs"
           [ -s "$RUNNER_TEMP/cut/melbourne.osm.pbf" ] || { [ -s "$RUNNER_TEMP/osm/australia.osm.pbf" ] && [ -s "$RUNNER_TEMP/osm/new-zealand.osm.pbf" ]; }
-      - name: Install osmium
-        run: sudo apt-get install -y -q osmium-tool > /dev/null
+      - name: Install osmium and GDAL
+        run: sudo apt-get install -y -q osmium-tool gdal-bin > /dev/null
+      # Heights for bike routes: the Copernicus DEM GLO-30 (1 arc-second, about 30 m), free to
+      # use with credit, one-degree tiles on AWS's open data. The terrain doesn't change, so
+      # the tiles are kept between runs.
+      - name: Reuse the height tiles
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/dem-tiles
+          key: copernicus-dem-glo30-v1
+      - name: Heights for each city (Copernicus DEM)
+        continue-on-error: true
+        run: |
+          mkdir -p "$RUNNER_TEMP/dem-tiles" "$RUNNER_TEMP/dem"
+          echo "$BOXES" | while read -r city box country; do
+            [ -n "$city" ] || continue
+            tiles=$(python3 - "$box" <<'PY'
+          import math, sys
+          w, s, e, n = map(float, sys.argv[1].split(','))
+          for lat in range(math.floor(s), math.floor(n) + 1):
+              for lon in range(math.floor(w), math.floor(e) + 1):
+                  ns = ('S' if lat < 0 else 'N') + '%02d' % abs(lat)
+                  ew = ('W' if lon < 0 else 'E') + '%03d' % abs(lon)
+                  print(f'Copernicus_DSM_COG_10_{ns}_00_{ew}_00_DEM')
+          PY
+            )
+            files=""
+            for t in $tiles; do
+              f="$RUNNER_TEMP/dem-tiles/$t.tif"
+              [ -s "$f" ] || curl -sSfL --retry 3 -o "$f" "https://copernicus-dem-30m.s3.amazonaws.com/$t/$t.tif" || { rm -f "$f"; echo "no tile $t (sea)"; }
+              [ -s "$f" ] && files="$files $f"
+            done
+            [ -n "$files" ] || continue
+            IFS=, read -r w s e n <<< "$box"
+            gdalbuildvrt -q "$RUNNER_TEMP/dem/$city.vrt" $files
+            gdal_translate -q -of EHdr -ot Float32 -projwin "$w" "$n" "$e" "$s" "$RUNNER_TEMP/dem/$city.vrt" "$RUNNER_TEMP/dem/$city.bil"
+          done
+          ls -l "$RUNNER_TEMP/dem" "$RUNNER_TEMP/dem-tiles" | head -60
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:
@@ -122,7 +159,9 @@ jobs:
           mkdir -p out
           echo "$BOXES" | while read -r city box country; do
             [ -n "$city" ] || continue
-            ./rust/target/release/make-streets "$city" "$RUNNER_TEMP/cut/$city.osm.pbf" "$OSM_DATE" "out/$city.streets.zip" --bench 20000 | tee -a bench.txt
+            dem=""
+            [ -s "$RUNNER_TEMP/dem/$city.bil" ] && dem="--dem $RUNNER_TEMP/dem/$city.bil"
+            ./rust/target/release/make-streets "$city" "$RUNNER_TEMP/cut/$city.osm.pbf" "$OSM_DATE" "out/$city.streets.zip" --bench 20000 $dem | tee -a bench.txt
           done
           grep bench: bench.txt >> "$GITHUB_STEP_SUMMARY"
       - name: Measure against the timetables
@@ -145,10 +184,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          notes="Street maps for walking, one per city, made from OpenStreetMap data of $OSM_DATE. The app downloads its city's map by itself (Settings > Map). Map data © OpenStreetMap contributors; these files are available under the Open Database Licence (ODbL) 1.0: https://opendatacommons.org/licenses/odbl/1-0/"
+          notes="Street maps for walking and bikes, one per city, made from OpenStreetMap data of $OSM_DATE. The app downloads its city's map by itself (Settings > Map). Map data © OpenStreetMap contributors; these files are available under the Open Database Licence (ODbL) 1.0: https://opendatacommons.org/licenses/odbl/1-0/ . Heights for bike routes are made from the Copernicus DEM GLO-30: © DLR e.V. 2010-2014 and © Airbus Defence and Space GmbH 2014-2018, provided under COPERNICUS by the European Union and ESA; all rights reserved."
           if gh release view streets > /dev/null 2>&1; then
-            gh release edit streets --prerelease --title "Street maps for walking ($OSM_DATE)" --notes "$notes"
+            gh release edit streets --prerelease --title "Street maps for walking and bikes ($OSM_DATE)" --notes "$notes"
           else
-            gh release create streets --prerelease --target "$GITHUB_SHA" --title "Street maps for walking ($OSM_DATE)" --notes "$notes"
+            gh release create streets --prerelease --target "$GITHUB_SHA" --title "Street maps for walking and bikes ($OSM_DATE)" --notes "$notes"
           fi
           gh release upload streets out/*.streets.zip --clobber
