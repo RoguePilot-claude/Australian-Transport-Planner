@@ -1,0 +1,38 @@
+// Polling and budgets per city: the same numbers as the home server's feeds.example.toml.
+// Intervals are how often a feed is fetched while phones are asking for it. Budgets sit
+// below each agency's published limit (docs/SERVER.md has the sums).
+
+export interface CityConfig {
+  trips: number; // seconds
+  positions: number;
+  alerts: number;
+  perMinute: number;
+  perDay?: number; // a weekly limit counts as a seventh of it a day
+  gapMs: number;
+}
+
+export const CITIES: Record<string, CityConfig> = {
+  // Transport Victoria: 24 calls a minute per key. Worst case here 11 a minute.
+  melbourne: { trips: 15, positions: 10, alerts: 60, perMinute: 20, gapMs: 0 },
+  // Transport for NSW: 5 a second, 60,000 a day. All 16 feeds warm all day = 46,080.
+  sydney: { trips: 30, positions: 20, alerts: 120, perMinute: 240, perDay: 55000, gapMs: 250 },
+  // Auckland Transport: 600 a minute, 35,000 a week. Paced to 32,000 a week.
+  auckland: { trips: 40, positions: 30, alerts: 300, perMinute: 500, perDay: Math.floor(32000 / 7), gapMs: 0 },
+};
+
+export const MAX_STALE_S = 300; // older than this: 503, not shown as live
+export const WAIT_FOR_FETCH_MS = 10_000; // a phone waits this long for a due fetch
+
+/// The agency's headers for a city, with the key: as `City::live_headers` in the app.
+export function agencyHeaders(city: string, key: string): Record<string, string> {
+  switch (city) {
+    case "melbourne":
+      return { KeyID: key, "Ocp-Apim-Subscription-Key": key };
+    case "sydney":
+      return { Authorization: `apikey ${key}` };
+    case "auckland":
+      return { "Ocp-Apim-Subscription-Key": key, Accept: "application/x-protobuf" };
+    default:
+      return {};
+  }
+}

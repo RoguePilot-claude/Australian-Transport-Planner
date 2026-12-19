@@ -1,0 +1,20 @@
+# A user service (no root): ~/.config/systemd/user/atp-feeds.service
+# Not installed. To install (ask Rogue first):
+#   systemctl --user daemon-reload && systemctl --user enable --now atp-feeds
+#   loginctl enable-linger desktop   # keep it running with nobody logged in
+[Unit]
+Description=ATP feed server (holds agency keys, caches live feeds for the app)
+After=network-online.target
+
+[Service]
+ExecStart=%h/.local/bin/atp-feeds %h/.config/atp-feeds/feeds.toml
+Restart=on-failure
+RestartSec=5
+# The house rule for background jobs: two cores, low priority, small memory.
+CPUAffinity=0 1
+Nice=10
+MemoryMax=512M
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=default.target

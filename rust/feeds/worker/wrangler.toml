@@ -1,0 +1,22 @@
+# ATP's feed server as a Cloudflare Worker. See docs/SERVER.md.
+# No keys here, ever: they are Worker secrets (MELBOURNE_KEY, SYDNEY_KEY, AUCKLAND_KEY,
+# STATUS_TOKEN), added in the Cloudflare dashboard or with `wrangler secret put`.
+name = "atp-feeds"
+main = "src/index.ts"
+compatibility_date = "2026-12-01"
+workers_dev = true
+
+[[durable_objects.bindings]]
+name = "HUB"
+class_name = "FeedHub"
+
+# The free plan offers SQLite-backed Durable Objects only.
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["FeedHub"]
+
+[vars]
+# "1" once the app sends X-ATP-Client; until then requests without it are allowed.
+REQUIRE_CLIENT = "0"
+# Requests a minute from one address before 429 (counted roughly, per Worker instance).
+PER_IP_PER_MINUTE = "300"

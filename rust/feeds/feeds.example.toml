@@ -1,0 +1,39 @@
+# atp-feeds settings. Copy to ~/.config/atp-feeds/feeds.toml and adjust paths.
+# Intervals are how often a feed is fetched while phones are asking for it; a feed nobody
+# asked for in idle_after_secs is not fetched at all. Budgets sit below each agency's limit.
+
+bind = "127.0.0.1:8787"        # phones, through the tunnel; never 0.0.0.0 at home
+admin_bind = "127.0.0.1:8788"  # /status, never published
+data_dir = "/home/desktop/.local/share/atp-feeds"
+keys_file = "/home/desktop/.config/atp-feeds/keys.env"
+idle_after_secs = 600
+max_stale_secs = 300
+static_check_hours = 24
+
+# Transport Victoria: 24 calls a minute per key. Worst case here 11 a minute.
+[city.melbourne]
+trips_secs = 15
+positions_secs = 10
+alerts_secs = 60
+per_minute = 20
+timetable = "redirect"   # open download: phones fetch the 263 MB zip from Victoria
+
+# Transport for NSW: 5 a second, 60,000 a day. 16 feeds; all warm all day = 46,080 a day.
+[city.sydney]
+trips_secs = 30
+positions_secs = 20
+alerts_secs = 120
+per_minute = 240
+per_day = 55000
+gap_ms = 250
+timetable = "mirror"     # the download needs our key, so we keep and serve a copy
+
+# Auckland Transport: 600 a minute, 35,000 a week (5,000 a day). 3 feeds, updated every
+# 30 s; all warm all day = 5,328 a day, so the daily pacing slows them a little.
+[city.auckland]
+trips_secs = 40
+positions_secs = 30
+alerts_secs = 300
+per_minute = 500
+per_week = 32000
+timetable = "redirect"

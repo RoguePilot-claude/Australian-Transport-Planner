@@ -1,0 +1,219 @@
+[
+  {
+    "city": "melbourne",
+    "key": true,
+    "kind": "trips",
+    "route": "/melbourne/api.opendata.transport.vic.gov.au/opendata/public-transport/gtfs/realtime/v1/metro/trip-updates",
+    "url": "https://api.opendata.transport.vic.gov.au/opendata/public-transport/gtfs/realtime/v1/metro/trip-updates"
+  },
+  {
+    "city": "melbourne",
+    "key": true,
+    "kind": "alerts",
+    "route": "/melbourne/api.opendata.transport.vic.gov.au/opendata/public-transport/gtfs/realtime/v1/metro/service-alerts",
+    "url": "https://api.opendata.transport.vic.gov.au/opendata/public-transport/gtfs/realtime/v1/metro/service-alerts"
+  },
+  {
+    "city": "melbourne",
+    "key": true,
+    "kind": "positions",
+    "route": "/melbourne/api.opendata.transport.vic.gov.au/opendata/public-transport/gtfs/realtime/v1/metro/vehicle-positions",
+    "url": "https://api.opendata.transport.vic.gov.au/opendata/public-transport/gtfs/realtime/v1/metro/vehicle-positions"
+  },
+  {
+    "city": "melbourne",
+    "key": false,
+    "kind": "timetable",
+    "route": "/melbourne/opendata.transport.vic.gov.au/dataset/3f4e292e-7f8a-4ffe-831f-1953be0fe448/resource/8af7737c-5c9e-4022-aa98-911aa04370a7/download/gtfs.zip",
+    "url": "https://opendata.transport.vic.gov.au/dataset/3f4e292e-7f8a-4ffe-831f-1953be0fe448/resource/8af7737c-5c9e-4022-aa98-911aa04370a7/download/gtfs.zip"
+  },
+  {
+    "city": "sydney",
+    "key": true,
+    "kind": "trips",
+    "route": "/sydney/api.transport.nsw.gov.au/v2/gtfs/realtime/sydneytrains",
+    "url": "https://api.transport.nsw.gov.au/v2/gtfs/realtime/sydneytrains"
+  },
+  {
+    "city": "sydney",
+    "key": true,
+    "kind": "trips",
+    "route": "/sydney/api.transport.nsw.gov.au/v2/gtfs/realtime/metro",
+    "url": "https://api.transport.nsw.gov.au/v2/gtfs/realtime/metro"
+  },
+  {
+    "city": "sydney",
+    "key": true,
+    "kind": "trips",
+    "route": "/sydney/api.transport.nsw.gov.au/v2/gtfs/realtime/lightrail/innerwest",
+    "url": "https://api.transport.nsw.gov.au/v2/gtfs/realtime/lightrail/innerwest"
+  },
+  {
+    "city": "sydney",
+    "key": true,
+    "kind": "trips",
+    "route": "/sydney/api.transport.nsw.gov.au/v1/gtfs/realtime/lightrail/cbdandsoutheast",
+    "url": "https://api.transport.nsw.gov.au/v1/gtfs/realtime/lightrail/cbdandsoutheast"
+  },
+  {
+    "city": "sydney",
+    "key": true,
+    "kind": "trips",
+    "route": "/sydney/api.transport.nsw.gov.au/v1/gtfs/realtime/lightrail/parramatta",
+    "url": "https://api.transport.nsw.gov.au/v1/gtfs/realtime/lightrail/parramatta"
+  },
+  {
+    "city": "sydney",
+    "key": true,
+    "kind": "trips",
+    "route": "/sydney/api.transport.nsw.gov.au/v1/gtfs/realtime/ferries/sydneyferries",
+    "url": "https://api.transport.nsw.gov.au/v1/gtfs/realtime/ferries/sydneyferries"
+  },
+  {
+    "city": "sydney",
+    "key": true,
+    "kind": "alerts",
+    "route": "/sydney/api.transport.nsw.gov.au/v2/gtfs/alerts/sydneytrains",
+    "url": "https://api.transport.nsw.gov.au/v2/gtfs/alerts/sydneytrains"
+  },
+  {
+    "city": "sydney",
+    "key": true,
+    "kind": "alerts",
+    "route": "/sydney/api.transport.nsw.gov.au/v2/gtfs/alerts/metro",
+    "url": "https://api.transport.nsw.gov.au/v2/gtfs/alerts/metro"
+  },
+  {
+    "city": "sydney",
+    "key": true,
+    "kind": "alerts",
+    "route": "/sydney/api.transport.nsw.gov.au/v2/gtfs/alerts/lightrail",
+    "url": "https://api.transport.nsw.gov.au/v2/gtfs/alerts/lightrail"
+  },
+  {
+    "city": "sydney",
+    "key": true,
+    "kind": "alerts",
+    "route": "/sydney/api.transport.nsw.gov.au/v2/gtfs/alerts/ferries",
+    "url": "https://api.transport.nsw.gov.au/v2/gtfs/alerts/ferries"
+  },
+  {
+    "city": "sydney",
+    "key": true,
+    "kind": "positions",
+    "route": "/sydney/api.transport.nsw.gov.au/v2/gtfs/vehiclepos/sydneytrains",
+    "url": "https://api.transport.nsw.gov.au/v2/gtfs/vehiclepos/sydneytrains"
+  },
+  {
+    "city": "sydney",
+    "key": true,
+    "kind": "positions",
+    "route": "/sydney/api.transport.nsw.gov.au/v2/gtfs/vehiclepos/metro",
+    "url": "https://api.transport.nsw.gov.au/v2/gtfs/vehiclepos/metro"
+  },
+  {
+    "city": "sydney",
+    "key": true,
+    "kind": "positions",
+    "route": "/sydney/api.transport.nsw.gov.au/v2/gtfs/vehiclepos/lightrail/innerwest",
+    "url": "https://api.transport.nsw.gov.au/v2/gtfs/vehiclepos/lightrail/innerwest"
+  },
+  {
+    "city": "sydney",
+    "key": true,
+    "kind": "positions",
+    "route": "/sydney/api.transport.nsw.gov.au/v1/gtfs/vehiclepos/lightrail/cbdandsoutheast",
+    "url": "https://api.transport.nsw.gov.au/v1/gtfs/vehiclepos/lightrail/cbdandsoutheast"
+  },
+  {
+    "city": "sydney",
+    "key": true,
+    "kind": "positions",
+    "route": "/sydney/api.transport.nsw.gov.au/v1/gtfs/vehiclepos/lightrail/parramatta",
+    "url": "https://api.transport.nsw.gov.au/v1/gtfs/vehiclepos/lightrail/parramatta"
+  },
+  {
+    "city": "sydney",
+    "key": true,
+    "kind": "positions",
+    "route": "/sydney/api.transport.nsw.gov.au/v1/gtfs/vehiclepos/ferries/sydneyferries",
+    "url": "https://api.transport.nsw.gov.au/v1/gtfs/vehiclepos/ferries/sydneyferries"
+  },
+  {
+    "city": "sydney",
+    "key": true,
+    "kind": "timetable",
+    "route": "/sydney/api.transport.nsw.gov.au/v1/gtfs/schedule/sydneytrains",
+    "url": "https://api.transport.nsw.gov.au/v1/gtfs/schedule/sydneytrains"
+  },
+  {
+    "city": "sydney",
+    "key": true,
+    "kind": "timetable",
+    "route": "/sydney/api.transport.nsw.gov.au/v2/gtfs/schedule/metro",
+    "url": "https://api.transport.nsw.gov.au/v2/gtfs/schedule/metro"
+  },
+  {
+    "city": "sydney",
+    "key": true,
+    "kind": "timetable",
+    "route": "/sydney/api.transport.nsw.gov.au/v1/gtfs/schedule/lightrail/innerwest",
+    "url": "https://api.transport.nsw.gov.au/v1/gtfs/schedule/lightrail/innerwest"
+  },
+  {
+    "city": "sydney",
+    "key": true,
+    "kind": "timetable",
+    "route": "/sydney/api.transport.nsw.gov.au/v1/gtfs/schedule/lightrail/cbdandsoutheast",
+    "url": "https://api.transport.nsw.gov.au/v1/gtfs/schedule/lightrail/cbdandsoutheast"
+  },
+  {
+    "city": "sydney",
+    "key": true,
+    "kind": "timetable",
+    "route": "/sydney/api.transport.nsw.gov.au/v1/gtfs/schedule/lightrail/parramatta",
+    "url": "https://api.transport.nsw.gov.au/v1/gtfs/schedule/lightrail/parramatta"
+  },
+  {
+    "city": "sydney",
+    "key": true,
+    "kind": "timetable",
+    "route": "/sydney/api.transport.nsw.gov.au/v1/gtfs/schedule/ferries/sydneyferries",
+    "url": "https://api.transport.nsw.gov.au/v1/gtfs/schedule/ferries/sydneyferries"
+  },
+  {
+    "city": "sydney",
+    "key": true,
+    "kind": "timetable",
+    "route": "/sydney/api.transport.nsw.gov.au/v1/gtfs/schedule/buses",
+    "url": "https://api.transport.nsw.gov.au/v1/gtfs/schedule/buses"
+  },
+  {
+    "city": "auckland",
+    "key": true,
+    "kind": "trips",
+    "route": "/auckland/api.at.govt.nz/realtime/legacy/tripupdates",
+    "url": "https://api.at.govt.nz/realtime/legacy/tripupdates"
+  },
+  {
+    "city": "auckland",
+    "key": true,
+    "kind": "alerts",
+    "route": "/auckland/api.at.govt.nz/realtime/legacy/servicealerts",
+    "url": "https://api.at.govt.nz/realtime/legacy/servicealerts"
+  },
+  {
+    "city": "auckland",
+    "key": true,
+    "kind": "positions",
+    "route": "/auckland/api.at.govt.nz/realtime/legacy/vehiclelocations",
+    "url": "https://api.at.govt.nz/realtime/legacy/vehiclelocations"
+  },
+  {
+    "city": "auckland",
+    "key": false,
+    "kind": "timetable",
+    "route": "/auckland/gtfs.at.govt.nz/gtfs.zip",
+    "url": "https://gtfs.at.govt.nz/gtfs.zip"
+  }
+]
