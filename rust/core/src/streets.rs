@@ -67,6 +67,9 @@ pub const WHEELCHAIR_YES: u8 = 4;
 pub const ROUGH: u8 = 8;
 /// Marked with an incline over 8%.
 pub const STEEP: u8 = 16;
+/// A street with traffic (a road, not a footpath or path): where a footpath beside it and
+/// the road meet the same point, the road joins the two sides.
+pub const ROAD: u8 = 32;
 /// Flags a step-free walk avoids.
 pub const NOT_STEP_FREE: u8 = STEPS | NO_WHEELCHAIR;
 
@@ -375,6 +378,27 @@ impl Streets {
     /// The street nearest `p`, within `max_m` metres: for a step-free walk, one a wheelchair
     /// can use.
     pub fn snap(&self, p: LatLon, max_m: f64, step_free: bool) -> Option<Snap> {
+        self.snap_where(p, max_m, |f| !(step_free && f & NOT_STEP_FREE != 0))
+    }
+
+    /// Where `p` meets the street map: the nearest street or path within `max_m`, and, when
+    /// that's a footpath beside a road, the road itself too. Two stops on either side of a
+    /// road often sit on footpaths OpenStreetMap only joins at a corner far off; the road
+    /// between them joins them, and a search from both finds the way across.
+    pub fn snaps(&self, p: LatLon, max_m: f64, step_free: bool) -> Vec<Snap> {
+        let ok = |f: u8| !(step_free && f & NOT_STEP_FREE != 0);
+        let Some(near) = self.snap_where(p, max_m, ok) else { return Vec::new() };
+        let mut out = vec![near];
+        if self.flags[near.edge as usize] & ROAD == 0 {
+            let reach = (near.off_dm as f64 / 10.0 + 40.0).min(max_m);
+            if let Some(road) = self.snap_where(p, reach, |f| ok(f) && f & ROAD != 0) {
+                out.push(road);
+            }
+        }
+        out
+    }
+
+    fn snap_where(&self, p: LatLon, max_m: f64, keep: impl Fn(u8) -> bool) -> Option<Snap> {
         if self.ea.is_empty() || p.lat.is_nan() || p.lon.is_nan() {
             return None;
         }
@@ -389,10 +413,7 @@ impl Streets {
         for y in c.0 - reach_y..=c.0 + reach_y {
             for x in c.1 - reach_x..=c.1 + reach_x {
                 for &e in self.cell_edges((y, x)) {
-                    if step_free && self.flags[e as usize] & NOT_STEP_FREE != 0 {
-                        continue;
-                    }
-                    if seen.contains(&e) {
+                    if !keep(self.flags[e as usize]) || seen.contains(&e) {
                         continue;
                     }
                     seen.push(e);
@@ -419,7 +440,9 @@ impl Streets {
         let drawn = self.drawn_length(e);
         let len = self.len_dm[e as usize];
         let along_dm = if drawn > 0.0 { ((along / drawn) * len as f64).round() as u32 } else { 0 }.min(len);
-        Some(Snap { edge: e, along_dm, off_dm: (d * 10.0).round() as u32, at: q })
+        // Where on the edge: for drawing.
+        let at = self.edge_part(e, 0, along_dm).last().map_or(q, |l| ((l.lat * 1e6).round() as i32, (l.lon * 1e6).round() as i32));
+        Some(Snap { edge: e, along_dm, off_dm: (d * 10.0).round() as u32, at })
     }
 
     fn drawn_length(&self, e: u32) -> f64 {
@@ -495,14 +518,16 @@ impl Walk {
 /// so searching from every stop in turn costs only what each search touches.
 pub struct Walker<'a> {
     s: &'a Streets,
+    /// Decimetres from the start point to each junction: the step onto the street and the walk
+    /// along it.
     dist: Vec<u32>,
-    /// The edge each node was reached by, NONE for the first two.
+    /// The edge each node was reached by, NONE for those reached from the start's own edge.
     prev: Vec<u32>,
     /// Whether the way to each node so far uses steps or a part not for wheelchairs.
     rough: Vec<bool>,
     touched: Vec<u32>,
     heap: BinaryHeap<Reverse<(u32, u32)>>,
-    from: Option<Snap>,
+    from: Vec<Snap>,
     limit_dm: u32,
 }
 
@@ -521,6 +546,25 @@ impl Drop for Walker<'_> {
     }
 }
 
+/// The best way found to a target: decimetres in all, which of the target's snaps it ends
+/// at, and how it gets onto that snap's edge.
+#[derive(Clone, Copy, Debug)]
+struct Best {
+    dm: u32,
+    to: usize,
+    end: End,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum End {
+    /// By the edge's first node.
+    A,
+    /// By its second node.
+    B,
+    /// Along the same edge as start snap number .0.
+    Same(usize),
+}
+
 impl<'a> Walker<'a> {
     pub fn new(s: &'a Streets) -> Walker<'a> {
         let n = s.node_count();
@@ -528,16 +572,7 @@ impl<'a> Walker<'a> {
             .with(|c| c.borrow_mut().take())
             .filter(|l| l.0.len() == n)
             .unwrap_or_else(|| (vec![u32::MAX; n], vec![NONE; n], vec![false; n]));
-        Walker {
-            s,
-            dist,
-            prev,
-            rough,
-            touched: Vec::new(),
-            heap: BinaryHeap::new(),
-            from: None,
-            limit_dm: 0,
-        }
+        Walker { s, dist, prev, rough, touched: Vec::new(), heap: BinaryHeap::new(), from: Vec::new(), limit_dm: 0 }
     }
 
     fn reset(&mut self) {
@@ -566,23 +601,27 @@ impl<'a> Walker<'a> {
     /// Every junction within `limit_m` metres of walking from `from`; a step-free search
     /// leaves out steps and parts marked not for wheelchairs.
     pub fn search(&mut self, from: Snap, limit_m: f64, step_free: bool) {
-        self.search_for(from, limit_m, step_free, &[]);
+        self.search_for(&[from], limit_m, step_free, &[]);
     }
 
-    /// [Walker::search], stopping early once the ends of every edge in `targets` are settled
-    /// (their walks are then known); an empty list searches out to the limit.
-    pub fn search_for(&mut self, from: Snap, limit_m: f64, step_free: bool, targets: &[Snap]) {
+    /// [Walker::search] from any of `from` (the snaps of one point), stopping early once the
+    /// ends of every edge in `targets` are settled (their walks are then known); an empty
+    /// list searches out to the limit.
+    pub fn search_for(&mut self, from: &[Snap], limit_m: f64, step_free: bool, targets: &[Snap]) {
         self.reset();
-        let mut waiting: Vec<u32> = targets.iter().flat_map(|t| [self.s.ea[t.edge as usize], self.s.eb[t.edge as usize]]).collect();
+        self.from = from.to_vec();
+        let s = self.s;
+        let mut waiting: Vec<u32> = targets.iter().flat_map(|t| [s.ea[t.edge as usize], s.eb[t.edge as usize]]).collect();
         waiting.sort_unstable();
         waiting.dedup();
         let early = !waiting.is_empty();
-        self.from = Some(from);
-        let s = self.s;
-        let e = from.edge as usize;
-        let rough0 = s.flags[e] & NOT_STEP_FREE != 0;
-        self.reach(s.ea[e], from.along_dm, NONE, rough0);
-        self.reach(s.eb[e], s.len_dm[e] - from.along_dm.min(s.len_dm[e]), NONE, rough0);
+        for f in from {
+            let e = f.edge as usize;
+            let rough0 = s.flags[e] & NOT_STEP_FREE != 0;
+            let along = f.along_dm.min(s.len_dm[e]);
+            self.reach(s.ea[e], f.off_dm + along, NONE, rough0);
+            self.reach(s.eb[e], f.off_dm + s.len_dm[e] - along, NONE, rough0);
+        }
         let limit = (limit_m * 10.0) as u32;
         self.limit_dm = limit;
         while let Some(Reverse((d, v))) = self.heap.pop() {
@@ -615,67 +654,69 @@ impl<'a> Walker<'a> {
         }
     }
 
-    /// Decimetres along the streets to `to` (from the start's street to `to`'s, not counting
-    /// the step off either), and how it ends: by `to`'s edge's first node, its second, or
-    /// along the same edge as the start.
-    fn best_to(&self, to: &Snap) -> Option<(u32, End)> {
+    /// The best way to any of `to` (one point's snaps) after a search, within its limit.
+    fn best_to(&self, to: &[Snap]) -> Option<Best> {
         let s = self.s;
-        let from = self.from?;
-        let e = to.edge as usize;
-        let mut best: Option<(u32, End)> = None;
-        let mut offer = |d: u32, end: End| {
-            if best.is_none_or(|b| d < b.0) {
-                best = Some((d, end));
+        let mut best: Option<Best> = None;
+        let mut offer = |route: u32, t: &Snap, k: usize, end: End| {
+            if route <= self.limit_dm + t.off_dm && best.is_none_or(|b| route + t.off_dm < b.dm) {
+                best = Some(Best { dm: route + t.off_dm, to: k, end });
             }
         };
-        if from.edge == to.edge {
-            offer(from.along_dm.abs_diff(to.along_dm), End::Same);
+        for (k, t) in to.iter().enumerate() {
+            let e = t.edge as usize;
+            for (fi, f) in self.from.iter().enumerate().filter(|(_, f)| f.edge == t.edge) {
+                offer(f.off_dm + f.along_dm.abs_diff(t.along_dm), t, k, End::Same(fi));
+            }
+            let da = self.dist[s.ea[e] as usize];
+            if da != u32::MAX {
+                offer(da + t.along_dm, t, k, End::A);
+            }
+            let db = self.dist[s.eb[e] as usize];
+            if db != u32::MAX {
+                offer(db + (s.len_dm[e] - t.along_dm.min(s.len_dm[e])), t, k, End::B);
+            }
         }
-        let da = self.dist[s.ea[e] as usize];
-        if da != u32::MAX {
-            offer(da + to.along_dm, End::A);
-        }
-        let db = self.dist[s.eb[e] as usize];
-        if db != u32::MAX {
-            offer(db + (s.len_dm[e] - to.along_dm.min(s.len_dm[e])), End::B);
-        }
-        best.filter(|b| b.0 <= self.limit_dm)
+        best
     }
 
-    /// Metres from the start point to `to`'s point after a [Walker::search]: the step onto
-    /// the street at each end and the walk along it. None if it's beyond the search's limit.
-    pub fn metres_to(&self, to: &Snap) -> Option<f64> {
-        let from = self.from?;
-        let (d, _) = self.best_to(to)?;
-        Some((from.off_dm + d + to.off_dm) as f64 / 10.0)
+    /// Metres from the start point to `to`'s point (any of its snaps) after a search: the step
+    /// onto the street at each end and the walk along it. None if it's beyond the limit.
+    pub fn metres_to(&self, to: &[Snap]) -> Option<f64> {
+        Some(self.best_to(to)?.dm as f64 / 10.0)
     }
 
     /// Whether the way found to `to` uses steps or a part marked not for wheelchairs.
-    pub fn has_steps_to(&self, to: &Snap) -> bool {
+    pub fn has_steps_to(&self, to: &[Snap]) -> bool {
         let s = self.s;
-        let Some(from) = self.from else { return false };
-        let to_rough = s.flags[to.edge as usize] & NOT_STEP_FREE != 0;
-        match self.best_to(to) {
-            Some((_, End::Same)) => to_rough,
-            Some((_, End::A)) => self.rough[s.ea[to.edge as usize] as usize] || to_rough,
-            Some((_, End::B)) => self.rough[s.eb[to.edge as usize] as usize] || to_rough,
-            None => s.flags[from.edge as usize] & NOT_STEP_FREE != 0 || to_rough,
+        let Some(b) = self.best_to(to) else { return false };
+        let t = &to[b.to];
+        let te = t.edge as usize;
+        let to_rough = s.flags[te] & NOT_STEP_FREE != 0;
+        match b.end {
+            End::Same(_) => to_rough,
+            End::A => self.rough[s.ea[te] as usize] || to_rough,
+            End::B => self.rough[s.eb[te] as usize] || to_rough,
         }
     }
 
-    /// The walk to `to` after a [Walker::search], with its points: from the start point onto
-    /// its street, along the streets, and off to `to`'s point.
-    pub fn walk_to(&self, start: LatLon, to: &Snap, end: LatLon) -> Option<Walk> {
+    /// The walk to `to` after a search, with its points: from the start point onto its
+    /// street, along the streets, and off to `to`'s point.
+    pub fn walk_to(&self, start: LatLon, to: &[Snap], end: LatLon) -> Option<Walk> {
         let s = self.s;
-        let from = self.from?;
-        let (d, how) = self.best_to(to)?;
-        let mut pts = vec![start, from.position()];
+        let b = self.best_to(to)?;
         let has_steps = self.has_steps_to(to);
-        match how {
-            End::Same => pts.extend(s.edge_part(from.edge, from.along_dm, to.along_dm)),
+        let t = to[b.to];
+        let mut pts = vec![start];
+        match b.end {
+            End::Same(fi) => {
+                let f = self.from[fi];
+                pts.push(f.position());
+                pts.extend(s.edge_part(f.edge, f.along_dm, t.along_dm));
+            }
             End::A | End::B => {
-                let last = if how == End::A { s.ea[to.edge as usize] } else { s.eb[to.edge as usize] };
-                // Back from `last` to the node the search started at.
+                let last = if b.end == End::A { s.ea[t.edge as usize] } else { s.eb[t.edge as usize] };
+                // Back from `last` to a node on a start edge.
                 let mut chain: Vec<(u32, u32)> = Vec::new(); // (edge, node it reaches)
                 let mut v = last;
                 while self.prev[v as usize] != NONE {
@@ -686,32 +727,38 @@ impl<'a> Walker<'a> {
                         return None;
                     }
                 }
-                // v is an end of the start edge.
-                let fe = from.edge as usize;
+                // The start snap that reached v.
+                let along_to = |f: &Snap| -> Option<u32> {
+                    let e = f.edge as usize;
+                    let along = f.along_dm.min(s.len_dm[e]);
+                    if s.ea[e] == v {
+                        Some(f.off_dm + along)
+                    } else if s.eb[e] == v {
+                        Some(f.off_dm + s.len_dm[e] - along)
+                    } else {
+                        None
+                    }
+                };
+                let f = *self.from.iter().filter(|f| along_to(f).is_some()).min_by_key(|f| along_to(f).unwrap())?;
+                let fe = f.edge as usize;
+                pts.push(f.position());
                 let first_to = if s.ea[fe] == v { 0 } else { s.len_dm[fe] };
-                pts.extend(s.edge_part(from.edge, from.along_dm, first_to));
+                pts.extend(s.edge_part(f.edge, f.along_dm, first_to));
                 for &(e, reached) in chain.iter().rev() {
                     let len = s.len_dm[e as usize];
                     let (a, b) = if s.eb[e as usize] == reached { (0, len) } else { (len, 0) };
                     pts.extend(s.edge_part(e, a, b));
                 }
-                let te = to.edge as usize;
-                let from_end = if how == End::A { 0 } else { s.len_dm[te] };
-                pts.extend(s.edge_part(to.edge, from_end, to.along_dm));
+                let te = t.edge as usize;
+                let from_end = if b.end == End::A { 0 } else { s.len_dm[te] };
+                pts.extend(s.edge_part(t.edge, from_end, t.along_dm));
             }
         }
-        pts.push(to.position());
+        pts.push(t.position());
         pts.push(end);
         pts.dedup_by(|a, b| geo::metres(*a, *b) < 0.5);
-        Some(Walk { metres: (from.off_dm + d + to.off_dm) as f64 / 10.0, points: pts, has_steps })
+        Some(Walk { metres: b.dm as f64 / 10.0, points: pts, has_steps })
     }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum End {
-    A,
-    B,
-    Same,
 }
 
 /// The walk between two points on the street map, if both are within `snap_m` of a street
@@ -719,16 +766,18 @@ enum End {
 /// [Walker].
 pub fn walk_between(s: &Streets, a: LatLon, b: LatLon, limit_m: f64, step_free: bool) -> Option<Walk> {
     const SNAP_M: f64 = 250.0;
-    let (sa, sb) = (s.snap(a, SNAP_M, step_free)?, s.snap(b, SNAP_M, step_free)?);
     let straight = geo::metres(a, b);
+    let across = || Some(Walk { metres: straight * 1.3, points: vec![a, b], has_steps: false });
+    let (sa, sb) = (s.snaps(a, SNAP_M, step_free), s.snaps(b, SNAP_M, step_free));
+    if sa.is_empty() || sb.is_empty() {
+        return if straight <= CROSS_M { across() } else { None };
+    }
     let mut w = Walker::new(s);
-    w.search_for(sa, limit_m, step_free, &[sb]);
+    w.search_for(&sa, limit_m, step_free, &sb);
     match w.walk_to(a, &sb, b) {
         // Across the road: straight over (see [CROSS_M]).
-        Some(walk) if straight <= CROSS_M && walk.metres > straight * 1.3 => {
-            Some(Walk { metres: straight * 1.3, points: vec![a, b], has_steps: false })
-        }
-        None if straight <= CROSS_M => Some(Walk { metres: straight * 1.3, points: vec![a, b], has_steps: false }),
+        Some(walk) if straight <= CROSS_M && walk.metres > straight * 1.3 => across(),
+        None if straight <= CROSS_M => across(),
         other => other,
     }
 }
@@ -737,16 +786,18 @@ pub fn walk_between(s: &Streets, a: LatLon, b: LatLon, limit_m: f64, step_free: 
 /// for those it can't reach (or that are too far from a street).
 pub fn walk_metres_to_many(s: &Streets, from: LatLon, to: &[LatLon], limit_m: f64, step_free: bool) -> Vec<Option<f64>> {
     const SNAP_M: f64 = 250.0;
-    let Some(start) = s.snap(from, SNAP_M, step_free) else { return vec![None; to.len()] };
-    let snaps: Vec<Option<Snap>> = to.iter().map(|&p| s.snap(p, SNAP_M, step_free)).collect();
-    let targets: Vec<Snap> = snaps.iter().flatten().copied().collect();
+    let start = s.snaps(from, SNAP_M, step_free);
+    let snaps: Vec<Vec<Snap>> = to.iter().map(|&p| s.snaps(p, SNAP_M, step_free)).collect();
     let mut w = Walker::new(s);
-    w.search_for(start, limit_m, step_free, &targets);
+    if !start.is_empty() {
+        let targets: Vec<Snap> = snaps.iter().flatten().copied().collect();
+        w.search_for(&start, limit_m, step_free, &targets);
+    }
     snaps
         .iter()
         .zip(to)
         .map(|(t, &p)| {
-            let street = t.and_then(|t| w.metres_to(&t));
+            let street = if start.is_empty() || t.is_empty() { None } else { w.metres_to(t) };
             let straight = geo::metres(from, p);
             match street {
                 Some(m) => Some(with_crossing(m, straight)),
@@ -811,14 +862,16 @@ impl StreetWalks {
                 grid.entry(cell(xy(s.1))).or_default().push(i);
             }
         }
-        let snaps: Vec<Option<Snap>> = stops.iter().map(|s| streets.snap(s.1, SNAP_M, false)).collect();
-        let free_snaps: Vec<Option<Snap>> = stops
+        let snaps: Vec<Vec<Snap>> = stops.iter().map(|s| streets.snaps(s.1, SNAP_M, false)).collect();
+        let free_snaps: Vec<Vec<Snap>> = stops
             .iter()
             .zip(&snaps)
-            .map(|(s, plain)| match plain {
-                Some(p) if streets.flags[p.edge as usize] & NOT_STEP_FREE == 0 => Some(*p),
-                Some(_) => streets.snap(s.1, SNAP_M, true),
-                None => None,
+            .map(|(s, plain)| {
+                if plain.iter().all(|p| streets.flags[p.edge as usize] & NOT_STEP_FREE == 0) {
+                    plain.clone()
+                } else {
+                    streets.snaps(s.1, SNAP_M, true)
+                }
             })
             .collect();
         let mut pairs = HashMap::new();
@@ -851,28 +904,30 @@ impl StreetWalks {
                 continue;
             }
             // Pairs that can't both reach a street are left out (the straight estimate stays).
-            let Some(from) = snaps[i] else { continue };
-            let targets: Vec<Snap> = near.iter().filter_map(|&j| snaps[j]).collect();
-            walker.search_for(from, limit_m, false, &targets);
+            if snaps[i].is_empty() {
+                continue;
+            }
+            let targets: Vec<Snap> = near.iter().flat_map(|&j| snaps[j].iter().copied()).collect();
+            walker.search_for(&snaps[i], limit_m, false, &targets);
             let mut need_free = false;
             let mut found: Vec<(usize, Option<f64>)> = Vec::new();
             for &j in &near {
-                let Some(to) = snaps[j] else { continue };
-                let m = walker.metres_to(&to);
-                if m.is_some() && walker.has_steps_to(&to) {
+                if snaps[j].is_empty() {
+                    continue;
+                }
+                let m = walker.metres_to(&snaps[j]);
+                if m.is_some() && walker.has_steps_to(&snaps[j]) {
                     need_free = true;
                 }
                 found.push((j, m));
             }
             let mut free: HashMap<usize, Option<f64>> = HashMap::new();
-            if need_free {
-                if let Some(ff) = free_snaps[i] {
-                    let targets: Vec<Snap> = found.iter().filter_map(|&(j, _)| free_snaps[j]).collect();
-                    walker.search_for(ff, limit_m, true, &targets);
-                    for &(j, _) in &found {
-                        if let Some(to) = free_snaps[j] {
-                            free.insert(j, walker.metres_to(&to));
-                        }
+            if need_free && !free_snaps[i].is_empty() {
+                let targets: Vec<Snap> = found.iter().flat_map(|&(j, _)| free_snaps[j].iter().copied()).collect();
+                walker.search_for(&free_snaps[i], limit_m, true, &targets);
+                for &(j, _) in &found {
+                    if !free_snaps[j].is_empty() {
+                        free.insert(j, walker.metres_to(&free_snaps[j]));
                     }
                 }
             }
@@ -993,6 +1048,23 @@ pub(crate) mod tests {
         let north = |m: f64| LatLon::new(-37.8 + m / geo::M_PER_DEG_LAT, 144.96 + 50.0 / geo::m_per_deg_lon(-37.8));
         let w = walk_between(&s, north(15.0), north(-15.0), 1000.0, false).unwrap();
         assert!(w.metres <= 39.1, "{w:?}");
+    }
+
+    /// Footpaths either side of a road, joined to it only at its ends 400 m apart: a stop on
+    /// each side crosses by the road, not round by the ends.
+    #[test]
+    fn the_road_joins_its_two_footpaths() {
+        let lat = |m: f64| (-37_800_000.0 + m / geo::M_PER_DEG_LAT * 1e6).round() as i32;
+        let lon = |m: f64| (144_960_000.0 + m / geo::m_per_deg_lon(-37.8) * 1e6).round() as i32;
+        let nodes = [(lat(0.0), lon(0.0)), (lat(0.0), lon(400.0)), (lat(15.0), lon(0.0)), (lat(15.0), lon(400.0)), (lat(-15.0), lon(0.0)), (lat(-15.0), lon(400.0))];
+        let e = |a, b, m: f64, flags| RawEdge { a, b, len_dm: (m * 10.0) as u32, flags, points: vec![] };
+        let edges = [e(0, 1, 400.0, ROAD), e(2, 3, 400.0, 0), e(4, 5, 400.0, 0), e(0, 2, 15.0, 0), e(1, 3, 15.0, 0), e(0, 4, 15.0, 0), e(1, 5, 15.0, 0)];
+        let s = Streets::from_parts("t", "d", &nodes, &edges);
+        let at = |y: f64, x: f64| LatLon::new(to_deg(lat(y)), to_deg(lon(x)));
+        let (a, b) = (at(18.0, 100.0), at(-18.0, 250.0));
+        let w = walk_between(&s, a, b, 2000.0, false).unwrap();
+        // 18 m to the road, 150 m along it, 18 m off it: not round by a corner (over 380 m).
+        assert!((w.metres - 186.0).abs() < 2.0, "{w:?}");
     }
 
     #[test]
