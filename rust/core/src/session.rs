@@ -7,6 +7,7 @@ use crate::live::{journey_live, realtime_trip_ids, with_live, LiveFeed, LiveLeve
 use crate::map::{journey_map, JourneyMap, TrackShapes};
 use crate::names::{Labels, StopRef};
 use crate::planner::Planner;
+use crate::settings::SortBy;
 use crate::settings::{self, Settings};
 use crate::timetable::{self, is_bus, replacement_buses, vehicle_name, Journey, Leg, Timetable};
 use crate::{clock, links, Date, Feed, Seconds};
@@ -86,6 +87,8 @@ pub struct OptionView {
     pub train: usize,
     pub first_of_train: bool,
     pub others: usize,
+    /// Where [Session::plan_trains] put it, so [Session::sort_plan] can go back to that order.
+    pub plan_order: usize,
 }
 
 /// What the map says about a live train that was tapped.
@@ -274,6 +277,58 @@ impl Session {
     }
 
     /// Whether the last plan used live times.
+    /// Puts the options of the last plan, `views` (as [Session::plan_trains] gave them), in
+    /// the order `by` asks for: each train's ways to change best first, and the trains by
+    /// their best. Keeps the live info's journeys in step.
+    pub fn sort_plan(&mut self, views: &mut Vec<OptionView>, by: SortBy) {
+        let walk = |v: &OptionView| v.legs.iter().filter(|l| l.kind == "walk").map(|l| l.end - l.start).sum::<Seconds>();
+        let changes = |v: &OptionView| v.changes.parse::<i32>().unwrap_or(0);
+        let key = |v: &OptionView| -> (i64, i64, i64) {
+            let none = if v.has_journey { 0 } else { 1 };
+            match by {
+                SortBy::Soonest => (v.plan_order as i64, 0, 0),
+                SortBy::Fastest => (none, (v.arrive_at - v.depart_at) as i64, v.arrive_at as i64),
+                SortBy::FewerChanges => (none, changes(v) as i64, v.arrive_at as i64),
+                SortBy::LessWalking => (none, walk(v) as i64, v.arrive_at as i64),
+            }
+        };
+        let mut order: Vec<usize> = (0..views.len()).collect();
+        // Each train's ways, best first.
+        order.sort_by_key(|&i| (views[i].train, key(&views[i]), views[i].plan_order));
+        // The trains by their best way.
+        let mut trains: Vec<usize> = Vec::new();
+        for &i in &order {
+            if !trains.contains(&views[i].train) {
+                trains.push(views[i].train);
+            }
+        }
+        let best = |t: usize| order.iter().copied().find(|&i| views[i].train == t).map(|i| key(&views[i])).unwrap_or_default();
+        trains.sort_by_key(|&t| (best(t), t));
+        let train_of: Vec<usize> = views.iter().map(|v| v.train).collect();
+        let order: Vec<usize> = trains.iter().flat_map(|&t| order.iter().copied().filter(|&i| train_of[i] == t).collect::<Vec<_>>()).collect();
+
+        let old = std::mem::take(views);
+        let mut journeys = self.last_plan.as_mut().map(|p| std::mem::take(&mut p.1));
+        let mut new_j = Vec::new();
+        let mut slots: Vec<Option<OptionView>> = old.into_iter().map(Some).collect();
+        for (n, &i) in order.iter().enumerate() {
+            let mut v = slots[i].take().unwrap();
+            v.first_of_train = n == 0 || views.last().is_none_or(|p: &OptionView| p.train != v.train);
+            views.push(v);
+            if let Some(j) = journeys.as_mut() {
+                new_j.push(j.get_mut(i).and_then(|x| x.take()));
+            }
+        }
+        // The count of other ways sits on each train's first.
+        let counts: Vec<usize> = views.iter().map(|v| views.iter().filter(|o| o.train == v.train).count() - 1).collect();
+        for (v, c) in views.iter_mut().zip(counts) {
+            v.others = if v.first_of_train { c } else { 0 };
+        }
+        if let (Some(p), Some(_)) = (self.last_plan.as_mut(), journeys) {
+            p.1 = new_j;
+        }
+    }
+
     pub fn planned_live(&self) -> bool {
         self.last_plan.as_ref().is_some_and(|p| p.2)
     }
@@ -519,6 +574,7 @@ impl Session {
                 v.first_of_train = i == 0;
                 v.fastest = i == 0;
                 v.others = if i == 0 { others } else { 0 };
+                v.plan_order = views.len();
                 views.push(v);
                 journeys.push(j);
             }
@@ -1258,6 +1314,23 @@ pub(crate) mod tests {
         let mut rows = rows;
         s.apply_live(&mut rows, Some(&crate::live::LiveFeed::default()));
         assert!(s.train_pick(rows.len() - 1).is_some());
+        // Sorted by changes: each train's ways with the fewest first, and back again.
+        let planned = rows.clone();
+        let ch = |v: &OptionView| v.changes.parse::<i32>().unwrap_or(0);
+        s.sort_plan(&mut rows, SortBy::FewerChanges);
+        assert_eq!(rows.len(), planned.len());
+        for w in rows.windows(2).filter(|w| w[0].train == w[1].train) {
+            assert!(ch(&w[0]) <= ch(&w[1]), "{rows:?}");
+        }
+        let tops: Vec<OptionView> = rows.iter().filter(|r| r.first_of_train).cloned().collect();
+        assert!(tops.windows(2).all(|w| ch(&w[0]) <= ch(&w[1])));
+        assert!(tops.iter().all(|f| f.others == rows.iter().filter(|r| r.train == f.train).count() - 1));
+        assert_eq!(s.last_plan.as_ref().unwrap().1.len(), rows.len());
+        // The journeys moved with them: live news still lines up.
+        s.apply_live(&mut rows, Some(&crate::live::LiveFeed::default()));
+        s.sort_plan(&mut rows, SortBy::Soonest);
+        assert_eq!(rows.iter().map(|r| r.label.clone()).collect::<Vec<_>>(), planned.iter().map(|r| r.label.clone()).collect::<Vec<_>>());
+        assert_eq!(rows.iter().map(|r| r.first_of_train).collect::<Vec<_>>(), planned.iter().map(|r| r.first_of_train).collect::<Vec<_>>());
         // Arriving by: the three latest that make it, latest first.
         let by = s.plan_trains(d, "Westall", "Upfield", firsts[2].arrive_at, true, 3).unwrap();
         let deps: Vec<i32> = by.iter().filter(|r| r.first_of_train).map(|r| r.depart_at).collect();

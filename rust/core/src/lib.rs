@@ -27,6 +27,7 @@ pub mod recent;
 pub mod router;
 pub mod session;
 pub mod settings;
+pub mod share;
 pub mod stops;
 pub mod tiles;
 pub mod timetable;

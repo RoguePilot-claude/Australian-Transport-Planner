@@ -192,6 +192,12 @@ there by that time, latest leaving first.
   today, and **Map** for its map. It's kept if the app closes, until half an hour after the
   trip arrives (a trip for a later day stays until then), or until **Unpin**, on the Current
   tab or in the pinned option's details.
+- **Share** and **Calendar** (in an option's details) hand the trip to another app: Share
+  opens the phone's share sheet with the trip as a message (each train, where to get off and
+  when it gets in), Calendar opens your calendar app on a new event for it, in the city's
+  time, for you to save.
+- **Soonest, Fastest, Fewer changes, Less walking** above the results put the trains, and
+  each train's ways to change, in that order. The choice is kept for next time.
 - **Earlier trains** and **Later trains** step past all three trains shown: the next three
   after the last one, or the three before the first. Arriving by a time works the same way
   the other way round.

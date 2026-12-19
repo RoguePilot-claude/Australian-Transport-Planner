@@ -36,7 +36,7 @@ use trainplanner_core::home::{self, HomeWork};
 use trainplanner_core::look::LOOKS;
 use trainplanner_core::names::StopRef;
 use trainplanner_core::recent;
-use trainplanner_core::settings::{Modes, Settings, CUTOFF_CHOICES, EXTRA_CHANGE_CHOICES, GET_OFF_CHOICES, WALK_CHOICES, WAY_BACK_CHOICES};
+use trainplanner_core::settings::{Modes, Settings, SortBy, CUTOFF_CHOICES, EXTRA_CHANGE_CHOICES, GET_OFF_CHOICES, WALK_CHOICES, WAY_BACK_CHOICES};
 use trainplanner_core::motion::Motion;
 use trainplanner_core::session::{OptionView, Session, TrainInfo};
 use trainplanner_core::{clock, entered_time, parse_clock, time_entry, Date as Day, Feed};
@@ -1210,6 +1210,49 @@ fn wire_options(ui: &AppWindow, app: &Shared) {
         let ui = weak.unwrap();
         pin(&ui, &a, i);
     });
+    // Share and Calendar on an opened option: hand the trip to another app.
+    let a = app.clone();
+    ui.on_share_trip(move |i| {
+        let text = {
+            let g = a.lock().unwrap();
+            let (Some(v), Some((from, to, _, date))) = (g.views.get(i as usize), g.last_request.as_ref()) else { return };
+            trainplanner_core::share::share_text(v, from, to, *date)
+        };
+        if let Err(e) = widget::call_static_text("au.trainplanner.rust.Share", "text", &text) {
+            log::warn!("share: {e}");
+        }
+    });
+    let a = app.clone();
+    ui.on_calendar_trip(move |i| {
+        let event = {
+            let g = a.lock().unwrap();
+            let (Some(v), Some((from, to, _, date))) = (g.views.get(i as usize), g.last_request.as_ref()) else { return };
+            trainplanner_core::share::calendar_event(v, from, to, *date, &city().zone()).encode()
+        };
+        if let Err(e) = widget::call_static_text("au.trainplanner.rust.Share", "calendar", &event) {
+            log::warn!("calendar: {e}");
+        }
+    });
+    // The order the trains are listed in, kept for next time; the plan is shown again in it.
+    let weak = ui.as_weak();
+    let a = app.clone();
+    ui.on_sort_chosen(move |i| {
+        let ui = weak.unwrap();
+        let by = SortBy::CHOICES.get(i.max(0) as usize).copied().unwrap_or_default();
+        let again = {
+            let mut g = a.lock().unwrap();
+            let mut s = g.session.settings();
+            s.sort_by = by;
+            g.session.set_settings(s);
+            let _ = std::fs::write(g.base_dir.join(SETTINGS_FILE), s.encode());
+            g.last_request.clone().map(|r| (r, g.arrive_by))
+        };
+        ui.set_sort_index(i.max(0));
+        if let Some((request, arrive_by)) = again {
+            run_plan(&ui, &a, request, arrive_by, false);
+        }
+    });
+
     let weak = ui.as_weak();
     let a = app.clone();
     ui.on_unpin(move || {
@@ -1815,6 +1858,7 @@ fn show_settings(ui: &AppWindow, s: &Settings) {
     ui.set_change_index(index(&EXTRA_CHANGE_CHOICES, s.extra_change_minutes));
     ui.set_walk_index(index(&WALK_CHOICES, s.walk_percent));
     ui.set_live_auto_index(if s.live_auto { 0 } else { 1 });
+    ui.set_sort_index(SortBy::CHOICES.iter().position(|&b| b == s.sort_by).unwrap_or(0) as i32);
     ui.set_get_off_index(GET_OFF_CHOICES.iter().position(|&m| m == s.get_off_minutes).unwrap_or(0) as i32);
     ui.set_modes_choices(strings(Modes::CHOICES.iter().map(|m| m.label().to_string()).collect()));
     ui.set_modes_index(Modes::CHOICES.iter().position(|&m| m == s.modes).unwrap_or(0) as i32);
@@ -2272,8 +2316,13 @@ fn show_plan(
 ) {
     let (from, to, time, date) = request.clone();
     match result {
-        Ok(rows) => {
-            let live_times = app.lock().unwrap().session.planned_live();
+        Ok(mut rows) => {
+            let live_times = {
+                let mut g = app.lock().unwrap();
+                let by = g.session.settings().sort_by;
+                g.session.sort_plan(&mut rows, by);
+                g.session.planned_live()
+            };
             let trains = rows.iter().filter(|r| r.has_journey && r.first_of_train).count();
             ui.set_result_note(
                 format!(

@@ -1784,6 +1784,13 @@ export component AppWindow inherits Window {
     in-out property <int> live-auto-index;
     // Settings > Get-off alert: 2, 3 or 5 min before each stop you get off at, or off.
     in-out property <int> get-off-index;
+    // The order the trains are listed in: 0 soonest (as planned), 1 fastest, 2 fewer
+    // changes, 3 less walking (as AT Mobile and the Translink app sort them).
+    in-out property <int> sort-index;
+    callback sort-chosen(int);
+    // An opened option handed to another app: as text to send, or as a calendar event.
+    callback share-trip(int);
+    callback calendar-trip(int);
     in property <[string]> modes-choices;
     in-out property <int> modes-index;
     in-out property <int> auto-update-index;
@@ -2260,6 +2267,20 @@ export component AppWindow inherits Window {
                     }
                 }
                 if root.result-note != "": Text { text: root.result-note; wrap: word-wrap; font-size: 13px; color: Look.ink.with-alpha(0.75); }
+                // Sort the trains: as planned, fastest, fewer changes or less walking.
+                if root.results.length > 0: HorizontalLayout {
+                    spacing: 6px;
+                    alignment: start;
+                    for name[k] in ["Soonest", "Fastest", "Fewer changes", "Less walking"]: Chip {
+                        text: name;
+                        active: k == root.sort-index;
+                        clicked => {
+                            if k != root.sort-index {
+                                root.sort-chosen(k);
+                            }
+                        }
+                    }
+                }
 
                 // The Departure Board and Aurora: the next train, big, before the list.
                 if Look.hero && root.results.length > 0 && root.results[0].has-journey && root.results[0].depart-mins >= 0: NextTrain { r: root.results[0]; }
@@ -2378,6 +2399,8 @@ export component AppWindow inherits Window {
                                                 root.tab = 1;
                                             }
                                         }
+                                        Btn { text: "Share"; clicked => { root.share-trip(i); } }
+                                        Btn { text: "Calendar"; clicked => { root.calendar-trip(i); } }
                                     }
                                 }
                             }

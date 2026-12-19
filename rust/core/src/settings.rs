@@ -55,6 +55,43 @@ impl Modes {
     }
 }
 
+/// The order a plan's trains are listed in, picked above the results and kept for next time.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SortBy {
+    /// As planned: the soonest to get in first (latest to leave when arriving by a time).
+    #[default]
+    Soonest,
+    /// The shortest trip first.
+    Fastest,
+    /// The fewest changes first.
+    FewerChanges,
+    /// The least walking first.
+    LessWalking,
+}
+
+impl SortBy {
+    /// In the order the Trip tab lists them.
+    pub const CHOICES: [SortBy; 4] = [SortBy::Soonest, SortBy::Fastest, SortBy::FewerChanges, SortBy::LessWalking];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            SortBy::Soonest => "Soonest",
+            SortBy::Fastest => "Fastest",
+            SortBy::FewerChanges => "Fewer changes",
+            SortBy::LessWalking => "Less walking",
+        }
+    }
+
+    fn key(self) -> &'static str {
+        match self {
+            SortBy::Soonest => "soonest",
+            SortBy::Fastest => "fastest",
+            SortBy::FewerChanges => "changes",
+            SortBy::LessWalking => "walking",
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Settings {
     pub cutoff_minutes: i32,
@@ -88,6 +125,8 @@ pub struct Settings {
     /// Minutes before each stop you get off at on the pinned trip that a notification says
     /// so (0 = no get-off alerts). One of [GET_OFF_CHOICES].
     pub get_off_minutes: i32,
+    /// The order a plan's trains are listed in.
+    pub sort_by: SortBy,
 }
 
 /// Hours [Settings::way_back_from] can take (0 = never).
@@ -95,7 +134,7 @@ pub const WAY_BACK_CHOICES: [i32; 6] = [0, 11, 12, 13, 14, 15];
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { cutoff_minutes: 30, extra_change_minutes: 0, walk_percent: 100, live_auto: true, modes: Modes::All, auto_update: true, street_map: true, car_park_alerts: true, way_back_from: 0, app_update_check: true, line_style: LineStyle::default(), map_trains: true, map_trams: true, map_buses: true, map_ferries: true, use_server: true, get_off_minutes: 2 }
+        Settings { cutoff_minutes: 30, extra_change_minutes: 0, walk_percent: 100, live_auto: true, modes: Modes::All, auto_update: true, street_map: true, car_park_alerts: true, way_back_from: 0, app_update_check: true, line_style: LineStyle::default(), map_trains: true, map_trams: true, map_buses: true, map_ferries: true, use_server: true, get_off_minutes: 2, sort_by: SortBy::Soonest }
     }
 }
 
@@ -122,7 +161,7 @@ impl Settings {
 
     pub fn encode(&self) -> String {
         format!(
-            "cutoff_minutes={}\nextra_change_minutes={}\nwalk_percent={}\nlive_auto={}\nmodes={}\nauto_update={}\nstreet_map={}\ncar_park_alerts={}\nway_back_from={}\napp_update_check={}\nline_style={}\nmap_trains={}\nmap_trams={}\nmap_buses={}\nmap_ferries={}\nfeed_source={}\nget_off_minutes={}\n",
+            "cutoff_minutes={}\nextra_change_minutes={}\nwalk_percent={}\nlive_auto={}\nmodes={}\nauto_update={}\nstreet_map={}\ncar_park_alerts={}\nway_back_from={}\napp_update_check={}\nline_style={}\nmap_trains={}\nmap_trams={}\nmap_buses={}\nmap_ferries={}\nfeed_source={}\nget_off_minutes={}\nsort_by={}\n",
             self.cutoff_minutes,
             self.extra_change_minutes,
             self.walk_percent,
@@ -139,7 +178,8 @@ impl Settings {
             self.map_buses,
             self.map_ferries,
             if self.use_server { "server" } else { "own_key" },
-            self.get_off_minutes
+            self.get_off_minutes,
+            self.sort_by.key()
         )
     }
 
@@ -173,6 +213,11 @@ impl Settings {
                 ("map_ferries", _) if v == "true" || v == "false" => s.map_ferries = v == "true",
                 ("feed_source", _) if v == "server" || v == "own_key" => s.use_server = v == "server",
                 ("get_off_minutes", Some(n)) if GET_OFF_CHOICES.contains(&n) => s.get_off_minutes = n,
+                ("sort_by", _) => {
+                    if let Some(b) = SortBy::CHOICES.into_iter().find(|b| b.key() == v) {
+                        s.sort_by = b;
+                    }
+                }
                 // Builds 66 and 67 wrote use_server=false whether or not anyone chose their own
                 // key, so only a true is kept; the rest move to the ATP server, now the default.
                 ("use_server", _) if v == "true" => s.use_server = true,
@@ -240,6 +285,7 @@ mod tests {
             map_ferries: false,
             use_server: true,
             get_off_minutes: 5,
+            sort_by: SortBy::LessWalking,
         };
         assert_eq!(Settings::decode(&s.encode()), s);
         assert!(!s.way_back_at(11 * 3600 + 59 * 60) && s.way_back_at(12 * 3600) && s.way_back_at(23 * 3600));
