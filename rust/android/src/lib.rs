@@ -277,6 +277,9 @@ struct App {
     external_dir: Option<PathBuf>,
     /// The leave-time box as it was after the last edit, to tell typing from deleting.
     time_text: String,
+    /// The time box holds a time set by hand (typed, picked, or a step to earlier or later
+    /// trains); otherwise it follows the clock (see [follow_clock]).
+    time_by_hand: bool,
     /// The map of each option in the last plan, and which one is shown.
     maps: Vec<MapEntry>,
     selected: usize,
@@ -494,6 +497,7 @@ pub fn run(base_dir: PathBuf, external_dir: Option<PathBuf>) -> Result<(), slint
         base_dir,
         external_dir,
         time_text: clock(now),
+        time_by_hand: false,
         maps: Vec::new(),
         selected: 0,
         view: {
@@ -904,7 +908,11 @@ fn wire_when(ui: &AppWindow, app: &Shared) {
     ui.on_now(move || {
         let ui = weak.unwrap();
         let (_, now) = local_now();
-        a.lock().unwrap().time_text = clock(now);
+        {
+            let mut g = a.lock().unwrap();
+            g.time_text = clock(now);
+            g.time_by_hand = false;
+        }
         ui.set_time_text(clock(now).into());
         ui.set_day_offset(0);
         refresh_date_label(&ui);
@@ -929,7 +937,11 @@ fn wire_when(ui: &AppWindow, app: &Shared) {
     ui.on_time_picked(move |h, m| {
         let ui = weak.unwrap();
         let text = format!("{:02}:{:02}", h.clamp(0, 23), m.clamp(0, 59));
-        a.lock().unwrap().time_text = text.clone();
+        {
+            let mut g = a.lock().unwrap();
+            g.time_text = text.clone();
+            g.time_by_hand = true;
+        }
         ui.set_time_text(text.into());
     });
     let weak = ui.as_weak();
@@ -965,6 +977,7 @@ fn wire_when(ui: &AppWindow, app: &Shared) {
         let mut g = a.lock().unwrap();
         let tidy = time_entry(&g.time_text, &text);
         g.time_text = tidy.clone();
+        g.time_by_hand = true;
         if tidy != text.as_str() {
             ui.set_time_text(tidy.into());
         }
@@ -1070,6 +1083,11 @@ fn wire_plans(ui: &AppWindow, app: &Shared) {
         };
         ui.set_from_text(from.clone().into());
         ui.set_to_text(c.to.clone().into());
+        {
+            let mut g = a.lock().unwrap();
+            g.time_text = clock(at);
+            g.time_by_hand = true;
+        }
         ui.set_time_text(clock(at).into());
         ui.set_day_offset(c.date.0 - local_now().0 .0);
         refresh_date_label(&ui);
@@ -1893,6 +1911,11 @@ fn wire_map_picks(ui: &AppWindow, app: &Shared) {
         };
         ui.set_from_text(trip.0.into());
         ui.set_to_text(trip.1.into());
+        {
+            let mut g = a.lock().unwrap();
+            g.time_text = clock(trip.2);
+            g.time_by_hand = true;
+        }
         ui.set_time_text(clock(trip.2).into());
         ui.set_day_offset(0);
         refresh_date_label(&ui);
@@ -1933,6 +1956,7 @@ fn wire_map_picks(ui: &AppWindow, app: &Shared) {
 /// options and a pinned trip under way.
 fn half_minute_tick(ui: &AppWindow, a: &Shared) {
     keep_day_after_midnight(ui);
+    follow_clock(ui, a);
     {
         // The background job has finished: "already being updated" no longer holds, whether
         // or not it saved a new timetable (reload_if_saved loads one if it did).
@@ -2107,6 +2131,23 @@ fn keep_day_after_midnight(ui: &AppWindow) {
     refresh_date_label(ui);
 }
 
+/// Keeps "Leave after" at the time now, unless a time was set by hand, another day is
+/// picked, or the trip is to arrive by a time.
+fn follow_clock(ui: &AppWindow, app: &Shared) {
+    let mut g = app.lock().unwrap();
+    let now = clock(local_now().1);
+    if let Some(t) = clock_time_due(g.time_by_hand, ui.get_day_offset(), ui.get_arrive_by(), &ui.get_time_text(), &now) {
+        g.time_text = t.clone();
+        drop(g);
+        ui.set_time_text(t.into());
+    }
+}
+
+/// The time to put in the time box ([follow_clock]), when it should change.
+fn clock_time_due(by_hand: bool, day_offset: i32, arrive_by: bool, shown: &str, now: &str) -> Option<String> {
+    (!by_hand && day_offset == 0 && !arrive_by && shown != now).then(|| now.to_string())
+}
+
 fn refresh_date_label(ui: &AppWindow) {
     let d = selected_date(ui);
     let offset = ui.get_day_offset();
@@ -2119,6 +2160,7 @@ fn refresh_date_label(ui: &AppWindow) {
 }
 
 fn plan(ui: &AppWindow, app: &Shared) {
+    follow_clock(ui, app);
     let date = selected_date(ui);
     let Some(time) = entered_time(&ui.get_time_text()) else {
         ui.set_error("Type the time as four digits, like 0830 for 08:30".into());
@@ -2196,7 +2238,11 @@ fn step_to(ui: &AppWindow, app: &Shared, found: Option<i32>, arrive_by: bool, ea
         ui.set_day_offset(ui.get_day_offset() + 1);
         refresh_date_label(ui);
     }
-    app.lock().unwrap().time_text = clock(t);
+    {
+        let mut g = app.lock().unwrap();
+        g.time_text = clock(t);
+        g.time_by_hand = true;
+    }
     ui.set_time_text(clock(t).into());
     ui.set_arrive_by(arrive_by);
     plan(ui, app);
@@ -2726,6 +2772,22 @@ fn hides_after_unpin(map_was_pinned: bool, selected_was_pinned: bool) -> bool {
 fn timetable_error_done(shown: &str, load_error: Option<&str>, loaded: bool, writing: bool) -> bool {
     let Some(e) = load_error.filter(|e| !shown.is_empty() && *e == shown) else { return false };
     loaded || (e == update::ALREADY_UPDATING && !writing)
+}
+
+#[cfg(test)]
+mod clock_time_tests {
+    use super::clock_time_due;
+
+    #[test]
+    fn leave_after_follows_the_clock_until_a_time_is_set() {
+        // Opened at 08:00, now 08:30: the box moves on.
+        assert_eq!(clock_time_due(false, 0, false, "08:00", "08:30").as_deref(), Some("08:30"));
+        assert_eq!(clock_time_due(false, 0, false, "08:30", "08:30"), None);
+        // A time typed or picked stays, and so does one for another day or arriving by.
+        assert_eq!(clock_time_due(true, 0, false, "07:45", "08:30"), None);
+        assert_eq!(clock_time_due(false, 1, false, "08:00", "08:30"), None);
+        assert_eq!(clock_time_due(false, 0, true, "08:00", "08:30"), None);
+    }
 }
 
 #[cfg(test)]
