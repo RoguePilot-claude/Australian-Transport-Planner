@@ -3,7 +3,7 @@
 //! onto Slint; tests drive them directly.
 
 use crate::links::WalkingLink;
-use crate::live::{journey_live, realtime_trip_ids, with_live, LiveFeed, LiveLevel, TrainPick};
+use crate::live::{realtime_trip_ids, with_live, LiveFeed, LiveLevel, TrainPick};
 use crate::map::{journey_map, JourneyMap, TrackShapes};
 use crate::names::{Labels, StopRef};
 use crate::planner::Planner;
@@ -138,6 +138,9 @@ pub struct Session {
     live_tt: Option<(Date, Arc<Timetable>)>,
     live_on: bool,
     live_id: Option<(Date, i64, u64, usize, usize)>,
+    /// Midnight (epoch seconds) of the planned day, for alerts in force while each trip runs
+    /// (see [crate::live::journey_live_on]); None goes by the alerts in force now.
+    alerts_day_start: Option<i64>,
     /// The journeys behind the last plan, so live news can be laid over them later, and
     /// whether they were planned on live times.
     last_plan: Option<(Date, Vec<Option<Journey>>, bool)>,
@@ -174,6 +177,7 @@ impl Default for Session {
             live_tt: None,
             live_on: false,
             live_id: None,
+            alerts_day_start: None,
             last_plan: None,
             settings: Settings::default(),
             tuned: None,
@@ -655,7 +659,7 @@ impl Session {
         let (tt, _) = self.plan_tt(date)?;
         let j = journeys.get(i).cloned().flatten();
         if let (Some(feed), Some(j)) = (feed, &j) {
-            lay_live(&mut v, j, tt, feed, times_live, car_parks);
+            lay_live(&mut v, j, tt, feed, times_live, car_parks, None);
         }
         if let Some(j) = &j {
             v.map = Some(journey_map(j, tt, self.shapes.as_deref()));
@@ -918,6 +922,11 @@ impl Session {
 
     /// Lays live news over the options of the last plan (same order as [Session::plan]
     /// returned them). Clears it when `feed` is None.
+    /// See `alerts_day_start`: set before [Session::apply_live] to show planned works.
+    pub fn set_alerts_day(&mut self, day_start: Option<i64>) {
+        self.alerts_day_start = day_start;
+    }
+
     pub fn apply_live(&mut self, views: &mut [OptionView], feed: Option<&LiveFeed>) {
         let Some(date) = self.last_plan.as_ref().map(|p| p.0) else { return };
         if self.ensure(date).is_none() {
@@ -939,14 +948,14 @@ impl Session {
                 l.full = None;
             }
             let (Some(feed), Some(j)) = (feed, j) else { continue };
-            lay_live(v, j, tt, feed, times_live, car_parks);
+            lay_live(v, j, tt, feed, times_live, car_parks, self.alerts_day_start);
         }
     }
 }
 
 /// Live news for one option's journey, on its view.
-fn lay_live(v: &mut OptionView, j: &Journey, tt: &Timetable, feed: &LiveFeed, times_live: bool, car_parks: bool) {
-    let live = journey_live(j, tt, feed, times_live, car_parks);
+fn lay_live(v: &mut OptionView, j: &Journey, tt: &Timetable, feed: &LiveFeed, times_live: bool, car_parks: bool, day_start: Option<i64>) {
+    let live = crate::live::journey_live_on(j, tt, feed, times_live, car_parks, day_start);
     v.live_summary = live.summary;
     v.live_level = live.level;
     v.alerts = live.alerts.into_iter().map(|a| (a.header, a.description)).collect();

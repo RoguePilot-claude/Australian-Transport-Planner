@@ -108,6 +108,15 @@ impl Zone {
         self.standard_minutes + if summer { 60 } else { 0 }
     }
 
+    /// The epoch seconds of `secs` after midnight on local `date` (secs may run past
+    /// midnight, as timetable times do).
+    pub fn epoch(&self, date: Date, secs: i32) -> i64 {
+        let local = date.0 as i64 * DAY + secs as i64;
+        let first = local - self.offset_minutes(local - self.standard_minutes as i64 * 60) as i64 * 60;
+        // Near a change the first guess can sit on the wrong side of it: check once more.
+        local - self.offset_minutes(first) as i64 * 60
+    }
+
     /// The local date and seconds after midnight at `t` (epoch seconds).
     pub fn local(&self, t: i64) -> (Date, i32) {
         let local = t + self.offset_minutes(t) as i64 * 60;
@@ -121,6 +130,16 @@ mod tests {
 
     fn utc(y: i32, m: u32, d: u32, h: i64, min: i64) -> i64 {
         days_from_civil(y, m, d) * DAY + h * 3600 + min * 60
+    }
+
+    #[test]
+    fn epoch_is_local_turned_back() {
+        for t in [utc(2026, 12, 19, 3, 0), utc(2026, 6, 1, 23, 30), utc(2026, 4, 4, 14, 30), utc(2026, 10, 3, 16, 30)] {
+            for z in [AUSTRALIA_EAST, NEW_ZEALAND, QUEENSLAND, SOUTH_AUSTRALIA, WESTERN_AUSTRALIA] {
+                let (d, s) = z.local(t);
+                assert_eq!(z.epoch(d, s), t, "{}", z.name);
+            }
+        }
     }
 
     fn hm(z: &Zone, t: i64) -> (String, i32) {

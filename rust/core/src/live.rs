@@ -51,6 +51,12 @@ impl LiveAlert {
         says(&h) || (says(&d) && !SERVICE.iter().any(|w| h.contains(w)))
     }
 
+    /// Whether the alert is in force at any time from `start` to `end` (epoch seconds).
+    pub fn active_between(&self, start: i64, end: i64) -> bool {
+        let (s0, e0) = (start.max(0) as u64, end.max(start).max(0) as u64);
+        self.periods.is_empty() || self.periods.iter().any(|&(s, e)| (s == 0 || e0 >= s) && (e == 0 || s0 <= e))
+    }
+
     pub fn active_at(&self, now: i64) -> bool {
         let now = now.max(0) as u64;
         // An alert can list several periods (works over two weekends): any of them counts.
@@ -256,6 +262,14 @@ pub fn with_live(tt: &Timetable, feed: &LiveFeed) -> Option<Timetable> {
 pub const CANCELLED: &str = "A service on this trip is cancelled";
 
 pub fn journey_live(j: &Journey, tt: &Timetable, feed: &LiveFeed, times_are_live: bool, car_park_alerts: bool) -> OptionLive {
+    journey_live_on(j, tt, feed, times_are_live, car_park_alerts, None)
+}
+
+/// As [journey_live], with `day_start`, the epoch seconds of midnight on the day planned:
+/// then the alerts are the ones in force while the trip runs, not just now, so planned
+/// works (buses replacing trains tonight, a line closed on Saturday) show on the trips
+/// they touch, and the summary says "Planned works" for one that hasn't started yet.
+pub fn journey_live_on(j: &Journey, tt: &Timetable, feed: &LiveFeed, times_are_live: bool, car_park_alerts: bool, day_start: Option<i64>) -> OptionLive {
     let mut legs = Vec::new();
     let (mut cancelled, mut missed, mut known) = (false, false, false);
     let mut ready_at: Option<Seconds> = None;
@@ -353,7 +367,10 @@ pub fn journey_live(j: &Journey, tt: &Timetable, feed: &LiveFeed, times_are_live
         let mut seen = HashSet::new();
         feed.alerts
             .iter()
-            .filter(|a| a.active_at(feed.fetched_at))
+            .filter(|a| match day_start {
+                Some(d) => a.active_between(d + j.departure() as i64, d + j.arrival() as i64),
+                None => a.active_at(feed.fetched_at),
+            })
             .filter(|a| car_park_alerts || !a.about_car_parks())
             .filter(|a| {
                 a.route_ids.iter().any(|r| tt.route_line.get(r).is_some_and(|l| lines.contains(l)))
@@ -389,7 +406,13 @@ pub fn journey_live(j: &Journey, tt: &Timetable, feed: &LiveFeed, times_are_live
     } else if known {
         parts.push("Running on time".to_string());
     }
-    match alerts.len() {
+    // Works that haven't started when the feed was read, but will be on while the trip runs.
+    let planned = alerts.iter().filter(|a| !a.active_at(feed.fetched_at)).count();
+    let now = alerts.len() - planned;
+    if planned > 0 {
+        parts.push(if planned == 1 { "Planned works on this trip".to_string() } else { format!("{planned} planned works on this trip") });
+    }
+    match now {
         0 => {}
         1 => parts.push("1 service alert".to_string()),
         n => parts.push(format!("{n} service alerts")),
@@ -1052,6 +1075,41 @@ pub(crate) mod tests {
         assert!(says("Works at Cheltenham Station", "About 40 car spaces will be closed."));
         assert!(!says("Buses replace trains on the Upfield line", "Car spaces at Coburg stay open."));
         assert!(!says("Lift out of order at Town Hall", ""));
+    }
+
+    #[test]
+    fn planned_works_show_on_the_trips_they_touch() {
+        let (tt, j) = network(false);
+        let day = 2_000_000i64; // midnight of the planned day
+        let (dep, arr) = (day + j.departure() as i64, day + j.arrival() as i64);
+        let a = |h: &str, r: &str, start: i64, end: i64| LiveAlert {
+            header: h.into(),
+            route_ids: [r.to_string()].into(),
+            periods: vec![(start as u64, end as u64)],
+            ..Default::default()
+        };
+        let f = LiveFeed {
+            fetched_at: day - 86_400,
+            alerts: vec![
+                // Starts during the trip, the day after the feed was read.
+                a("Buses replace Upfield trains from 9:30", "r-ufd", arr - 60, arr + 7200),
+                // Over before the trip leaves.
+                a("Cranbourne line works this morning", "r-cbe", day, dep - 600),
+                // Going on now, and still while the trip runs.
+                a("Cranbourne line: reduced service", "r-cbe", day - 90_000, 0),
+            ],
+            ..Default::default()
+        };
+        // By the time read, only the alert in force now shows.
+        assert_eq!(journey_live(&j, &tt, &f, false, true).alerts.len(), 1);
+        // On the planned day: the works that will be on while the trip runs, named as such.
+        let l = journey_live_on(&j, &tt, &f, false, true, Some(day));
+        assert_eq!(
+            l.alerts.iter().map(|a| a.header.as_str()).collect::<Vec<_>>(),
+            ["Buses replace Upfield trains from 9:30", "Cranbourne line: reduced service"]
+        );
+        assert_eq!(l.summary, "Planned works on this trip. 1 service alert");
+        assert_eq!(l.level, LiveLevel::Late);
     }
 
     #[test]

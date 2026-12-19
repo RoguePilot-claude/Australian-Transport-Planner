@@ -2535,7 +2535,9 @@ fn show_plan(
             }
             let stale = {
                 let g = app.lock().unwrap();
-                live_on() && date == local_now().0 && g.live_at.is_none_or(|t| t.elapsed() >= Duration::from_secs(60))
+                // Another day still gets the alerts for planned works, which change slowly.
+                let fresh_for = Duration::from_secs(if date == local_now().0 { 60 } else { 600 });
+                live_on() && g.live_at.is_none_or(|t| t.elapsed() >= fresh_for)
             };
             if stale {
                 fetch_live(ui, app);
@@ -3978,7 +3980,15 @@ fn apply_live(ui: &AppWindow, app: &Shared) {
     {
         let mut g = app.lock().unwrap();
         let today = g.plan_date == Some(local_now().0);
-        let feed = if today { g.live.clone() } else { None };
+        // Another day: no delays, but the alerts that will be in force then (planned works,
+        // replacement buses), which the feeds publish ahead.
+        let feed = if today {
+            g.live.clone()
+        } else {
+            g.live.as_ref().map(|f| LiveFeed { fetched_at: f.fetched_at, alerts: f.alerts.clone(), ..Default::default() })
+        };
+        let day_start = g.plan_date.map(|d| city().zone().epoch(d, 0));
+        g.session.set_alerts_day(day_start);
         let mut views = std::mem::take(&mut g.views);
         g.session.apply_live(&mut views, feed.as_ref());
         g.views = views;
@@ -4201,7 +4211,7 @@ fn fetch_live(ui: &AppWindow, app: &Shared) {
                         status += &format!(" {}'s delays haven't been updated for a while, so they're left out.", city().agency());
                     }
                     if !today {
-                        status += " Live info only shows on today's trips.";
+                        status += " Delays only show on today's trips; planned works show on any day's.";
                     }
                     ui.set_live_status(status.into());
                     // Plan today's trip again on the live times, then lay the news over it.

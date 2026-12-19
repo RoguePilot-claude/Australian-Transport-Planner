@@ -238,6 +238,10 @@ server is then used only when Transport Victoria doesn't answer):
 2. Open **My Account**, then **Profile**, then **API tokens**, and copy your key.
 3. In the app, open the **Settings** tab, tap **Add API key** and paste it.
 
+Planned works: the alerts the feeds publish ahead (buses replacing trains tonight, a line
+closed on Saturday) show on the trips they touch, on today's plans and on any other day's,
+as "Planned works on this trip", with the details under the option.
+
 The key is kept in the app's private storage on the phone only; it is never in the code, the
 repository or the APK. Live info shows on today's options, refreshes when you plan, with
 **Refresh**, and every two minutes for an hour after planning. With a key, today's plans use
