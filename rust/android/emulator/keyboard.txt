@@ -1,0 +1,49 @@
+# Every run: tap text boxes in the default look and check the keyboard stays up while
+# typing (run.sh's keyboard step; the run fails if it went down). The full check of every
+# box in every look is cargo test -p trainplanner-ui-test; this one is on a real Android.
+# tap is in dp from the top of the app (411 x 914 dp screen); tapabs from the top of the screen.
+# Places come from the layout as ui-test lays it out at 411 dp wide.
+cache
+file last_trip.txt Westall\tUpfield
+file home_work.txt home=Westall\nwork=Upfield
+wait 20
+start
+wait 40
+find Wait
+wait 2
+# Trip: the From box
+tap 123 217
+wait 3
+keyboard from-tapped
+text Fli
+wait 3
+keyboard from-typing
+shot keyboard-from
+key BACK
+wait 2
+# Map: the search box
+tapabs 205 862
+wait 6
+tap 159 72
+wait 3
+keyboard search-tapped
+text Flinders
+wait 3
+keyboard search-typing
+shot keyboard-search
+key BACK
+wait 2
+# Settings: the ATP server's address (now at the top), the box from build 67
+tapabs 370 862
+wait 3
+shot settings-top
+tap 164 399
+wait 3
+keyboard server-tapped
+text x
+wait 3
+keyboard server-typing
+shot keyboard-server
+key BACK
+wait 2
+log keyboard

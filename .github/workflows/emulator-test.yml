@@ -1,10 +1,15 @@
-# Runs the app on an Android emulator and takes screenshots as it goes through the steps in
-# rust/android/emulator/steps.txt. Run it by hand from the Actions tab. The screenshots, the
-# screen as text and the app's log are kept as an artifact.
+# Runs the app on an Android emulator: first rust/android/emulator/keyboard.txt (tap text
+# boxes and check the keyboard stays up; the job fails if it doesn't), then the steps in
+# rust/android/emulator/steps.txt, taking screenshots as it goes. Runs by itself after each
+# change to the app on main, and by hand from the Actions tab. The screenshots, the screen as
+# text and the app's log are kept on the emulator-shots branch.
 name: Emulator test
 
 on:
   workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ["rust/android/**", "rust/ui-test/**"]
 
 permissions:
   contents: write
@@ -85,8 +90,14 @@ jobs:
           # The timetable as the app keeps it, made here so a test needn't wait for the import.
           (cd rust && cargo run -q --release -p trainplanner-cli -- "$RUNNER_TEMP/gtfs.zip" Westall Upfield 08:00 \
             "$(TZ=Australia/Melbourne date +%F)" --save-cache "$RUNNER_TEMP/feed.cache" | tail -20)
-          OUT=shots APK=rust/target/release/apk/MelbourneTrainPlannerRust.apk ZIP="$RUNNER_TEMP/gtfs.zip" CACHE="$RUNNER_TEMP/feed.cache" \
-            bash rust/android/emulator/run.sh rust/android/emulator/steps.txt
+          export APK=rust/target/release/apk/MelbourneTrainPlannerRust.apk ZIP="$RUNNER_TEMP/gtfs.zip" CACHE="$RUNNER_TEMP/feed.cache"
+          # The keyboard check first, on a fresh install; its result decides the job after
+          # the other steps have run.
+          keyboard=0
+          OUT=shots/keyboard bash rust/android/emulator/run.sh rust/android/emulator/keyboard.txt || keyboard=1
+          adb uninstall au.trainplanner.rust > /dev/null || true
+          OUT=shots bash rust/android/emulator/run.sh rust/android/emulator/steps.txt
+          if [ "$keyboard" = 1 ]; then echo "::error::A text box lost the keyboard: see keyboard/keyboard.txt on the emulator-shots branch"; exit 1; fi
 
       # Kept on the emulator-shots branch (replaced each run), smaller, so they can be read
       # through GitHub's API.
@@ -95,7 +106,7 @@ jobs:
         run: |
           [ -d shots ] || exit 0
           cd shots
-          for f in *.log logcat.txt; do [ -f "$f" ] && grep -E "trainplanner|AndroidRuntime|FATAL|DEBUG|F libc|RustStdout|slint" "$f" | tail -3000 > "$f.tmp" && mv "$f.tmp" "$f"; done
+          for f in *.log logcat.txt keyboard/*.log keyboard/logcat.txt; do [ -f "$f" ] && grep -E "trainplanner|AndroidRuntime|FATAL|DEBUG|F libc|RustStdout|slint" "$f" | tail -3000 > "$f.tmp" && mv "$f.tmp" "$f"; done
           git init -q -b emulator-shots
           git -c user.name="github-actions" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" add -A
           git -c user.name="github-actions" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" commit -q -m "Emulator screenshots for ${GITHUB_SHA::7}"

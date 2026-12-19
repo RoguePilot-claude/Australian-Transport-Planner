@@ -203,8 +203,9 @@ there by that time, latest leaving first.
 
 Each option can show live delays, cancellations, changes you may miss because a train is
 late, and service alerts for the lines and stations it uses. This comes from Transport
-Victoria's GTFS Realtime metro train feeds (trains only), which need a free API key of your
-own:
+Victoria's GTFS Realtime metro train feeds (trains only), through the ATP server by default,
+so no key is needed. To use your own free API key instead, or as a fallback when the server
+doesn't answer:
 
 1. Make a free account at https://opendata.transport.vic.gov.au and log in.
 2. Open **My Account**, then **Profile**, then **API tokens**, and copy your key.
@@ -217,7 +218,16 @@ live times (a late train is moved, a cancelled one left out) and the map shows l
 
 ### Settings tab
 
-- **Look** (at the top): how the app looks and where its tabs go.
+- At the top, the city and where its data comes from:
+  - **City**: the city to plan in. Each keeps its own timetable, trips and API key.
+  - **Live info and API keys**: **Timetables and live info from** the ATP server (the
+    default, at `https://atp-feeds.rogue-api.workers.dev`; type another address and tap
+    **Save** to change it, or empty the box and Save to go back to it) or the agency, with
+    your own API key. **Add API key** adds your own key either way: with the server, it's
+    used if the server doesn't answer. **Refresh** fetches live info now.
+  - **Update live info by itself**: every two minutes for an hour after planning, or only
+    when you plan or tap Refresh.
+- **Look**: how the app looks and where its tabs go.
   - **Network Navy** (the default): a navy band with the tab's name, Plan, Now, Map, Saved
     and Settings along the bottom with icons, and each trip as a white card: when it leaves
     and how soon, when it gets in, its lines as labels in their own colours, then whether
@@ -251,7 +261,6 @@ live times (a late train is moved, a cancelled one left out) and the map shows l
 - **App**: which test build this is and what the last check found, **Check now**, and
   **Download** (then **Install**) when a newer build is out. **Look for new app builds**: daily when the app
   opens, or only when you tap Check now.
-- **Live delays**: the API key.
 - **Home trip and widget go the way back from**: never, or from 11:00 to 15:00. From that
   hour home and work, the widget's trip, and the Trip tab when it opens on it, go the other
   way (home to work in the morning, work to home after). The widget's flip button still turns it
@@ -261,8 +270,6 @@ live times (a late train is moved, a cancelled one left out) and the map shows l
 - **Show change options up to** 15, 30, 45 or 60 minutes slower than the fastest.
 - **Time to change trains**: the timetable's minimum, or 2 or 5 minutes more.
 - **Walking pace**: normal, or walks taking 125% or 150% of the usual time.
-- **Live info, Update by itself**: every two minutes for an hour after planning, or only
-  when you plan or tap Refresh.
 - **Home-screen widget, Trip it shows**.
 
 ### Map
@@ -414,9 +421,16 @@ cargo run --release -p trainplanner-core --example planaudit -- feed.cache     #
 cargo run --release -p trainplanner-core --example routercheck -- gtfs.zip 2026-12-14 2026-12-20
 ```
 Run `planbench` before and after a speed change: the digest must match. The **Emulator test**
-workflow (by hand, from the Actions tab) runs the app on an Android emulator through
-`rust/android/emulator/steps.txt` and keeps the screenshots; **Planner bench** times the
-planner on the real timetable.
+workflow (after each change to the app on main, or by hand from the Actions tab) runs the app
+on an Android emulator, first through `rust/android/emulator/keyboard.txt` (taps text boxes
+and fails if the keyboard goes down), then `rust/android/emulator/steps.txt`, and keeps the
+screenshots; **Planner bench** times the planner on the real timetable.
+
+`cargo test` also runs `rust/ui-test`: the app's screens built for the computer with Slint's
+testing backend (it needs fontconfig, `libfontconfig1-dev` on Debian). It taps every text box
+in every look and fails if one loses the keyboard, checks Back, and fails when `app.slint` has
+a text box on a screen its `SCREENS` list doesn't name (add the new box there). The release
+workflow runs it before each build.
 
 ### App icons
 

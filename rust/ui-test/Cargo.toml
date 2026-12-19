@@ -1,0 +1,15 @@
+[package]
+name = "trainplanner-ui-test"
+edition.workspace = true
+version.workspace = true
+description = "Checks the Android app's screens (rust/android/ui/app.slint) on the computer, with Slint's testing backend"
+publish = false
+
+[dependencies]
+slint = { version = "1.19.1", default-features = false, features = ["std", "compat-1-2", "renderer-software"] }
+# Slint's testing backend: finds elements, taps them and moves the clock on by hand. It's
+# Slint's internal crate, so it's pinned to the same version as slint.
+i-slint-backend-testing = "=1.19.1"
+
+[build-dependencies]
+slint-build = "1.19.1"

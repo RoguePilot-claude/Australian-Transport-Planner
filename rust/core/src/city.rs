@@ -34,6 +34,18 @@ pub enum Access<'a> {
 /// In the app's own folder: the ATP server's address, when one is set in Settings.
 pub const SERVER_FILE: &str = "feed_server.txt";
 
+/// The ATP server the app uses until another address is saved in Settings.
+pub const DEFAULT_SERVER: &str = "https://atp-feeds.rogue-api.workers.dev";
+
+/// The server address to use, from what [SERVER_FILE] holds: the saved one, or
+/// [DEFAULT_SERVER] when none is saved.
+pub fn saved_server(text: &str) -> String {
+    match text.trim() {
+        "" => DEFAULT_SERVER.to_string(),
+        t => t.to_string(),
+    }
+}
+
 /// Whether `text` is a usable server address: https, or http to a phone-local test server.
 pub fn server_address(text: &str) -> Option<String> {
     let t = text.trim().trim_end_matches('/');
@@ -610,5 +622,8 @@ mod tests {
         assert!(!City::needs_own_key(via) && City::needs_own_key(Access::Direct));
         assert_eq!(server_address(" https://atp.example.net/ "), Some("https://atp.example.net".to_string()));
         assert_eq!(server_address("atp.example.net"), None);
+        assert_eq!(saved_server(" \n"), DEFAULT_SERVER);
+        assert_eq!(server_address(&saved_server("")).as_deref(), Some(DEFAULT_SERVER));
+        assert_eq!(saved_server("https://atp.example.net\n"), "https://atp.example.net");
     }
 }

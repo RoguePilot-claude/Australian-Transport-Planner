@@ -1,8 +1,9 @@
 [workspace]
 resolver = "2"
-members = ["core", "cli", "android"]
-# The Android app is built with `cargo apk`; plain `cargo build/test` covers core and cli.
-default-members = ["core", "cli"]
+members = ["core", "cli", "android", "ui-test"]
+# The Android app is built with `cargo apk`; plain `cargo build/test` covers core, cli and
+# ui-test (the app's screens, checked on the computer).
+default-members = ["core", "cli", "ui-test"]
 
 [workspace.package]
 edition = "2021"

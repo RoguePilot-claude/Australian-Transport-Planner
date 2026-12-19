@@ -62,8 +62,13 @@ jobs:
           fi
           echo "ANDROID_KEYSTORE=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
 
+      # trainplanner-ui-test taps every text box in every look and fails if one loses the
+      # keyboard (rust/ui-test). It builds the app's screens for this machine, which needs
+      # fontconfig.
       - name: Test
-        run: cargo test --manifest-path rust/Cargo.toml -p trainplanner-core
+        run: |
+          sudo apt-get install -y -q libfontconfig1-dev > /dev/null
+          cargo test --manifest-path rust/Cargo.toml -p trainplanner-core -p trainplanner-ui-test
 
       - name: Build the app (arm64)
         env:

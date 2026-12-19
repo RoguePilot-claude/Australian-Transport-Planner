@@ -44,20 +44,23 @@ Switching city writes `city.txt` and restarts the app (`Restart.java`).
 
 ### Your own key, or an ATP server
 
-Settings > Live delays > **Timetables and live info from** picks either the agency itself,
-with the person's own free API key (the default, kept in the city's folder), or an ATP
-server: a small server of our own (planned on Rogue's Linux box) that holds the keys,
+Settings > Live info and API keys > **Timetables and live info from** picks either an ATP
+server (the default, `city::DEFAULT_SERVER`, the Cloudflare Worker in docs/SERVER.md) or the
+agency itself, with the person's own free API key (kept in the city's folder). The server is
+ours: it holds the keys,
 fetches each city's live feeds every 15 to 30 seconds and the timetables weekly, and
 answers every phone, so a few thousand calls a day per city cover any number of people and
-no key ships in the APK. Its address is typed in Settings and kept in `feed_server.txt`
-(the choice is `use_server` in settings.txt).
+no key ships in the APK. Another address can be typed in Settings and is kept in `feed_server.txt` (empty means the
+default); the choice is `feed_source=server|own_key` in settings.txt. Builds 66 and 67 wrote
+`use_server=false` whether or not anyone chose it, so that is read as the default (the
+server) and only `use_server=true` is kept.
 
 Every timetable and live request goes through one function, `fetch` in
 `android/src/lib.rs`, with `City::fetch_url` and `City::headers`: through a server a
 request becomes `<server>/<city id>/<agency host>/<path>` (the agency's own path, so the
 server can pass it on or answer from its cache) with no key. If the server doesn't answer,
 the request goes to the agency directly: always for an open timetable download, and with
-the person's own key when they've added one. The server itself isn't built yet; before
+the person's own key when they've added one. Before
 selling, check each agency's terms for commercial use and credit (Victoria's and NSW's
 data are believed to be CC BY; Auckland's terms not checked).
 
@@ -245,6 +248,18 @@ row identical to the fastest trip is kept and flagged so you still see it.
 - Saved and Settings tabs. Settings holds the timetable (Update now, Import zip,
   weekly update on or off, which kinds of transport to plan with), the app's build and
   update check, the live API key and the planning choices.
+
+## The keyboard and the back button
+
+Android's back button reaches a Slint app as a key, and keys only go to the element with the
+focus and the elements around it. So the whole window sits in one FocusScope, `keys` in
+app.slint, which handles Back, and a 400 ms timer hands the focus back to it whenever
+nothing has it (after a box lets go, or a tab changes). The timer must leave a text box
+alone, or the keyboard closes as soon as it opens: it asks Slint's own
+`TextInputInterface.text-input-focused` (exposed as AppWindow's `typing`), which Slint keeps
+for every TextInput, so a new box needs nothing added. Builds before 68 kept a list of
+flags, one per box, and each box left off the list lost the keyboard (the ATP server's
+address in build 67). `rust/ui-test` taps every box in every look to keep it that way.
 
 ## Settings and secrets
 

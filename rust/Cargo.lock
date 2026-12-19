@@ -4308,6 +4308,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "trainplanner-ui-test"
+version = "0.1.0"
+dependencies = [
+ "i-slint-backend-testing",
+ "slint",
+ "slint-build",
+]
+
+[[package]]
 name = "typed-index-collections"
 version = "3.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"

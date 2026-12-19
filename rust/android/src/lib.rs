@@ -127,7 +127,8 @@ fn server() -> Option<String> {
 /// Reads whether to use an ATP server, and its address, from the app's own folder.
 fn load_server(base: &Path) {
     let s = Settings::decode(&std::fs::read_to_string(base.join(SETTINGS_FILE)).unwrap_or_default());
-    let address = std::fs::read_to_string(base.join(trainplanner_core::city::SERVER_FILE)).unwrap_or_default();
+    // The built-in ATP server until another address is saved.
+    let address = trainplanner_core::city::saved_server(&std::fs::read_to_string(base.join(trainplanner_core::city::SERVER_FILE)).unwrap_or_default());
     *SERVER.lock().unwrap_or_else(|e| e.into_inner()) = trainplanner_core::city::server_address(&address).filter(|_| s.use_server);
 }
 
@@ -1099,6 +1100,8 @@ fn wire_settings(ui: &AppWindow, app: &Shared) {
     let a = app.clone();
     ui.on_save_server(move |text| {
         let ui = weak.unwrap();
+        // An empty box goes back to the built-in ATP server.
+        let text = trainplanner_core::city::saved_server(&text);
         let Some(address) = trainplanner_core::city::server_address(&text) else {
             ui.set_server_note("Type the server's whole address, starting https://".into());
             return;
@@ -1120,7 +1123,7 @@ fn wire_settings(ui: &AppWindow, app: &Shared) {
 /// The ATP server part of Settings: the choice, the address and what it means now.
 fn show_server(ui: &AppWindow, base: &Path, key: &str) {
     let s = Settings::decode(&std::fs::read_to_string(base.join(SETTINGS_FILE)).unwrap_or_default());
-    let saved = std::fs::read_to_string(base.join(trainplanner_core::city::SERVER_FILE)).unwrap_or_default();
+    let saved = trainplanner_core::city::saved_server(&std::fs::read_to_string(base.join(trainplanner_core::city::SERVER_FILE)).unwrap_or_default());
     ui.set_server_index(if s.use_server { 1 } else { 0 });
     ui.set_server_text(saved.trim().into());
     ui.set_live_ready(live_on(key));

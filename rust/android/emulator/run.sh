@@ -20,6 +20,8 @@
 #                      of the screen)
 #   start / stop       start or stop the app
 #   log NAME           the app's log so far
+#   keyboard NAME      check the on-screen keyboard is up (a text box still has it); each
+#                      check is written to keyboard.txt, and the run fails if any wasn't
 # Comments start with #.
 set -u
 OUT=${OUT:-shots}
@@ -59,6 +61,7 @@ for n in root.iter("node"):
 PY
 }
 n=0
+keyboard_down=0
 # Steps come in on descriptor 3, as adb reads standard input and would eat them.
 while IFS= read -r -u 3 line || [ -n "$line" ]; do
   line="${line%%#*}"
@@ -99,8 +102,17 @@ while IFS= read -r -u 3 line || [ -n "$line" ]; do
     start) adb shell monkey -p "$PKG" -c android.intent.category.LAUNCHER 1 > /dev/null 2>&1 ;;
     stop) adb shell am force-stop "$PKG" ;;
     log) adb logcat -d > "$OUT/$1.log" ;;
+    keyboard) if adb shell dumpsys input_method < /dev/null | tr -d '\r' | tee "$OUT/ime-$1.txt" | grep -qE 'mInputShown=true|mIsInputViewShown=true|isInputViewShown=true'; then
+        echo "$1 up" | tee -a "$OUT/keyboard.txt"
+      else
+        echo "$1 DOWN" | tee -a "$OUT/keyboard.txt"; keyboard_down=1
+      fi ;;
     *) echo "unknown step $cmd" ;;
   esac
   sleep 1
 done 3< "$1"
 adb logcat -d > "$OUT/logcat.txt"
+if [ "$keyboard_down" = 1 ]; then
+  echo "A text box lost the keyboard: see $OUT/keyboard.txt"
+  exit 1
+fi

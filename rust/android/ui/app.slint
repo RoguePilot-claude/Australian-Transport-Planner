@@ -1414,7 +1414,6 @@ component StationField inherits VerticalLayout {
     callback map-pick();
     // "Nearest": the stop nearest to you, suggested on the map.
     callback near-pick();
-    out property <bool> editing: field.has-focus;
     // Lets go of the keyboard (and its text handles) once planning starts.
     public function unfocus() { field.clear-focus(); }
     spacing: 4px;
@@ -1808,18 +1807,10 @@ export component AppWindow inherits Window {
     // Where the phone's back button and the header's Back go: the home screen in layout 3.
     property <int> home-tab: root.layout == 3 ? 5 : 0;
     property <bool> popup-open;
-    // Which text box has the keyboard, so the back-button scope below leaves it alone.
-    property <bool> typing-from;
-    property <bool> typing-to;
-    property <bool> typing-time;
-    property <bool> typing-fav;
-    property <bool> typing-key;
-    property <bool> typing-search;
-    // Settings' home and work boxes, and the first-open ones.
-    property <bool> typing-home;
-    property <bool> typing-work;
-    property <bool> typing-ask-home;
-    property <bool> typing-ask-work;
+    // Whether any text box has the keyboard. Slint keeps TextInputInterface up to date for
+    // every TextInput (each LineEdit has one), so a new box needs nothing added here: the
+    // back-button scope below leaves the focus alone while this is true.
+    out property <bool> typing: TextInputInterface.text-input-focused;
     // Whether the delays and alerts of the open option, or of the pinned trip, are opened.
     property <bool> problems-open;
     property <bool> pin-problems-open;
@@ -1829,23 +1820,8 @@ export component AppWindow inherits Window {
     property <length> trip-scroll: 0;
 
     changed tab => {
-        root.typing-from = false;
-        root.typing-to = false;
-        root.typing-time = false;
-        root.typing-fav = false;
-        root.typing-key = false;
-        root.typing-search = false;
-        root.typing-home = false;
-        root.typing-work = false;
         keys.focus();
         root.tab-shown(root.tab);
-    }
-    changed ask-home => {
-        root.typing-ask-home = false;
-        root.typing-ask-work = false;
-    }
-    changed key-editing => {
-        root.typing-key = false;
     }
 
     // The phone's back button: close the date picker or the key box, or go back to the
@@ -2087,7 +2063,6 @@ export component AppWindow inherits Window {
                     matches: root.from-matches;
                     edited(t) => { root.from-edited(t); }
                     focused => { root.from-focused(); }
-                    changed editing => { root.typing-from = self.editing; }
                     picked(s) => { root.from-picked(s); }
                     map-pick => { root.pick-on-map(1); }
                     near-button: true;
@@ -2110,7 +2085,6 @@ export component AppWindow inherits Window {
                     matches: root.to-matches;
                     edited(t) => { root.to-edited(t); }
                     focused => { root.to-focused(); }
-                    changed editing => { root.typing-to = self.editing; }
                     picked(s) => { root.to-picked(s); }
                     map-pick => { root.pick-on-map(2); }
                     near-button: true;
@@ -2136,7 +2110,6 @@ export component AppWindow inherits Window {
                                 placeholder-text: "HH:MM";
                                 input-type: InputType.number;
                                 read-only: true;
-                                changed has-focus => { root.typing-time = self.has-focus; }
                             }
                             TouchArea { clicked => { time-field.clear-focus(); root.pick-time(); } }
                         }
@@ -2350,7 +2323,6 @@ export component AppWindow inherits Window {
                     placeholder-text: "Search stops or places";
                     edited(t) => { root.map-search-edited(t); }
                     accepted(t) => { root.map-search-go(t); }
-                    changed has-focus => { root.typing-search = self.has-focus; }
                 }
                 Btn { text: "Near me"; clicked => { root.near-me(); } }
             }
@@ -2631,7 +2603,7 @@ export component AppWindow inherits Window {
         }
 
         // Saved trips: tap Plan with just a time.
-        // Settings: the live API key, then how trips are planned.
+        // Settings: the city, the ATP server and API keys, then the look, then the rest.
         if root.tab == 3: ScrollView {
             y: root.content-top;
             height: root.content-height;
@@ -2642,7 +2614,8 @@ export component AppWindow inherits Window {
 
                 if root.layout == 0 || root.layout == 2: Text { text: "Settings"; font-size: 24px; font-weight: 600; color: Look.ink; }
 
-                // How the app looks: colours and where the tabs go.
+                // First the city and where its timetables and live info come from (the ATP
+                // server or your own API key), then how the app looks.
                 // The city to plan in. Each keeps its own timetable, trips and API key.
                 SettingChoice {
                     title: "City";
@@ -2655,6 +2628,99 @@ export component AppWindow inherits Window {
                     font-size: 12px;
                     wrap: word-wrap;
                     color: Look.ink.with-alpha(0.75);
+                }
+
+                // Live delays and where timetables come from: the ATP server (the default) or
+                // the person's own API key from the city's transport agency.
+                Card {
+                    VerticalLayout {
+                        padding: 12px;
+                        spacing: 6px;
+                        HorizontalLayout {
+                            spacing: 8px;
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                alignment: center;
+                                SectionTitle { text: "Live info and API keys"; }
+                                Text { text: root.live-status; font-size: 12px; wrap: word-wrap; color: Look.ink.with-alpha(0.75); }
+                            }
+                            if root.live-ready && !root.key-editing: VerticalLayout {
+                                alignment: center;
+                                Btn { text: "Refresh"; enabled: !root.live-busy; clicked => { root.refresh-live(); } }
+                            }
+                        }
+                        Text { text: "Timetables and live info from"; font-size: 13px; color: Look.ink; }
+                        ComboBox {
+                            min-height: 48px;
+                            model: ["The agency, with my own API key", "The ATP server"];
+                            current-index <=> root.server-index;
+                            selected => { root.setting-choose(13, self.current-index); }
+                        }
+                        if root.server-index == 1: HorizontalLayout {
+                            spacing: 8px;
+                            LineEdit {
+                                horizontal-stretch: 1;
+                                text <=> root.server-text;
+                                placeholder-text: "https://…";
+                            }
+                            Btn { text: "Save"; clicked => { root.save-server(root.server-text); } }
+                        }
+                        if root.server-note != "": Text { text: root.server-note; font-size: 12px; wrap: word-wrap; color: Look.ink.with-alpha(0.75); }
+                        if !root.key-editing: HorizontalLayout {
+                            alignment: start;
+                            spacing: 8px;
+                            Btn {
+                                text: root.live-key-set ? "Change API key" : "Add API key";
+                                clicked => { root.key-editing = true; }
+                            }
+                            Btn {
+                                text: root.key-help ? "Hide help" : "How to find your API key";
+                                clicked => { root.key-help = !root.key-help; }
+                            }
+                        }
+                        if root.key-help: Rectangle {
+                            border-radius: 8px;
+                            background: Look.surface;
+                            VerticalLayout {
+                                padding: 10px;
+                                spacing: 6px;
+                                Text { text: "The key is free and gives you live delays, cancellations and alerts."; wrap: word-wrap; font-size: 13px; color: Look.ink; }
+                                Text { text: "1. " + root.key-steps; wrap: word-wrap; font-size: 13px; color: Look.ink; }
+                                Text { text: "2. Come back here, tap Add API key and paste it. It's kept on this phone only."; wrap: word-wrap; font-size: 13px; color: Look.ink; }
+                                HorizontalLayout {
+                                    alignment: start;
+                                    Btn { text: "Open " + root.key-agency + "'s site"; clicked => { root.open-key-site(); } }
+                                }
+                            }
+                        }
+                        if root.key-editing: VerticalLayout {
+                            spacing: 6px;
+                            Text {
+                                text: "Paste the API key from your " + root.key-agency + " account. It is kept on this phone only.";
+                                wrap: word-wrap;
+                                font-size: 12px;
+                                color: Look.ink.with-alpha(0.8);
+                            }
+                            LineEdit {
+                                text <=> root.key-text;
+                                placeholder-text: "API key";
+                            }
+                            HorizontalLayout {
+                                spacing: 8px;
+                                alignment: start;
+                                Btn { text: "Save"; primary: true; clicked => { root.save-key(root.key-text); root.key-editing = false; } }
+                                Btn { text: "Cancel"; clicked => { root.key-editing = false; } }
+                                if root.live-key-set: Btn { text: "Remove"; clicked => { root.clear-key(); root.key-editing = false; } }
+                            }
+                        }
+                    }
+                }
+
+                SettingChoice {
+                    title: "Update live info by itself";
+                    choices: ["On, every 2 min for an hour", "Off, only on Plan or Refresh"];
+                    index <=> root.live-auto-index;
+                    chosen(i) => { root.setting-choose(3, i); }
                 }
 
                 SettingChoice {
@@ -2683,7 +2749,6 @@ export component AppWindow inherits Window {
                             edited(t) => { root.home-edited(1, t); }
                             focused => { root.home-focused(1); }
                             picked(s) => { root.home-picked(1, s); }
-                            changed editing => { root.typing-home = self.editing; }
                         }
                         StationField {
                             label: "Work";
@@ -2693,7 +2758,6 @@ export component AppWindow inherits Window {
                             edited(t) => { root.home-edited(2, t); }
                             focused => { root.home-focused(2); }
                             picked(s) => { root.home-picked(2, s); }
-                            changed editing => { root.typing-work = self.editing; }
                         }
                         HorizontalLayout {
                             spacing: 8px;
@@ -2812,92 +2876,6 @@ export component AppWindow inherits Window {
                     chosen(i) => { root.setting-choose(9, i); }
                 }
 
-                // Live delays: needs the user's own API key from the city's transport agency.
-                Card {
-                    VerticalLayout {
-                        padding: 12px;
-                        spacing: 6px;
-                        HorizontalLayout {
-                            spacing: 8px;
-                            VerticalLayout {
-                                horizontal-stretch: 1;
-                                alignment: center;
-                                SectionTitle { text: "Live delays"; }
-                                Text { text: root.live-status; font-size: 12px; wrap: word-wrap; color: Look.ink.with-alpha(0.75); }
-                            }
-                            if root.live-ready && !root.key-editing: VerticalLayout {
-                                alignment: center;
-                                Btn { text: "Refresh"; enabled: !root.live-busy; clicked => { root.refresh-live(); } }
-                            }
-                        }
-                        Text { text: "Timetables and live info from"; font-size: 13px; color: Look.ink; }
-                        ComboBox {
-                            min-height: 48px;
-                            model: ["The agency, with my own API key", "An ATP server"];
-                            current-index <=> root.server-index;
-                            selected => { root.setting-choose(13, self.current-index); }
-                        }
-                        if root.server-index == 1: HorizontalLayout {
-                            spacing: 8px;
-                            LineEdit {
-                                horizontal-stretch: 1;
-                                text <=> root.server-text;
-                                placeholder-text: "https://…";
-                            }
-                            Btn { text: "Save"; clicked => { root.save-server(root.server-text); } }
-                        }
-                        if root.server-note != "": Text { text: root.server-note; font-size: 12px; wrap: word-wrap; color: Look.ink.with-alpha(0.75); }
-                        if !root.key-editing: HorizontalLayout {
-                            alignment: start;
-                            spacing: 8px;
-                            Btn {
-                                text: root.live-key-set ? "Change API key" : "Add API key";
-                                clicked => { root.key-editing = true; }
-                            }
-                            Btn {
-                                text: root.key-help ? "Hide help" : "How to find your API key";
-                                clicked => { root.key-help = !root.key-help; }
-                            }
-                        }
-                        if root.key-help: Rectangle {
-                            border-radius: 8px;
-                            background: Look.surface;
-                            VerticalLayout {
-                                padding: 10px;
-                                spacing: 6px;
-                                Text { text: "The key is free and gives you live delays, cancellations and alerts."; wrap: word-wrap; font-size: 13px; color: Look.ink; }
-                                Text { text: "1. " + root.key-steps; wrap: word-wrap; font-size: 13px; color: Look.ink; }
-                                Text { text: "2. Come back here, tap Add API key and paste it. It's kept on this phone only."; wrap: word-wrap; font-size: 13px; color: Look.ink; }
-                                HorizontalLayout {
-                                    alignment: start;
-                                    Btn { text: "Open " + root.key-agency + "'s site"; clicked => { root.open-key-site(); } }
-                                }
-                            }
-                        }
-                        if root.key-editing: VerticalLayout {
-                            spacing: 6px;
-                            Text {
-                                text: "Paste the API key from your " + root.key-agency + " account. It is kept on this phone only.";
-                                wrap: word-wrap;
-                                font-size: 12px;
-                                color: Look.ink.with-alpha(0.8);
-                            }
-                            LineEdit {
-                                text <=> root.key-text;
-                                placeholder-text: "API key";
-                                changed has-focus => { root.typing-key = self.has-focus; }
-                            }
-                            HorizontalLayout {
-                                spacing: 8px;
-                                alignment: start;
-                                Btn { text: "Save"; primary: true; clicked => { root.save-key(root.key-text); root.key-editing = false; } }
-                                Btn { text: "Cancel"; clicked => { root.key-editing = false; } }
-                                if root.live-key-set: Btn { text: "Remove"; clicked => { root.clear-key(); root.key-editing = false; } }
-                            }
-                        }
-                    }
-                }
-
                 SectionTitle { text: "Planning"; }
                 SettingChoice {
                     title: "Show change options up to";
@@ -2916,13 +2894,6 @@ export component AppWindow inherits Window {
                     choices: root.walk-choices;
                     index <=> root.walk-index;
                     chosen(i) => { root.setting-choose(2, i); }
-                }
-                SectionTitle { text: "Live info"; }
-                SettingChoice {
-                    title: "Update by itself";
-                    choices: ["On, every 2 min for an hour", "Off, only on Plan or Refresh"];
-                    index <=> root.live-auto-index;
-                    chosen(i) => { root.setting-choose(3, i); }
                 }
                 Text {
                     text: "Tap a setting to see all its choices. Changes apply the next time you plan.";
@@ -3118,7 +3089,6 @@ export component AppWindow inherits Window {
                                 placeholder-text: "HH:MM";
                                 input-type: InputType.number;
                                 read-only: true;
-                                changed has-focus => { root.typing-fav = self.has-focus; }
                             }
                             TouchArea { clicked => { fav-time.clear-focus(); root.pick-time(); } }
                         }
@@ -3161,8 +3131,7 @@ export component AppWindow inherits Window {
         interval: 400ms;
         running: true;
         triggered => {
-            if !keys.has-focus && !root.typing-from && !root.typing-to && !root.typing-time && !root.typing-fav && !root.typing-key && !root.typing-search
-                && !root.typing-home && !root.typing-work && !root.typing-ask-home && !root.typing-ask-work {
+            if !keys.has-focus && !root.typing {
                 keys.focus();
             }
         }
@@ -3170,7 +3139,6 @@ export component AppWindow inherits Window {
 
     // Puts the keyboard away after a search result is picked.
     public function release-search() {
-        root.typing-search = false;
         keys.focus();
     }
 
@@ -3246,7 +3214,6 @@ export component AppWindow inherits Window {
                     edited(t) => { root.home-edited(1, t); }
                     focused => { root.home-focused(1); }
                     picked(s) => { root.home-picked(1, s); }
-                    changed editing => { root.typing-ask-home = self.editing; }
                 }
                 StationField {
                     label: "Work";
@@ -3256,7 +3223,6 @@ export component AppWindow inherits Window {
                     edited(t) => { root.home-edited(2, t); }
                     focused => { root.home-focused(2); }
                     picked(s) => { root.home-picked(2, s); }
-                    changed editing => { root.typing-ask-work = self.editing; }
                 }
                 if root.home-note != "" && !root.home-set: Text { text: root.home-note; font-size: 12px; wrap: word-wrap; color: Look.ink.with-alpha(0.75); }
                 HorizontalLayout {
