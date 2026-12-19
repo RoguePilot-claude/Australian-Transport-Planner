@@ -473,6 +473,14 @@ single quick tap picks a stop: drags, pinches and double-taps never do, and open
 card keeps the map where it was. Trains
 follow the real track; trams and buses are drawn stop to stop.
 
+- **Network map:** under the search box, **Street map** (the usual map) or **Network map**,
+  then **Trains**, **Trams**, **Buses** or **Ferries** (the kinds the city has). The network
+  map shows that kind's whole network, fitted to the screen, with every route in its own
+  colour and routes that share a track or road side by side (more than five on one road show
+  as one wide grey band). It's drawn from the city's own timetable: the agency's route
+  colours where the timetable gives each route its own, otherwise a set of ATP's own, and
+  no agency's map. The street map stays faintly underneath, only that kind's stops show,
+  and a tapped stop's routes stand out over the rest. **Trip** fits the network again.
 - **Stops:** every station shows as a blue dot; tram stops (green) appear once you zoom in a
   little and bus stops (orange) closer still. Tap a stop for its card, then **From here** or
   **To here** to plan with it. The card lists every train line, tram and bus route at the

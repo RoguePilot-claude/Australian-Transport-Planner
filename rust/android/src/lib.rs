@@ -386,6 +386,9 @@ struct App {
     /// Bus, tram and train routes' lines for the map (in that order, trains drawn on top),
     /// and which routes call at each stop.
     route_maps: Option<Arc<Vec<LineMap>>>,
+    /// The Map tab's network map: one kind's whole network, each route in its own colour,
+    /// in place of the street map's lines (None: the street map).
+    network: Option<Mode>,
     picked: Option<u32>,
     /// A second stop tapped on the first one's lines: (the first, the second). It counts only
     /// while the first is still `picked`.
@@ -595,6 +598,7 @@ pub fn run(base_dir: PathBuf, external_dir: Option<PathBuf>) -> Result<(), slint
         background_busy: false,
         stops: None,
         route_maps: None,
+        network: None,
         picked: None,
         pair: None,
         place: None,
@@ -1843,9 +1847,36 @@ fn wire_map_view(ui: &AppWindow, app: &Shared) {
         let ui = weak.unwrap();
         {
             let mut g = a.lock().unwrap();
-            g.fit_pending = true;
             g.follow = None;
+            if !fit_network(&mut g) {
+                g.fit_pending = true;
+            }
         }
+        draw_map(&ui, &a);
+    });
+
+    // The Map tab's network map: a kind's whole network, or back to the street map.
+    let weak = ui.as_weak();
+    let a = app.clone();
+    ui.on_network_chosen(move |k| {
+        let ui = weak.unwrap();
+        {
+            let mut g = a.lock().unwrap();
+            g.network = match k {
+                0 => Some(Mode::Train),
+                1 => Some(Mode::Tram),
+                2 => Some(Mode::Bus),
+                3 => Some(Mode::Ferry),
+                _ => None,
+            };
+            g.follow = None;
+            if g.network.is_some() {
+                fit_network(&mut g);
+            } else {
+                g.fit_pending = shown_map(&g).is_some();
+            }
+        }
+        ui.set_network_pick(k.clamp(-1, 3));
         draw_map(&ui, &a);
     });
 
@@ -3564,12 +3595,27 @@ mod unpin_tests {
 
 /// The street map, the network in grey, every stop at this zoom, the journey (if one is
 /// shown) in its line colours, and station markers on top.
+/// Fits the map to the network map's kind, when one shows. False with the street map.
+fn fit_network(g: &mut App) -> bool {
+    let Some(mode) = g.network else { return false };
+    let bounds = g.route_maps.as_ref().and_then(|v| v.iter().find(|m| m.mode() == mode).and_then(LineMap::bounds));
+    if let Some(b) = bounds {
+        let pad = 12.0;
+        g.view.fit(b, pad);
+    }
+    g.fit_pending = false;
+    true
+}
+
 fn draw_map(ui: &AppWindow, app: &Shared) {
     let mut g = app.lock().unwrap();
     if g.view.width <= 0.0 || g.view.height <= 0.0 {
         return;
     }
-    let map = shown_map(&g);
+    // The network map shows on the Map tab only: the riding screen and Map First's map over
+    // the Trip tab keep the street map.
+    let net_view = g.network.filter(|_| ui.get_tab() == 1 && !ui.get_nav_open());
+    let map = if net_view.is_some() { None } else { shown_map(&g) };
     if let Some((p, mpp)) = g.centre_pending.take() {
         g.view.centre_on(p, mpp);
         g.fit_pending = false;
@@ -3585,6 +3631,7 @@ fn draw_map(ui: &AppWindow, app: &Shared) {
     let track: Option<Arc<TrackShapes>> = g.session.track();
     let (today, now) = local_now();
     let pick = match (&g.live, &map) {
+        _ if net_view.is_some() => None,
         (Some(_), Some(_)) if g.plan_date == Some(today) && !g.map_pinned => g.session.train_pick(g.selected),
         // The pinned trip's trains, picked when it was last found.
         (Some(_), Some(_)) if g.map_pinned && g.current.as_ref().is_some_and(|c| c.date == today) => g.pin_pick.clone(),
@@ -3628,7 +3675,7 @@ fn draw_map(ui: &AppWindow, app: &Shared) {
     let picked = g.picked;
     // With no trip on the map, the walk to the stop tapped.
     let walk_only = match (&map, &g.walk_to_stop) {
-        (None, Some((stop, points))) if Some(*stop) == picked => Some(JourneyMap {
+        (None, Some((stop, points))) if Some(*stop) == picked && net_view.is_none() => Some(JourneyMap {
             legs: vec![trainplanner_core::map::MapLeg {
                 kind: MapLegKind::Walk,
                 line: None,
@@ -3667,7 +3714,13 @@ fn draw_map(ui: &AppWindow, app: &Shared) {
     // place, and the Trains button hides both (a timetable saved before train lines were
     // kept still shows the grey).
     let have_train_lines = route_maps.as_ref().is_some_and(|v| v.iter().any(|m| m.mode() == Mode::Train && !m.is_empty()));
-    let grey = if map.is_some() || (shown(Mode::Train) && !have_train_lines) { track.as_deref() } else { None };
+    let grey = if net_view.is_some() {
+        None
+    } else if map.is_some() || (shown(Mode::Train) && !have_train_lines) {
+        track.as_deref()
+    } else {
+        None
+    };
     let (network, lines, markers) = render(map.as_ref().or(walk_only.as_ref()), &extras, grey, &view);
     // Other trains under yours.
     trains.sort_by_key(|t| t.own);
@@ -3688,6 +3741,13 @@ fn draw_map(ui: &AppWindow, app: &Shared) {
         .enumerate()
         .flat_map(|(k, m)| {
             let picked_routes = highlight.get(k).cloned().unwrap_or_default();
+            if let Some(n) = net_view {
+                // The network map: its kind's routes in their colours, faded under a tapped
+                // stop's routes; a tapped stop's other kinds of line over them.
+                let mut out = if m.mode() == n { m.network_paths(&view, !picked_routes.is_empty()) } else { Vec::new() };
+                out.extend(m.paths(&view, LineStyle::TappedStop, &picked_routes));
+                return out;
+            }
             // A tapped stop's lines show even when their kind is hidden.
             let style = if shown(m.mode()) { settings.line_style } else { LineStyle::TappedStop };
             m.paths(&view, style, &picked_routes)
@@ -3696,7 +3756,10 @@ fn draw_map(ui: &AppWindow, app: &Shared) {
         .collect();
     ui.set_map_routes(ModelRc::new(VecModel::from(route_rows)));
     ui.set_map_markers(ModelRc::new(VecModel::from(markers)));
-    let kinds = kinds_shown(&settings);
+    let kinds = match net_view {
+        Some(n) => [n == Mode::Train, n == Mode::Tram, n == Mode::Bus, n == Mode::Ferry],
+        None => kinds_shown(&settings),
+    };
     ui.set_map_dots(ModelRc::new(VecModel::from(dot_rows(stops.as_deref(), &view, kinds, picked, &on_lines, second))));
     ui.set_map_scale(scale_text(&view).into());
     ui.set_map_credit(if street { tiles::ATTRIBUTION } else { "" }.into());
@@ -5676,6 +5739,8 @@ fn spawn_load(
                     let old = Mode::ALL.into_iter().any(|m| f.lines(m).is_empty() && f.routes.iter().any(|r| r.mode == m));
                     // The map's buttons for the kinds this timetable has.
                     ui.set_map_has_trams(f.routes.iter().any(|r| r.mode == Mode::Tram));
+                    ui.set_map_has_trains(f.routes.iter().any(|r| r.mode == Mode::Train));
+                    ui.set_map_has_buses(f.routes.iter().any(|r| r.mode == Mode::Bus));
                     ui.set_map_has_ferries(f.routes.iter().any(|r| r.mode == Mode::Ferry));
                     ui.set_line_style_note(if old { "Tap Update now under Timetable once to get all the route lines.".into() } else { "".into() });
                     if fresh {

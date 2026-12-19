@@ -103,6 +103,7 @@ fn plan(c: City, a: &[String]) {
     for r in feed.routes.iter().filter(|r| r.mode == trainplanner_core::gtfs::Mode::Bus).take(5) {
         println!("check:   bus route {} {:?} {:?}", r.id, r.short_name, r.long_name);
     }
+    network_maps(&feed);
     let mut s = Session::default();
     s.set_links(c.links());
     s.set_feed(std::sync::Arc::new(feed));
@@ -192,5 +193,41 @@ fn plan(c: City, a: &[String]) {
     }
     if let Some(v) = rows.iter().find(|v| v.has_journey) {
         legs(v);
+    }
+}
+
+/// The Map tab's network map for each kind of line: how many routes, whether the feed's own
+/// route colours are used, and with NETMAP_DIR set, each map drawn as the app would (a phone
+/// screen fitted to the whole network) to network_<kind>.svg there, to look at.
+fn network_maps(feed: &Feed) {
+    use trainplanner_core::gtfs::Mode;
+    use trainplanner_core::map::View;
+    use trainplanner_core::routelines::{LineMap, NETWORK_COLOURS};
+    let out = std::env::var_os("NETMAP_DIR").map(PathBuf::from);
+    for (mode, name) in [(Mode::Train, "trains"), (Mode::Tram, "trams"), (Mode::Bus, "buses"), (Mode::Ferry, "ferries")] {
+        let m = LineMap::from_feed(feed, mode);
+        if m.is_empty() {
+            continue;
+        }
+        let routes: Vec<u16> = (0..m.route_count() as u16).collect();
+        let own = routes.iter().any(|&r| !NETWORK_COLOURS.contains(&m.colour(r)));
+        println!("check: network map, {name}: {} routes, {}", routes.len(), if own { "the feed's own colours" } else { "ATP's network colours" });
+        let (Some(dir), Some(b)) = (&out, m.bounds()) else { continue };
+        let (w, h) = (412.0, 760.0);
+        let mut view = View::new(w, h);
+        view.fit(b, 12.0);
+        let mut svg = format!("<svg xmlns='http://www.w3.org/2000/svg' width='{w}' height='{h}'><rect width='100%' height='100%' fill='#ffffff'/>");
+        for p in m.network_paths(&view, false) {
+            let (a, r, g, bl) = (p.color >> 24, (p.color >> 16) & 255, (p.color >> 8) & 255, p.color & 255);
+            svg += &format!(
+                "<path d='{}' fill='none' stroke='rgb({r},{g},{bl})' stroke-opacity='{:.2}' stroke-width='{}' stroke-linejoin='round'/>",
+                p.path,
+                a as f64 / 255.0,
+                p.width
+            );
+        }
+        svg += "</svg>";
+        let _ = std::fs::create_dir_all(dir);
+        let _ = std::fs::write(dir.join(format!("network_{name}.svg")), svg);
     }
 }

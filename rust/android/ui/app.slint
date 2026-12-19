@@ -616,6 +616,7 @@ component Chip inherits Rectangle {
     callback clicked();
     accessible-role: button;
     accessible-label: root.text + (root.active ? ", chosen" : "");
+    accessible-action-default => { root.clicked(); }
     height: 34px * Type.scale;
     min-width: root.pad == 12px ? 56px : 40px;
     border-radius: 17px;
@@ -1212,6 +1213,8 @@ component JourneyMap inherits Rectangle {
     accessible-id: "map";
     // The riding screen's map: no buttons, scale or credit of its own (the screen has them).
     in property <bool> bare;
+    // The network map: the street map faded under it, and no buttons for the kinds of line.
+    in property <bool> network-view;
     in property <string> network;
     // Bus, tram and train routes' lines in light reds, greens and blues (see routelines.rs).
     in property <[MapLine]> routes;
@@ -1309,6 +1312,7 @@ component JourneyMap inherits Rectangle {
         source-clip-width: t.cs;
         source-clip-height: t.cs;
         image-fit: fill;
+        opacity: root.network-view ? 0.35 : 1;
     }
     for l in root.routes: Path {
         x: 0; y: 0;
@@ -1502,7 +1506,7 @@ component JourneyMap inherits Rectangle {
             double-clicked => { root.zoom-at(2.0, self.mouse-x, self.mouse-y); }
         }
     }
-    if !root.bare: VerticalLayout {
+    if !root.bare && !root.network-view: VerticalLayout {
         x: 8px;
         y: 8px;
         width: 64px * Type.scale;
@@ -2080,6 +2084,12 @@ export component AppWindow inherits Window {
     // Whether the city's timetable has trams and ferries, for the map's buttons.
     in property <bool> map-has-trams: true;
     in property <bool> map-has-ferries: false;
+    in property <bool> map-has-trains: true;
+    in property <bool> map-has-buses: true;
+    // The Map tab's network map: -1 the street map (the default), or one kind's whole network,
+    // each route in its own colour: 0 trains, 1 trams, 2 buses, 3 ferries.
+    in-out property <int> network-pick: -1;
+    callback network-chosen(int);
     callback map-toggle(int);
     in property <[MapMarker]> map-markers;
     in property <[LegendRow]> map-legend;
@@ -3002,6 +3012,37 @@ export component AppWindow inherits Window {
                 }
                 Btn { text: "Near me"; clicked => { root.near-me(); } }
             }
+            // The street map, or one kind's network map: every route in its own colour.
+            if root.tab == 1 && root.pick-target == 0 && root.map-finds.length == 0: HorizontalLayout {
+                spacing: 6px;
+                alignment: start;
+                Chip { text: "Street map"; active: root.network-pick < 0; clicked => { root.network-chosen(-1); } }
+                Chip {
+                    text: "Network map";
+                    active: root.network-pick >= 0;
+                    clicked => {
+                        if root.network-pick < 0 {
+                            root.network-chosen(root.map-has-trains ? 0 : root.map-has-trams ? 1 : root.map-has-buses ? 2 : 3);
+                        }
+                    }
+                }
+            }
+            if root.tab == 1 && root.pick-target == 0 && root.map-finds.length == 0 && root.network-pick >= 0: VerticalLayout {
+                spacing: 6px;
+                // Two to a row with big writing, to fit.
+                for row in Type.scale > 1.15 ? [[0, 1], [2, 3]] : [[0, 1, 2, 3]]: HorizontalLayout {
+                    spacing: 6px;
+                    alignment: start;
+                    // Only the kinds the city's timetable has.
+                    for k in row: HorizontalLayout {
+                        if k == 0 ? root.map-has-trains : k == 1 ? root.map-has-trams : k == 2 ? root.map-has-buses : root.map-has-ferries: Chip {
+                            text: ["Trains", "Trams", "Buses", "Ferries"][k];
+                            active: k == root.network-pick;
+                            clicked => { root.network-chosen(k); }
+                        }
+                    }
+                }
+            }
             for f[i] in root.map-finds: Rectangle {
                 height: f.detail != "" ? 54px : 44px;
                 border-radius: 6px;
@@ -3164,6 +3205,7 @@ export component AppWindow inherits Window {
             // while dragging).
             if !(root.nav-open && root.ride-on): JourneyMap {
                 vertical-stretch: 1;
+                network-view: root.network-pick >= 0;
                 network: root.map-network;
                 lines: root.map-lines;
                 routes: root.map-routes;

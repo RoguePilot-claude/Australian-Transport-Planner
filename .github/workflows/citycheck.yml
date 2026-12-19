@@ -67,5 +67,14 @@ jobs:
           esac
           DAY=$(TZ=$TZN date +%F)
           [ -n "$AT" ] || AT=$(TZ=$TZN date +%H:%M)
+          export NETMAP_DIR="$RUNNER_TEMP/netmaps"
           ./rust/target/release/examples/citycheck plan "$CITY" "$RUNNER_TEMP/city" "$DAY" "$AT" "$FROM" "$TO" "$(date +%s)" 2>&1 | tee check.txt
           { echo '```'; cat check.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      # The Map tab's network maps, as the app draws them, to look at.
+      - name: Network maps
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: network-maps-${{ inputs.city }}
+          path: ${{ runner.temp }}/netmaps
+          if-no-files-found: ignore

@@ -886,3 +886,78 @@ mod talkback {
         assert!(!nodes.iter().any(|n| n.kind == "tab"), "the tabs under the dialog aren't read: {nodes:#?}");
     }
 }
+
+#[cfg(test)]
+mod network_map {
+    //! The Map tab's network map: Street map and Network map, then the kinds the city has.
+
+    use super::*;
+    use i_slint_backend_testing::{AccessibleRole, ElementQuery};
+    use slint::ComponentHandle;
+    use std::cell::Cell;
+    use std::rc::Rc;
+    use std::time::Duration;
+
+    fn tick() {
+        for _ in 0..4 {
+            i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(50));
+            slint::platform::update_timers_and_animations();
+        }
+    }
+
+    fn press(app: &AppWindow, label: &str) -> bool {
+        let b = ElementQuery::from_root(app)
+            .match_descendants()
+            .match_accessible_role(AccessibleRole::Button)
+            .match_predicate({
+                let label = label.to_string();
+                move |e| e.accessible_label().is_some_and(|l| l == label || l.starts_with(&format!("{label},")))
+            })
+            .find_first();
+        match b {
+            Some(b) => {
+                b.invoke_accessible_default_action();
+                tick();
+                true
+            }
+            None => false,
+        }
+    }
+
+    #[test]
+    fn network_map_offers_the_kinds_the_city_has() {
+        i_slint_backend_testing::init_no_event_loop();
+        let app = AppWindow::new().unwrap();
+        app.window().set_size(slint::LogicalSize::new(411., 914.));
+        app.set_ready(true);
+        app.show().unwrap();
+        let chosen = Rc::new(Cell::new(-2));
+        app.on_network_chosen({
+            let chosen = chosen.clone();
+            let weak = app.as_weak();
+            move |k| {
+                chosen.set(k);
+                weak.unwrap().set_network_pick(k);
+            }
+        });
+        // A city with trams and buses but no trains (as Canberra's light rail with buses).
+        app.set_map_has_trains(false);
+        app.set_map_has_trams(true);
+        app.set_map_has_buses(true);
+        app.set_map_has_ferries(false);
+        for look in super::keyboard::looks() {
+            app.set_look(look);
+            app.set_tab(1);
+            app.set_network_pick(-1);
+            tick();
+            assert!(!press(&app, "Trams"), "look {look}: kinds show before the network map is chosen");
+            assert!(press(&app, "Network map"), "look {look}: no Network map button");
+            assert_eq!(chosen.get(), 1, "look {look}: the first kind the city has");
+            assert!(!press(&app, "Trains"), "look {look}: Trains offered in a city without them");
+            assert!(press(&app, "Buses"), "look {look}");
+            assert_eq!(chosen.get(), 2);
+            assert!(press(&app, "Street map"), "look {look}");
+            assert_eq!(chosen.get(), -1);
+        }
+    }
+}

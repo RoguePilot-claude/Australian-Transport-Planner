@@ -509,6 +509,49 @@ pub struct LineMap {
     stop_routes: HashMap<String, Vec<u16>>,
     /// The stops each route calls at, by the feed's stop id.
     route_stops: Vec<Vec<String>>,
+    /// Each route's colour on the network map (ARGB): the feed's own route colours when it
+    /// gives the mode's routes different ones, otherwise one from [NETWORK_COLOURS] each.
+    colours: Vec<u32>,
+}
+
+/// Colours for a network map's routes when the timetable gives them all the same colour (or
+/// none): distinct from each other, and dark enough to see on a light page and light enough
+/// on a dark one.
+pub const NETWORK_COLOURS: [u32; 12] = [
+    0xFFE6_194B, 0xFF2E_9E44, 0xFF43_63D8, 0xFFF5_8231, 0xFF91_1EB4, 0xFF0F_A3B1,
+    0xFFD6_338A, 0xFF9A_6324, 0xFF46_9990, 0xFF8B_8B00, 0xFF6A_5ACD, 0xFFC0_392B,
+];
+
+/// More routes than this on one stretch draw as one wide grey band on the network map, not a
+/// line each.
+pub const NETWORK_MAX_SIDE_BY_SIDE: usize = 5;
+
+/// Grey for a stretch with more routes than [NETWORK_MAX_SIDE_BY_SIDE].
+pub const NETWORK_MANY: u32 = 0xFF80_8890;
+
+/// Colours for `names` from the feed's route colours (`given`, by name), or from
+/// [NETWORK_COLOURS] when the feed doesn't tell the routes apart by colour.
+pub fn network_colours(names: &[String], given: &HashMap<String, u32>) -> Vec<u32> {
+    let usable = |c: u32| {
+        // Too pale (white, cream) or too dark (black) to read on one of the pages.
+        let (r, g, b) = ((c >> 16) & 255, (c >> 8) & 255, c & 255);
+        let l = (r * 299 + g * 587 + b * 114) / 1000;
+        (35..=215).contains(&l)
+    };
+    let mut distinct: Vec<u32> = names.iter().filter_map(|n| given.get(n).copied()).filter(|&c| usable(c)).collect();
+    distinct.sort_unstable();
+    distinct.dedup();
+    let own = distinct.len() >= 2;
+    let mut order: Vec<usize> = (0..names.len()).collect();
+    order.sort_by(|&x, &y| route_order(&names[x], &names[y]));
+    let mut out = vec![0u32; names.len()];
+    for (k, &i) in order.iter().enumerate() {
+        out[i] = match given.get(&names[i]) {
+            Some(&c) if own && usable(c) => c | 0xFF00_0000,
+            _ => NETWORK_COLOURS[k % NETWORK_COLOURS.len()],
+        };
+    }
+    out
 }
 
 impl LineMap {
@@ -521,6 +564,13 @@ impl LineMap {
         }
         // Which route numbers call at each stop; route ids that share a number count once.
         let index: HashMap<&str, u16> = b.names.iter().enumerate().map(|(i, n)| (n.as_str(), i as u16)).collect();
+        let mut given: HashMap<String, u32> = HashMap::new();
+        for r in feed.routes.iter().filter(|r| r.mode == mode) {
+            if let Some(c) = r.color {
+                given.entry(route_name(r).to_string()).or_insert(c);
+            }
+        }
+        map.colours = network_colours(&b.names, &given);
         let route_no: Vec<Option<u16>> = feed
             .routes
             .iter()
@@ -561,7 +611,8 @@ impl LineMap {
         let shades = Strokes::new(&lines, LineStyle::RouteShades, &palette);
         let busier = Strokes::new(&lines, LineStyle::BusierDarker, &palette);
         let route_stops = vec![Vec::new(); b.names.len()];
-        LineMap { mode, palette, lines, grid, names: b.names.clone(), shades, busier, stop_routes: HashMap::new(), route_stops }
+        let colours = network_colours(&b.names, &HashMap::new());
+        LineMap { mode, palette, lines, grid, names: b.names.clone(), shades, busier, stop_routes: HashMap::new(), route_stops, colours }
     }
 
     pub fn is_empty(&self) -> bool {
@@ -594,6 +645,67 @@ impl LineMap {
 
     pub fn mode(&self) -> Mode {
         self.mode
+    }
+
+    /// How many routes (by number) the mode has.
+    pub fn route_count(&self) -> usize {
+        self.names.len()
+    }
+
+    /// A route's colour on the network map.
+    pub fn colour(&self, route: u16) -> u32 {
+        self.colours.get(route as usize).copied().unwrap_or(NETWORK_MANY)
+    }
+
+    /// (south, west, north, east) around every line, to fit the network map to.
+    pub fn bounds(&self) -> Option<(f64, f64, f64, f64)> {
+        let mut pts = self.lines.iter().flat_map(|l| l.0.iter());
+        let first = pts.next()?;
+        Some(pts.fold((first.lat, first.lon, first.lat, first.lon), |(s, w, n, e), p| (s.min(p.lat), w.min(p.lon), n.max(p.lat), e.max(p.lon))))
+    }
+
+    /// The network map: every route in its own colour, side by side where routes share a
+    /// track or road (up to [NETWORK_MAX_SIDE_BY_SIDE]; more show as one wide grey band).
+    /// With `faded`, lighter, for a tapped stop's routes drawn over them.
+    pub fn network_paths(&self, view: &View, faded: bool) -> Vec<LinePath> {
+        let margin = view.width.max(view.height) / 2.0;
+        let width = match self.mode {
+            Mode::Train => 3.5,
+            Mode::Tram | Mode::Ferry => 3.0,
+            Mode::Bus => 2.5,
+        };
+        let step = if view.metres_per_pixel() > 30.0 { 3.0 } else { 1.5 };
+        let fade = |c: u32| if faded { (c & 0x00FF_FFFF) | 0x5500_0000 } else { c };
+        let mut groups: Vec<(u32, u32, String)> = Vec::new();
+        let mut add = |color: u32, w: f64, path: String| {
+            if path.is_empty() {
+                return;
+            }
+            let key = (w * 10.0) as u32;
+            match groups.iter_mut().find(|g| g.0 == color && g.1 == key) {
+                Some(g) => {
+                    g.2.push(' ');
+                    g.2.push_str(&path);
+                }
+                None => groups.push((color, key, path)),
+            }
+        };
+        for i in near(&self.grid, self.lines.len(), view, margin) {
+            let (pts, routes) = &self.lines[i as usize];
+            if pts.len() < 2 {
+                continue;
+            }
+            if routes.len() > NETWORK_MAX_SIDE_BY_SIDE {
+                add(fade(NETWORK_MANY), width * 2.2, view.path_within(pts, margin, step));
+                continue;
+            }
+            let k = routes.len().max(1) as f64;
+            for (j, &r) in routes.iter().enumerate() {
+                let off = (j as f64 - (k - 1.0) / 2.0) * width;
+                add(fade(self.colour(r)), width, offset_path(view, pts, off, margin, step));
+            }
+        }
+        groups.into_iter().map(|(color, w, path)| LinePath { color, width: w as f64 / 10.0, path }).collect()
     }
 
     /// "Buses 200, 207 and 302", "Tram 19" or "Craigieburn and Upfield lines" for a stop, or
@@ -668,6 +780,56 @@ impl LineMap {
         }
         groups.into_iter().map(|((color, w), path)| LinePath { color, width: w as f64 / 10.0, path }).collect()
     }
+}
+
+/// SVG path data for `points` moved `offset` pixels to the right of the way they run (left
+/// when negative), so routes sharing a track draw side by side. Parts far off the screen are
+/// left out, and points closer than `min_step` pixels to the last one kept.
+fn offset_path(view: &View, points: &[LatLon], offset: f64, margin: f64, min_step: f64) -> String {
+    let pts: Vec<(f64, f64)> = points.iter().map(|p| view.project(*p)).collect();
+    let n = pts.len();
+    let inside = |p: (f64, f64)| p.0 >= -margin && p.1 >= -margin && p.0 <= view.width + margin && p.1 <= view.height + margin;
+    // The unit normal of each segment (pointing right of the direction of travel, y down).
+    let normal = |a: (f64, f64), b: (f64, f64)| {
+        let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+        let len = dx.hypot(dy);
+        if len < 1e-9 { (0.0, 0.0) } else { (-dy / len, dx / len) }
+    };
+    let mut s = String::new();
+    let mut pen_down = false;
+    let mut last = (f64::NAN, f64::NAN);
+    for i in 0..n {
+        // Kept if it or a segment from it comes near the screen, so a long straight stretch
+        // across the screen stays whole.
+        let seg = |p: (f64, f64), q: (f64, f64)| {
+            p.0.max(q.0) >= -margin && p.0.min(q.0) <= view.width + margin && p.1.max(q.1) >= -margin && p.1.min(q.1) <= view.height + margin
+        };
+        let near = inside(pts[i]) || (i > 0 && seg(pts[i - 1], pts[i])) || (i + 1 < n && seg(pts[i], pts[i + 1]));
+        if !near {
+            pen_down = false;
+            continue;
+        }
+        let a = if i > 0 { normal(pts[i - 1], pts[i]) } else { normal(pts[i], pts[i + 1]) };
+        let b = if i + 1 < n { normal(pts[i], pts[i + 1]) } else { a };
+        // The corner's offset along the mean of the two normals, kept from spiking on sharp turns.
+        let (mx, my) = (a.0 + b.0, a.1 + b.1);
+        let ml = mx.hypot(my);
+        let (ox, oy) = if ml < 1e-9 {
+            (a.0 * offset, a.1 * offset)
+        } else {
+            let cos = ((mx / ml) * a.0 + (my / ml) * a.1).max(0.5);
+            (mx / ml * offset / cos, my / ml * offset / cos)
+        };
+        let (x, y) = (pts[i].0 + ox, pts[i].1 + oy);
+        if pen_down && i + 1 < n && (x - last.0).hypot(y - last.1) < min_step {
+            continue;
+        }
+        s += if pen_down { " L " } else { " M " };
+        s += &format!("{x:.1} {y:.1}");
+        pen_down = true;
+        last = (x, y);
+    }
+    s.trim_start().to_string()
 }
 
 /// Items of a grid near the screen, in the order they were made.
@@ -783,6 +945,48 @@ mod tests {
         a.absorb(b);
         assert_eq!(a.names, vec!["5", "9"]);
         assert_eq!(a.lines[1].routes, vec![0, 1]);
+    }
+
+    #[test]
+    fn network_map_draws_each_route_in_its_colour_side_by_side() {
+        let mut b = Builder::new();
+        b.add_shape("200", &[at(0.0, 0.0), at(1000.0, 0.0)]);
+        b.add_shape("207", &[at(0.0, 0.0), at(600.0, 0.0), at(600.0, 800.0)]);
+        let lines = b.finish();
+        let map = LineMap::new(&lines, Mode::Bus);
+        // No colours in the feed: one of the network colours each, different.
+        assert_ne!(map.colour(0), map.colour(1));
+        assert!(NETWORK_COLOURS.contains(&map.colour(0)) && NETWORK_COLOURS.contains(&map.colour(1)));
+        let mut view = View::new(400.0, 800.0);
+        let c = at(500.0, 200.0);
+        view.centre_on(LatLon::new(c.0, c.1), 5.0);
+        let paths = map.network_paths(&view, false);
+        let of = |colour: u32| paths.iter().find(|p| p.color == colour).map(|p| p.path.clone()).unwrap_or_default();
+        let (p200, p207) = (of(map.colour(0)), of(map.colour(1)));
+        assert!(!p200.is_empty() && !p207.is_empty(), "{paths:?}");
+        // Along the shared road the two routes are a line's width apart, not on top of each other.
+        let first_y = |p: &str| p.split_whitespace().nth(2).and_then(|v| v.parse::<f64>().ok()).unwrap();
+        assert!((first_y(&p200) - first_y(&p207)).abs() > 2.0, "{p200} / {p207}");
+        // Faded for a tapped stop's routes on top.
+        assert!(map.network_paths(&view, true).iter().all(|p| p.color >> 24 < 0xFF));
+        // The map fits around every line.
+        let (s0, w0, n0, e0) = map.bounds().unwrap();
+        assert!(s0 < c.0 && n0 > c.0 && w0 < c.1 && e0 > c.1);
+    }
+
+    #[test]
+    fn network_colours_are_the_feeds_when_it_tells_routes_apart() {
+        let names: Vec<String> = ["Belgrave", "Lilydale", "Frankston"].iter().map(|s| s.to_string()).collect();
+        let own: HashMap<String, u32> =
+            [("Belgrave", 0xFF15_2C6B), ("Lilydale", 0xFF15_2C6B), ("Frankston", 0xFF02_8430)].iter().map(|(n, c)| (n.to_string(), *c)).collect();
+        assert_eq!(network_colours(&names, &own), vec![0xFF15_2C6B, 0xFF15_2C6B, 0xFF02_8430]);
+        // Every route the same colour (or white): the network colours instead, in route order.
+        let same: HashMap<String, u32> = names.iter().map(|n| (n.clone(), 0xFFFF_8200)).collect();
+        let c = network_colours(&names, &same);
+        assert!(c.iter().all(|c| NETWORK_COLOURS.contains(c)));
+        assert_eq!(c[0], NETWORK_COLOURS[0], "Belgrave first by name");
+        let white: HashMap<String, u32> = [("Belgrave", 0xFFFF_FFFF), ("Frankston", 0xFFFF_FFFE)].iter().map(|(n, c)| (n.to_string(), *c)).collect();
+        assert!(network_colours(&names, &white).iter().all(|c| NETWORK_COLOURS.contains(c)));
     }
 
     #[test]
