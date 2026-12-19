@@ -42,20 +42,24 @@ whole-network zip needs no prefixes. The app keeps each city in its own folder
 `city.txt`; widgets, notifications and the timetable job read it each time they run.
 Switching city writes `city.txt` and restarts the app (`Restart.java`).
 
-### Keys now, a server later
+### Your own key, or an ATP server
 
-Today each person brings their own free API key, kept on the phone in the city's folder,
-and the phone asks the agency itself. For a published app the plan is a small server of
-our own that holds the keys, fetches each city's live feeds every 15 to 30 seconds (and
-the timetables weekly) and answers every phone, so a few thousand calls a day per city
-cover any number of people and no key ships in the APK. Every timetable and live request
-already goes through `City::fetch_url` and `City::headers` with one setting,
-`city::PROXY`: set it to `Access::Proxy("https://<our server>")` and requests become
-`<server>/<city id>/<agency host>/<path>` with no key, and Sydney's download stops asking
-for one. Still to do then: the server itself, letting live info run with no key (the app checks
-for one in a few places) and hiding the key boxes in Settings, and each
-agency's terms for commercial use and credit (Victoria's and NSW's data are believed to
-be CC BY; Auckland's terms not checked).
+Settings > Live delays > **Timetables and live info from** picks either the agency itself,
+with the person's own free API key (the default, kept in the city's folder), or an ATP
+server: a small server of our own (planned on Rogue's Linux box) that holds the keys,
+fetches each city's live feeds every 15 to 30 seconds and the timetables weekly, and
+answers every phone, so a few thousand calls a day per city cover any number of people and
+no key ships in the APK. Its address is typed in Settings and kept in `feed_server.txt`
+(the choice is `use_server` in settings.txt).
+
+Every timetable and live request goes through one function, `fetch` in
+`android/src/lib.rs`, with `City::fetch_url` and `City::headers`: through a server a
+request becomes `<server>/<city id>/<agency host>/<path>` (the agency's own path, so the
+server can pass it on or answer from its cache) with no key. If the server doesn't answer,
+the request goes to the agency directly: always for an open timetable download, and with
+the person's own key when they've added one. The server itself isn't built yet; before
+selling, check each agency's terms for commercial use and credit (Victoria's and NSW's
+data are believed to be CC BY; Auckland's terms not checked).
 
 ## Data flow
 

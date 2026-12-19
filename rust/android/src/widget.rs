@@ -8,7 +8,7 @@
 //! [call_static] is also how the app reaches the timetable job (see update.rs).
 
 use super::{
-    city, download_live, local_at, local_now, use_city, CACHE_FILE, CURRENT_FILE, FAVOURITES_FILE, HOME_FILE, LAYOUT_FILE, LIVE_KEY_FILE, LOOK_FILE,
+    city, download_live, live_on, local_at, local_now, use_city, CACHE_FILE, CURRENT_FILE, FAVOURITES_FILE, HOME_FILE, LAYOUT_FILE, LIVE_KEY_FILE, LOOK_FILE,
     SETTINGS_FILE, WIDGET_TRIP_FILE,
 };
 use jni::objects::{JClass, JObject, JString, JValue};
@@ -90,7 +90,7 @@ pub fn alerts_text(base: &Path) -> String {
     if drop_ended_pin(dir, &trip, date, now) {
         return PinNews::default().encode();
     }
-    if key.is_empty() {
+    if !live_on(&key) {
         // No live news without a key: only come back to take the pin off once it's over.
         let refresh_in = till_unpin(&trip, date, now);
         return PinNews { refresh_in, ..Default::default() }.encode();
@@ -175,7 +175,7 @@ pub fn widget_text(base: &Path, reverse: bool, rows: usize) -> String {
         Some(c) => (0..=1).contains(&(date.0 - c.date.0)),
         None => !favs.is_empty(),
     };
-    let live = if key.is_empty() || !live_wanted || !session.has_feed() { None } else { Some(live_info(&key)) };
+    let live = if !live_on(&key) || !live_wanted || !session.has_feed() { None } else { Some(live_info(&key)) };
     let state = match &live {
         None => LiveState::Off,
         Some(Err(())) => LiveState::Failed,

@@ -1656,6 +1656,14 @@ export component AppWindow inherits Window {
 
     in property <string> live-status: "Off";
     in property <bool> live-key-set;
+    // Live info can be fetched: with a key of your own, or through an ATP server.
+    in property <bool> live-ready;
+    // Where timetables and live info come from: 0 your own API key, 1 an ATP server; the
+    // server's address and a note on what that means now.
+    in-out property <int> server-index;
+    in-out property <string> server-text;
+    in property <string> server-note;
+    callback save-server(string);
     in property <bool> live-busy;
     in-out property <bool> key-editing;
     // Settings: the city, and its note (what switching does).
@@ -2054,7 +2062,7 @@ export component AppWindow inherits Window {
                 for w in root.warnings: Text { text: w; font-size: 12px; wrap: word-wrap; color: Look.ink.with-alpha(0.7); }
 
                 // Live delays at a glance; the key itself is on the Settings tab.
-                if root.live-key-set: HorizontalLayout {
+                if root.live-ready: HorizontalLayout {
                     spacing: 8px;
                     Text {
                         horizontal-stretch: 1;
@@ -2066,7 +2074,7 @@ export component AppWindow inherits Window {
                     }
                     Btn { text: "Refresh"; enabled: !root.live-busy; clicked => { root.refresh-live(); } }
                 }
-                if !root.live-key-set: Text {
+                if !root.live-ready: Text {
                     text: "Live delays are off. Add your API key on the Settings tab.";
                     font-size: 12px;
                     wrap: word-wrap;
@@ -2817,11 +2825,28 @@ export component AppWindow inherits Window {
                                 SectionTitle { text: "Live delays"; }
                                 Text { text: root.live-status; font-size: 12px; wrap: word-wrap; color: Look.ink.with-alpha(0.75); }
                             }
-                            if root.live-key-set && !root.key-editing: VerticalLayout {
+                            if root.live-ready && !root.key-editing: VerticalLayout {
                                 alignment: center;
                                 Btn { text: "Refresh"; enabled: !root.live-busy; clicked => { root.refresh-live(); } }
                             }
                         }
+                        Text { text: "Timetables and live info from"; font-size: 13px; color: Look.ink; }
+                        ComboBox {
+                            min-height: 48px;
+                            model: ["The agency, with my own API key", "An ATP server"];
+                            current-index <=> root.server-index;
+                            selected => { root.setting-choose(13, self.current-index); }
+                        }
+                        if root.server-index == 1: HorizontalLayout {
+                            spacing: 8px;
+                            LineEdit {
+                                horizontal-stretch: 1;
+                                text <=> root.server-text;
+                                placeholder-text: "https://…";
+                            }
+                            Btn { text: "Save"; clicked => { root.save-server(root.server-text); } }
+                        }
+                        if root.server-note != "": Text { text: root.server-note; font-size: 12px; wrap: word-wrap; color: Look.ink.with-alpha(0.75); }
                         if !root.key-editing: HorizontalLayout {
                             alignment: start;
                             spacing: 8px;

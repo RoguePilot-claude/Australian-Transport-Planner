@@ -17,22 +17,29 @@ use std::path::{Path, PathBuf};
 /// In the app's own folder: the id of the city in use. Missing means Melbourne.
 pub const CITY_FILE: &str = "city.txt";
 
-/// How the app reaches the transport agencies. Today each person brings their own free API
-/// key and the phone asks the agency itself. For a published app, a small server of our own
-/// would hold the keys, fetch each city's feeds every 15 to 30 seconds and answer every
-/// phone; setting [PROXY] to its address is then the only change: every timetable and live
-/// address goes through it and no key is sent or asked for.
+/// How the app reaches the transport agencies, chosen in Settings. By default each person
+/// brings their own free API key and the phone asks the agency itself. An ATP server (a
+/// small server of our own, such as one on a home Linux box) can hold the keys instead,
+/// fetch each city's feeds every 15 to 30 seconds and answer every phone: every timetable
+/// and live address then goes through it and no key is sent.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Access {
+pub enum Access<'a> {
     /// The phone asks the agency, with the person's own key.
     Direct,
-    /// The phone asks our server at this base address ("https://feeds.example.com"), as
+    /// The phone asks the server at this base address ("https://atp.example.net"), as
     /// `<base>/<city id>/<agency host>/<path>`.
-    Proxy(&'static str),
+    Proxy(&'a str),
 }
 
-/// The app's access: [Access::Direct] until there's a server.
-pub const PROXY: Access = Access::Direct;
+/// In the app's own folder: the ATP server's address, when one is set in Settings.
+pub const SERVER_FILE: &str = "feed_server.txt";
+
+/// Whether `text` is a usable server address: https, or http to a phone-local test server.
+pub fn server_address(text: &str) -> Option<String> {
+    let t = text.trim().trim_end_matches('/');
+    let ok = (t.starts_with("https://") && t.len() > 8) || (t.starts_with("http://") && t.len() > 7);
+    (ok && !t.contains(char::is_whitespace)).then(|| t.to_string())
+}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum City {
@@ -454,6 +461,8 @@ mod tests {
         assert_eq!(City::Sydney.fetch_url("https://a.b/c", Access::Direct), "https://a.b/c");
         assert!(City::Sydney.headers("k", via).is_empty());
         assert_eq!(City::Auckland.headers("k", via), vec![("Accept", "application/x-protobuf".to_string())]);
-        assert!(!City::needs_own_key(via) && City::needs_own_key(PROXY));
+        assert!(!City::needs_own_key(via) && City::needs_own_key(Access::Direct));
+        assert_eq!(server_address(" https://atp.example.net/ "), Some("https://atp.example.net".to_string()));
+        assert_eq!(server_address("atp.example.net"), None);
     }
 }
