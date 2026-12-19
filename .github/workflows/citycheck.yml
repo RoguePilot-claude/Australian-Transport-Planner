@@ -70,6 +70,17 @@ jobs:
           export NETMAP_DIR="$RUNNER_TEMP/netmaps"
           ./rust/target/release/examples/citycheck plan "$CITY" "$RUNNER_TEMP/city" "$DAY" "$AT" "$FROM" "$TO" "$(date +%s)" 2>&1 | tee check.txt
           { echo '```'; cat check.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      # The network maps in the log too (gzip, base64, "NETMAP <kind> <part>" lines), for
+      # machines that can read the log but not the artifact.
+      - name: Network maps in the log
+        if: always()
+        run: |
+          for f in "$RUNNER_TEMP"/netmaps/*.svg; do
+            [ -f "$f" ] || continue
+            k=$(basename "$f" .svg)
+            gzip -9c "$f" > "$f.gz"
+            if [ "$(stat -c %s "$f.gz")" -lt 1500000 ]; then base64 -w 2000 "$f.gz" | sed "s/^/NETMAP $k /"; else echo "NETMAP $k too big"; fi
+          done
       # The Map tab's network maps, as the app draws them, to look at.
       - name: Network maps
         if: always()
