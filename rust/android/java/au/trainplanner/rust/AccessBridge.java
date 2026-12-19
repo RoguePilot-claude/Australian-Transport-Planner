@@ -35,6 +35,7 @@ public final class AccessBridge {
         boolean enabled;
         int parent; // index in the list; -1: the window
         boolean selected;
+        boolean quiet; // a title saying the same as the box under it: TalkBack skips it
         int id; // the virtual view id
         final List<Integer> kids = new ArrayList<>();
     }
@@ -164,6 +165,7 @@ public final class AccessBridge {
                 n.enabled = "1".equals(f[8]);
                 n.parent = Integer.parseInt(f[9]);
                 n.selected = f.length > 10 && "1".equals(f[10]);
+                n.quiet = f.length > 11 && "1".equals(f[11]);
                 list.add(n);
             } catch (NumberFormatException e) {
                 // A line that doesn't read is left out.
@@ -399,11 +401,16 @@ public final class AccessBridge {
             info.setBoundsInScreen(new Rect(at[0] + n.x, at[1] + n.y, at[0] + n.x + n.w, at[1] + n.y + n.h));
             info.setVisibleToUser(true);
             info.setEnabled(n.enabled);
+            if (n.quiet) {
+                info.setImportantForAccessibility(false);
+            }
             if ("text".equals(n.kind)) {
                 info.setText(n.label);
             } else if ("edit".equals(n.kind)) {
-                info.setText(n.value);
-                info.setContentDescription(n.label);
+                // TalkBack doesn't read a description on a box with something typed in it, so
+                // its name goes in as the hint: "Flinders Street, From, edit box".
+                info.setText(n.value.isEmpty() ? null : n.value);
+                info.setHintText(n.label);
                 info.setEditable(true);
             } else if (!"scroll".equals(n.kind)) {
                 info.setContentDescription(spoken(n));
@@ -457,8 +464,13 @@ public final class AccessBridge {
             switch (action) {
                 case AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS: {
                     int from = snap.index(focused);
-                    focus(id);
-                    enteredScroll(snap, from, index);
+                    if (enteredScroll(snap, from, index)) {
+                        // Moving on to the part's first (or last) thing once it has scrolled:
+                        // nothing is said for this one in between.
+                        focused = id;
+                    } else {
+                        focus(id);
+                    }
                     return true;
                 }
                 case AccessibilityNodeInfo.ACTION_CLEAR_ACCESSIBILITY_FOCUS:
@@ -497,16 +509,16 @@ public final class AccessBridge {
      *  above (or below), its focus lands on the first (or last) thing showing, part way down:
      *  scroll the part to its top (or end) and put the focus on its first (or last) thing, as
      *  reading the page from the top (or the bottom) would. */
-    private static void enteredScroll(Snapshot snap, int from, int to) {
+    private static boolean enteredScroll(Snapshot snap, int from, int to) {
         List<Node> list = snap.nodes;
         int s = scrollOf(list, to);
         if (s < 0 || from < 0 || within(list, from, s)) {
-            return;
+            return false;
         }
         Node part = list.get(s);
         Node was = list.get(from);
         if (part.kids.isEmpty()) {
-            return;
+            return false;
         }
         boolean fromAbove = was.y + was.h <= part.y + 2;
         boolean fromBelow = was.y >= part.y + part.h - 2;
@@ -514,11 +526,14 @@ public final class AccessBridge {
             pendingScroll = part.id;
             pendingFirst = true;
             act(snap, s, 3);
+            return true;
         } else if (fromBelow && part.value.indexOf('f') >= 0 && to == part.kids.get(part.kids.size() - 1)) {
             pendingScroll = part.id;
             pendingFirst = false;
             act(snap, s, 4);
+            return true;
         }
+        return false;
     }
 
     private static void act(Snapshot snap, int index, int action) {

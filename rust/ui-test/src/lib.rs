@@ -791,9 +791,11 @@ mod talkback {
         let text = access::encode(7, &nodes, 2.0);
         assert!(text.starts_with("ATP-A11Y 7\n"));
         assert_eq!(text.lines().count(), nodes.len() + 1);
-        assert!(text.lines().all(|l| l.starts_with("ATP") || l.split('\t').count() == 11));
+        assert!(text.lines().all(|l| l.starts_with("ATP") || l.split('\t').count() == 12));
         // The box's title isn't read again on its own ("City", then "City, Melbourne").
-        assert!(!nodes.iter().any(|n| n.kind == "text" && n.label == "City"), "{nodes:#?}");
+        assert!(!nodes.iter().any(|n| n.kind == "text" && n.label == "City" && !n.quiet), "{nodes:#?}");
+        // It stays in the list, skipped, so it doesn't come and go as the box scrolls into view.
+        assert!(nodes.iter().any(|n| n.kind == "text" && n.label == "City" && n.quiet), "{nodes:#?}");
         // Settings goes on below the screen and not above it.
         assert_eq!(nodes[scroll].value, "f");
 

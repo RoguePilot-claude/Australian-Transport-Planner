@@ -34,6 +34,9 @@ pub struct Node {
     pub enabled: bool,
     /// The one picked of a set (Today, Tomorrow).
     pub selected: bool,
+    /// A title that says the same as the box under it ("City" over the City box): kept in the
+    /// list, so it doesn't come and go as the box scrolls into view, but TalkBack skips it.
+    pub quiet: bool,
     /// The scroll node it's in, by its place in the list.
     pub parent: Option<usize>,
 }
@@ -135,7 +138,7 @@ pub fn walk(root: &impl ElementRoot, width: f32, height: f32) -> (Vec<Node>, Vec
             if top < r[1] - 2.0 {
                 value.push('b');
             }
-            let node = Node { kind: "scroll", label: String::new(), value, rect: r, checked: None, enabled: true, selected: false, parent };
+            let node = Node { kind: "scroll", label: String::new(), value, rect: r, checked: None, enabled: true, selected: false, quiet: false, parent };
             scrolls.push((found.len(), inner));
             found.push((node, Some(e)));
             continue;
@@ -159,7 +162,7 @@ pub fn walk(root: &impl ElementRoot, width: f32, height: f32) -> (Vec<Node>, Vec
         let checked = if matches!(kind, "check" | "switch") { e.accessible_checked() } else { None };
         let enabled = e.accessible_enabled().unwrap_or(true);
         let selected = e.accessible_item_selected().unwrap_or(false);
-        found.push((Node { kind, label, value, rect: r, checked, enabled, selected, parent }, Some(e)));
+        found.push((Node { kind, label, value, rect: r, checked, enabled, selected, quiet: false, parent }, Some(e)));
     }
     tidy(&mut found);
     order(found)
@@ -183,6 +186,7 @@ pub fn speakable(label: &str) -> String {
 /// box with no label of its own takes the writing just above it ("From"), which goes too.
 fn tidy(found: &mut Vec<(Node, Option<ElementHandle>)>) {
     let mut gone = vec![false; found.len()];
+    let mut quiet = Vec::new();
     for i in 0..found.len() {
         let n = &found[i].0;
         if n.kind != "text" {
@@ -197,8 +201,11 @@ fn tidy(found: &mut Vec<(Node, Option<ElementHandle>)>) {
             let gap = a.rect[1] - (n.rect[1] + n.rect[3]);
             (-1.0..40.0).contains(&gap)
         };
-        if found.iter().any(|(a, _)| a.acts() && !a.label.is_empty() && (in_it(a) || (over_it(a) && said(a)))) {
+        if found.iter().any(|(a, _)| a.acts() && !a.label.is_empty() && in_it(a)) {
             gone[i] = true;
+        }
+        if found.iter().any(|(a, _)| a.acts() && !a.label.is_empty() && over_it(a) && said(a)) {
+            quiet.push(i);
         }
         // A row read as one ("Frankston, 4 min, 08:12, platform 2") has its parts read in it.
         let bigger = |a: &Node| a.rect[2] * a.rect[3] > n.rect[2] * n.rect[3] + 1.0;
@@ -223,6 +230,9 @@ fn tidy(found: &mut Vec<(Node, Option<ElementHandle>)>) {
             found[i].0.label = found[j].0.label.clone();
             gone[j] = true;
         }
+    }
+    for i in quiet {
+        found[i].0.quiet = true;
     }
     // Remove from the end, numbering the parents again for what's left.
     let mut new_index = vec![None; found.len()];
@@ -284,7 +294,7 @@ fn order(found: Vec<(Node, Option<ElementHandle>)>) -> (Vec<Node>, Vec<ElementHa
 /// The list for AccessBridge.java: a first line `ATP-A11Y <generation>`, then a line for each
 /// node with its kind, label, value, x, y, width and height in the phone's pixels (`scale` to
 /// a logical pixel), checked (-1 not a check box, 0, 1), enabled (0, 1), parent (-1 none)
-/// and selected (0, 1), split by tabs.
+/// selected (0, 1) and quiet (0, 1), split by tabs.
 pub fn encode(generation: u64, nodes: &[Node], scale: f32) -> String {
     encode_scrolled(generation, nodes, scale, None)
 }
@@ -300,7 +310,7 @@ pub fn encode_scrolled(generation: u64, nodes: &[Node], scale: f32, scrolled: Op
     for n in nodes {
         let px = |v: f32| (v * scale).round() as i32;
         out += &format!(
-            "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\n",
+            "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\n",
             n.kind,
             clean(&n.label),
             clean(&n.value),
@@ -312,6 +322,7 @@ pub fn encode_scrolled(generation: u64, nodes: &[Node], scale: f32, scrolled: Op
             n.enabled as i32,
             n.parent.map(|p| p as i32).unwrap_or(-1),
             n.selected as i32,
+            n.quiet as i32,
         );
     }
     out
