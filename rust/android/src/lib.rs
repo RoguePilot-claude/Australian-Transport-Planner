@@ -37,7 +37,7 @@ use trainplanner_core::look::LOOKS;
 use trainplanner_core::names::StopRef;
 use trainplanner_core::recent;
 use trainplanner_core::savedwatch::SavedWatch;
-use trainplanner_core::settings::{Modes, Settings, SortBy, CUTOFF_CHOICES, EXTRA_CHANGE_CHOICES, GET_OFF_CHOICES, WALK_CHOICES, WAY_BACK_CHOICES};
+use trainplanner_core::settings::{DarkMode, Modes, Settings, SortBy, CUTOFF_CHOICES, EXTRA_CHANGE_CHOICES, GET_OFF_CHOICES, WALK_CHOICES, WAY_BACK_CHOICES};
 use trainplanner_core::motion::Motion;
 use trainplanner_core::session::{OptionView, Session, TrainInfo};
 use trainplanner_core::{clock, entered_time, parse_clock, time_entry, Date as Day, Feed};
@@ -157,6 +157,8 @@ fn on_android_event(e: &slint::android::android_activity::PollEvent<'_>) {
             }
             RESUMED.store(true, Ordering::Relaxed);
         }
+        // The phone's dark mode (among other things) changed while the app shows.
+        MainEvent::ConfigChanged { .. } => RESUMED.store(true, Ordering::Relaxed),
         _ => {}
     }
 }
@@ -443,6 +445,15 @@ pub fn run(base_dir: PathBuf, external_dir: Option<PathBuf>) -> Result<(), slint
         .unwrap_or(1.0);
     ui.global::<Type>().set_scale(font_scale.clamp(0.85, 1.4));
     ui.set_look(trainplanner_core::look::look_from(&read_base(LOOK_FILE), &read_base(LAYOUT_FILE)) as i32);
+    apply_dark_mode(&ui, Settings::decode(&read_base(SETTINGS_FILE)).dark_mode);
+    // The phone's status bar and bottom buttons: light icons over dark colours.
+    let weak = ui.as_weak();
+    ui.on_system_bars_changed(move || {
+        if let Some(ui) = weak.upgrade() {
+            system_bars(&ui);
+        }
+    });
+    system_bars(&ui);
     ui.set_app_icon(app_icon_index(&read_base(APP_ICON_FILE)) as i32);
     show_city(&ui, city());
     if ui.get_layout() == 3 {
@@ -647,8 +658,11 @@ pub fn run(base_dir: PathBuf, external_dir: Option<PathBuf>) -> Result<(), slint
     let ticker = every(&ui, &app, Duration::from_secs(30), half_minute_tick);
     let loc_timer = every(&ui, &app, Duration::from_secs(1), |ui, app| {
         if RESUMED.swap(false, std::sync::atomic::Ordering::Relaxed) {
-            // Back from Android's settings, perhaps having allowed exact alarms.
-            show_exact_alarms(ui, app.lock().unwrap().session.settings().get_off_minutes);
+            // Back from Android's settings, perhaps having allowed exact alarms or turned the
+            // phone's dark mode on or off.
+            let s = app.lock().unwrap().session.settings();
+            show_exact_alarms(ui, s.get_off_minutes);
+            apply_dark_mode(ui, s.dark_mode);
         }
         open_pinned_if_asked(ui, app);
         location_tick(ui, app);
@@ -1284,6 +1298,8 @@ fn wire_settings_choices(ui: &AppWindow, app: &Shared) {
                 14 => s.saved_watch = SavedWatch::CHOICES.get(index.max(0) as usize).copied().unwrap_or_default(),
                 // Step-free trips: Settings > Trips, and the Step-free chip on the Trip tab.
                 30 => s.step_free = index == 1,
+                // Dark mode: Settings > Look and icon.
+                31 => s.dark_mode = DarkMode::CHOICES.get(index.max(0) as usize).copied().unwrap_or_default(),
                 6 => s.auto_update = index == 0,
                 _ => {
                     log::warn!("unknown setting {which}");
@@ -1313,6 +1329,9 @@ fn wire_settings_choices(ui: &AppWindow, app: &Shared) {
             }
         }
         show_settings(&ui, &s);
+        if which == 31 {
+            apply_dark_mode(&ui, s.dark_mode);
+        }
         if which == 10 && s.app_update_check {
             appcheck::check(&ui, a.lock().unwrap().base_dir.clone(), false);
         }
@@ -2067,6 +2086,38 @@ fn show_exact_alarms(ui: &AppWindow, get_off_minutes: i32) {
     ui.set_exact_alarms_missing(get_off_minutes > 0 && !allowed);
 }
 
+/// Dark mode: on, off, or as the phone is (Settings > Look and icon).
+fn apply_dark_mode(ui: &AppWindow, mode: DarkMode) {
+    let phone_dark = mode == DarkMode::FollowPhone
+        && widget::call_static_string("au.trainplanner.rust.Accessibility", "nightMode").is_ok_and(|s| s.trim() == "1");
+    ui.set_dark_mode(mode.dark(phone_dark));
+}
+
+/// Light icons in the phone's status bar and bottom buttons over the app's dark colours, dark
+/// ones over its light colours.
+fn system_bars(ui: &AppWindow) {
+    let page = brush_colour(&ui.global::<Look>().get_page());
+    let under = |b: slint::Brush| {
+        let c = brush_colour(&b);
+        // See-through (Aurora's header): the page shows through it.
+        if c.alpha() < 128 { page } else { c }
+    };
+    let icons = |c: slint::Color| if trainplanner_core::look::is_dark(c.red(), c.green(), c.blue()) { 'l' } else { 'd' };
+    let code: String = [icons(under(ui.get_status_bg())), icons(under(ui.get_bottom_bg()))].iter().collect();
+    if let Err(e) = widget::call_static_string_arg("au.trainplanner.rust.SystemBars", "setIcons", &code) {
+        log::warn!("system bars: {e}");
+    }
+}
+
+/// A brush's main colour: its colour, or a gradient's first.
+fn brush_colour(b: &slint::Brush) -> slint::Color {
+    match b {
+        slint::Brush::LinearGradient(g) => g.stops().next().map(|s| s.color).unwrap_or_default(),
+        slint::Brush::RadialGradient(g) => g.stops().next().map(|s| s.color).unwrap_or_default(),
+        b => b.color(),
+    }
+}
+
 fn show_settings(ui: &AppWindow, s: &Settings) {
     show_exact_alarms(ui, s.get_off_minutes);
     ui.set_cutoff_choices(strings(CUTOFF_CHOICES.iter().map(|m| format!("{m} minutes slower than the fastest")).collect()));
@@ -2084,6 +2135,7 @@ fn show_settings(ui: &AppWindow, s: &Settings) {
     ui.set_walk_index(index(&WALK_CHOICES, s.walk_percent));
     ui.set_live_auto_index(if s.live_auto { 0 } else { 1 });
     ui.set_sort_index(SortBy::CHOICES.iter().position(|&b| b == s.sort_by).unwrap_or(0) as i32);
+    ui.set_dark_mode_index(DarkMode::CHOICES.iter().position(|&d| d == s.dark_mode).unwrap_or(0) as i32);
     ui.set_saved_watch_index(SavedWatch::CHOICES.iter().position(|&w| w == s.saved_watch).unwrap_or(0) as i32);
     ui.set_step_free(s.step_free);
     ui.set_step_free_index(if s.step_free { 1 } else { 0 });

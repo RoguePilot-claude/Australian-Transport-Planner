@@ -286,6 +286,16 @@ impl WidgetLook {
     }
 }
 
+/// Whether a colour is dark enough that white reads better on it than black (WCAG relative
+/// luminance under 0.179): for the phone's status-bar icons over the app's colours.
+pub fn is_dark(r: u8, g: u8, b: u8) -> bool {
+    let ch = |v: u8| {
+        let v = v as f64 / 255.0;
+        if v <= 0.03928 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }
+    };
+    0.2126 * ch(r) + 0.7152 * ch(g) + 0.0722 * ch(b) < 0.179
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -376,5 +386,13 @@ mod tests {
         assert_eq!(parts[0], "board");
         assert_eq!(parts[1], "#FFFFB300");
         assert_eq!(parts[11], "1");
+    }
+
+    #[test]
+    fn dark_colours_get_light_icons() {
+        // Network Navy's header, Purple Train's, black: light icons. White, Network Navy's page,
+        // Queensland style's light page: dark icons.
+        assert!(is_dark(0x13, 0x25, 0x4a) && is_dark(0x8e, 0x3c, 0xf2) && is_dark(0, 0, 0));
+        assert!(!is_dark(0xff, 0xff, 0xff) && !is_dark(0xf5, 0xf4, 0xf3) && !is_dark(0xee, 0xf1, 0xf6));
     }
 }

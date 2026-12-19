@@ -282,9 +282,9 @@ and new planning ones under Trips. Each setting is described below.
     shorter, and Map ↑ fills the screen with it.
   - **Aurora**: dark teal to purple, the next train in a ring that counts down the minutes,
     and the tabs floating at the bottom.
-  - **Tabs at the bottom**: as Network Navy, in the phone's own light or dark colours.
+  - **Tabs at the bottom**: as Network Navy, in Android's own colours.
   - **One home screen**: the pinned trip, Where to?, the saved trips and the next trains on
-    one page, with Back to it from everything else, in the phone's own colours.
+    one page, with Back to it from everything else, in Android's own colours.
   - **Old look (tabs on top)**: the five tabs across the top and the options as a table,
     as the app first was.
   - **Purple Train**: from the purple app icon. A lavender page with white cards, a violet
@@ -302,10 +302,17 @@ and new planning ones under Trips. Each setting is described below.
       under a navy band, on light grey, and counts down the minutes on every trip, not
       only the first.
     - Queensland style has Explore, Map, My trips, Live and More along the bottom, in
-      charcoal and orange, light or dark with the phone. Live times show the minutes
+      charcoal and orange. Live times show the minutes
       against the timetable beside each time, as Translink prints them: "+0" on time,
       "+3" late or "-1" early in red.
   The home-screen widgets take the look's colours too (see below).
+- **Dark mode**: dark colours for the looks that are light: Network Navy, Map First, Tabs
+  at the bottom, One home screen, the Old look, Purple Train and the three city styles.
+  Departure Board, Aurora and Rusty Robot are always dark. **Off** (the default) keeps the
+  light colours whatever the phone is set to, as the PTV app does; **On** keeps the dark
+  ones; **Follow the phone** goes dark while the phone's dark mode is on. The street map
+  stays light. The phone's status bar and buttons at the bottom get light icons over dark
+  colours and dark icons over light ones, in every look.
 - **App icon**: the icon on your home screen, Purple train or Rusty robot. Tap one and the
   app closes while the phone swaps the icon; open it again from the new one.
 - **Home and work**: the two stations or stops you travel between most, picked from the

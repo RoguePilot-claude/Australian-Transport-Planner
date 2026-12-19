@@ -92,6 +92,49 @@ impl SortBy {
     }
 }
 
+/// Dark colours for the looks that are light (Settings > Look and icon > Dark mode). The
+/// looks that are always dark (Departure Board, Aurora, Rusty Robot) stay dark either way.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum DarkMode {
+    /// Light colours, whatever the phone is set to (as the PTV app does).
+    #[default]
+    Off,
+    /// Dark colours all the time.
+    On,
+    /// Dark colours while the phone is in dark mode.
+    FollowPhone,
+}
+
+impl DarkMode {
+    /// In the order Settings lists them.
+    pub const CHOICES: [DarkMode; 3] = [DarkMode::Off, DarkMode::On, DarkMode::FollowPhone];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            DarkMode::Off => "Off",
+            DarkMode::On => "On",
+            DarkMode::FollowPhone => "Follow the phone",
+        }
+    }
+
+    fn key(self) -> &'static str {
+        match self {
+            DarkMode::Off => "off",
+            DarkMode::On => "on",
+            DarkMode::FollowPhone => "phone",
+        }
+    }
+
+    /// Whether the dark colours are on, with the phone in dark mode or not.
+    pub fn dark(self, phone_dark: bool) -> bool {
+        match self {
+            DarkMode::Off => false,
+            DarkMode::On => true,
+            DarkMode::FollowPhone => phone_dark,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Settings {
     pub cutoff_minutes: i32,
@@ -132,6 +175,8 @@ pub struct Settings {
     /// Plan step-free trips: no stops or trips the timetable marks as not step-free, and
     /// walks that avoid steps (Settings > Trips, and the switch on the Trip tab).
     pub step_free: bool,
+    /// Dark colours for the light looks (Settings > Look and icon).
+    pub dark_mode: DarkMode,
 }
 
 /// Hours [Settings::way_back_from] can take (0 = never).
@@ -139,7 +184,7 @@ pub const WAY_BACK_CHOICES: [i32; 6] = [0, 11, 12, 13, 14, 15];
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { cutoff_minutes: 30, extra_change_minutes: 0, walk_percent: 100, live_auto: true, modes: Modes::All, auto_update: true, street_map: true, car_park_alerts: true, way_back_from: 0, app_update_check: true, line_style: LineStyle::default(), map_trains: true, map_trams: true, map_buses: true, map_ferries: true, use_server: true, get_off_minutes: 2, sort_by: SortBy::Soonest, saved_watch: crate::savedwatch::SavedWatch::Weekdays, step_free: false }
+        Settings { cutoff_minutes: 30, extra_change_minutes: 0, walk_percent: 100, live_auto: true, modes: Modes::All, auto_update: true, street_map: true, car_park_alerts: true, way_back_from: 0, app_update_check: true, line_style: LineStyle::default(), map_trains: true, map_trams: true, map_buses: true, map_ferries: true, use_server: true, get_off_minutes: 2, sort_by: SortBy::Soonest, saved_watch: crate::savedwatch::SavedWatch::Weekdays, step_free: false, dark_mode: DarkMode::Off }
     }
 }
 
@@ -166,7 +211,7 @@ impl Settings {
 
     pub fn encode(&self) -> String {
         format!(
-            "cutoff_minutes={}\nextra_change_minutes={}\nwalk_percent={}\nlive_auto={}\nmodes={}\nauto_update={}\nstreet_map={}\ncar_park_alerts={}\nway_back_from={}\napp_update_check={}\nline_style={}\nmap_trains={}\nmap_trams={}\nmap_buses={}\nmap_ferries={}\nfeed_source={}\nget_off_minutes={}\nsort_by={}\nsaved_watch={}\nstep_free={}\n",
+            "cutoff_minutes={}\nextra_change_minutes={}\nwalk_percent={}\nlive_auto={}\nmodes={}\nauto_update={}\nstreet_map={}\ncar_park_alerts={}\nway_back_from={}\napp_update_check={}\nline_style={}\nmap_trains={}\nmap_trams={}\nmap_buses={}\nmap_ferries={}\nfeed_source={}\nget_off_minutes={}\nsort_by={}\nsaved_watch={}\nstep_free={}\ndark_mode={}\n",
             self.cutoff_minutes,
             self.extra_change_minutes,
             self.walk_percent,
@@ -186,7 +231,8 @@ impl Settings {
             self.get_off_minutes,
             self.sort_by.key(),
             self.saved_watch.key(),
-            self.step_free
+            self.step_free,
+            self.dark_mode.key()
         )
     }
 
@@ -224,6 +270,11 @@ impl Settings {
                 ("saved_watch", _) => {
                     if let Some(w) = crate::savedwatch::SavedWatch::from_key(v) {
                         s.saved_watch = w;
+                    }
+                }
+                ("dark_mode", _) => {
+                    if let Some(d) = DarkMode::CHOICES.into_iter().find(|d| d.key() == v) {
+                        s.dark_mode = d;
                     }
                 }
                 ("sort_by", _) => {
@@ -301,6 +352,7 @@ mod tests {
             sort_by: SortBy::LessWalking,
             saved_watch: crate::savedwatch::SavedWatch::Evenings,
             step_free: true,
+            dark_mode: DarkMode::FollowPhone,
         };
         assert_eq!(Settings::decode(&s.encode()), s);
         assert!(!s.way_back_at(11 * 3600 + 59 * 60) && s.way_back_at(12 * 3600) && s.way_back_at(23 * 3600));
@@ -308,6 +360,12 @@ mod tests {
         assert!(!Settings::default().way_back_at(20 * 3600));
         assert_eq!(Settings::decode(""), Settings::default());
         assert_eq!(Settings::decode("get_off_minutes=0").get_off_minutes, 0);
+        // Dark mode is off until chosen, and follows the phone only when asked to.
+        assert_eq!(Settings::default().dark_mode, DarkMode::Off);
+        assert_eq!(Settings::decode("dark_mode=on").dark_mode, DarkMode::On);
+        assert_eq!(Settings::decode("dark_mode=dusk").dark_mode, DarkMode::Off);
+        assert!(!DarkMode::Off.dark(true) && DarkMode::On.dark(false));
+        assert!(DarkMode::FollowPhone.dark(true) && !DarkMode::FollowPhone.dark(false));
         assert_eq!(Settings::decode("get_off_minutes=4").get_off_minutes, 2);
         assert_eq!(Settings::decode("bus_lines=tapped").line_style, LineStyle::TappedStop);
         assert_eq!(Settings::decode("bus_lines=off").line_style, LineStyle::RouteShades);

@@ -139,12 +139,14 @@ export struct HomeTrain {
 }
 
 // The look picked in Settings. 0 Network Navy (the default), 1 Departure Board, 2 Map First,
-// 3 Aurora, 4 Tabs at the bottom and 5 One home screen (both in the phone's own light or
+// 3 Aurora, 4 Tabs at the bottom and 5 One home screen (both in Slint's own light or
 // dark colours), 6 Old look (tabs on top, as the app first was), 7 Purple Train and
 // 8 Rusty Robot (from the two app icons), 9 Auckland style, 10 Sydney style and
 // 11 Queensland style (laid out and coloured like those cities' own transport apps, for people
 // used to them; no names, logos or artwork of theirs). Every colour the screens use comes
 // from here, so the looks stay alike in how they're laid out.
+// Dark mode (Settings > Look and icon: Off, On or Follow the phone) gives every light look its
+// dark colours; Departure Board, Aurora and Rusty Robot are always dark.
 // The home-screen widgets take their colours from the same ones (core/src/look.rs).
 // Text size: the phone's font size setting (Settings > Display > Font size), so the app's
 // writing grows with it. 1 is the normal size; the app caps it at 1.4 so screens still fit.
@@ -163,8 +165,18 @@ export global Look {
     out property <bool> auckland: id == 9;
     out property <bool> sydney: id == 10;
     out property <bool> queensland: id == 11;
-    // Queensland style follows the phone's light or dark, as the Translink app does.
+    // Dark mode is on: set by the app from Settings > Look and icon > Dark mode (and the
+    // phone's own dark mode, when it follows the phone).
+    in-out property <bool> dark-mode;
+    // The light looks' dark colours: n0 Network Navy, n2 Map First, n7 Purple Train,
+    // n9 Auckland style, n10 Sydney style, qn Queensland style (as Translink's dark theme).
+    // Tabs at the bottom, One home screen and the Old look take Slint's own dark colours.
     property <bool> night: Palette.color-scheme == ColorScheme.dark;
+    property <bool> n0: id == 0 && night;
+    property <bool> n2: id == 2 && night;
+    property <bool> n7: id == 7 && night;
+    property <bool> n9: id == 9 && night;
+    property <bool> n10: id == 10 && night;
     property <bool> qn: id == 11 && night;
     // The layout: 0 tabs on top (the Old look), 1 tabs at the bottom, 2 the map first with
     // the rest under it (Map First, and Auckland style as AT Mobile opens on its map),
@@ -203,40 +215,39 @@ export global Look {
     out property <bool> float-nav: id == 3 || id == 7;
     // The open tab marked with a solid block, as on a departure board or a loco's panel.
     out property <bool> block-tab: id == 1 || id == 8;
-    // Light or dark colours the look always uses (the rest follow the phone).
+    // The looks that are always dark (the rest are light unless Dark mode is on).
     out property <bool> force-dark: id == 1 || id == 3 || id == 8;
-    out property <bool> force-light: id == 0 || id == 2 || id == 7 || id == 9 || id == 10;
     // The line coloured bar under each trip, and the big next-train card at the top.
     out property <bool> bars: id == 1 || id == 3 || id == 7 || id == 8;
     out property <bool> hero: id == 1 || id == 3 || id == 7 || id == 8;
     // Capitals, as on a station's departure board.
     out property <bool> caps: id == 1;
     out property <string> font: id == 1 ? "DejaVu Sans Mono" : "";
-    out property <brush> page: id == 0 ? #eef1f6 : id == 1 ? #000000 : id == 2 ? #ffffff
+    out property <brush> page: n0 ? #0b1424 : n2 ? #0f1413 : n7 ? @linear-gradient(170deg, #1a1030 0%, #120a24 100%) : n9 ? #0a1220 : n10 ? #121416 : id == 0 ? #eef1f6 : id == 1 ? #000000 : id == 2 ? #ffffff
         : id == 3 ? @linear-gradient(165deg, #113848 0%, #1e1b4b 55%, #0b1020 100%)
         : id == 7 ? @linear-gradient(170deg, #f6f1ff 0%, #ede4ff 100%)
         : id == 8 ? @linear-gradient(170deg, #2a211f 0%, #1c1716 60%, #141010 100%) : id == 9 ? #f2f5f8 : id == 10 ? #f2f2f2 : qn ? #1a1818 : id == 11 ? #f5f4f3
         : Palette.background;
     // A solid colour near the page's, for bars drawn over it.
-    out property <brush> page-solid: id == 3 ? #171a3c : id == 7 ? #f1eaff : id == 8 ? #1f1918 : page;
-    out property <brush> surface: id == 0 ? #ffffff : id == 1 ? #141414 : id == 2 ? #f3f5f4
+    out property <brush> page-solid: n7 ? #170d2b : id == 3 ? #171a3c : id == 7 ? #f1eaff : id == 8 ? #1f1918 : page;
+    out property <brush> surface: n0 ? #16223a : n2 ? #1a2120 : n7 ? #241a3d : n9 ? #14203a : n10 ? #1e2226 : id == 0 ? #ffffff : id == 1 ? #141414 : id == 2 ? #f3f5f4
         : id == 3 ? #ffffff.with-alpha(0.08) : id == 7 ? #ffffff : id == 8 ? #2c2321 : id == 9 ? #ffffff : id == 10 ? #ffffff : qn ? #262323 : id == 11 ? #ffffff
         : Palette.alternate-background;
     // A card over other things, where see-through would muddle them.
     out property <brush> sheet: id == 3 ? #1d2145 : surface;
-    out property <brush> ink: id == 0 ? #13233f : id == 1 ? #f2f2f2 : id == 2 ? #1d2522
+    out property <brush> ink: n0 ? #e6ecf7 : n2 ? #e3ebe8 : n7 ? #efe8ff : n9 ? #e8eef6 : n10 ? #eceff1 : id == 0 ? #13233f : id == 1 ? #f2f2f2 : id == 2 ? #1d2522
         : id == 3 ? #eef2ff : id == 7 ? #1e0b45 : id == 8 ? #f1e4c8 : id == 9 ? #041e42 : id == 10 ? #22272b : qn ? #f2eeee : id == 11 ? #231f20
         : Palette.foreground;
-    out property <brush> accent: id == 0 ? #0072ce : id == 1 ? #ffb300 : id == 2 ? #00796b
+    out property <brush> accent: n0 ? #5aa9ff : n2 ? #4dd0b8 : n7 ? #a78bfa : n9 ? #4da3e8 : n10 ? #7fb0ff : id == 0 ? #0072ce : id == 1 ? #ffb300 : id == 2 ? #00796b
         : id == 3 ? #4fe3c1 : id == 7 ? #7c3aed : id == 8 ? #e8792a : id == 9 ? #0068af : id == 10 ? #002664 : qn ? #ff9a3c : id == 11 ? #b34d00
         : Palette.accent-background;
-    out property <brush> accent-ink: id == 0 ? #ffffff : id == 1 ? #000000 : id == 2 ? #ffffff
+    out property <brush> accent-ink: n0 ? #04122a : n2 ? #00201b : n7 ? #1a0b3a : n9 ? #021426 : n10 ? #001a40 : id == 0 ? #ffffff : id == 1 ? #000000 : id == 2 ? #ffffff
         : id == 3 ? #062b25 : id == 7 ? #ffffff : id == 8 ? #1c1210 : id == 9 ? #ffffff : id == 10 ? #ffffff : qn ? #1a1008 : id == 11 ? #ffffff
         : Palette.accent-foreground;
-    out property <brush> border: id == 0 ? #d5dbe6 : id == 1 ? #2e2e2e : id == 2 ? #dfe5e3
+    out property <brush> border: n0 ? #2a3a58 : n2 ? #2c3634 : n7 ? #3a2d5c : n9 ? #26344c : n10 ? #33393e : id == 0 ? #d5dbe6 : id == 1 ? #2e2e2e : id == 2 ? #dfe5e3
         : id == 3 ? #ffffff.with-alpha(0.14) : id == 7 ? #ddd2fb : id == 8 ? #3d3230 : id == 9 ? #d3dbe4 : id == 10 ? #cdd3d6 : qn ? #3a3536 : id == 11 ? #dedad9
         : Palette.border;
-    out property <brush> link: id == 6 ? #1565c0 : accent;
+    out property <brush> link: id == 6 && !night ? #1565c0 : accent;
     // The band at the top with the app's name and the tab's title.
     out property <brush> header-bg: id == 0 ? #13254a : id == 1 ? #000000 : id == 3 ? transparent
         : id == 7 ? @linear-gradient(120deg, #8e3cf2 0%, #5b1ccf 100%) : id == 8 ? #120e0d : id == 9 ? #041e42 : id == 10 ? #002664 : qn ? #121010 : id == 11 ? #3a3536
@@ -248,16 +259,16 @@ export global Look {
         : id == 7 ? #f7f2ff : id == 8 ? #b8a58a : id == 9 ? #8fc3ea : id == 10 ? #cbedfd : id == 11 ? #ffb066
         : Palette.foreground.with-alpha(0.72);
     // The tabs at the bottom.
-    out property <brush> nav-bg: id == 0 ? #ffffff : id == 1 ? #0a0a0a : id == 3 ? #1b1f3a.with-alpha(0.94)
+    out property <brush> nav-bg: n0 ? #101b30 : n7 ? #1c1433 : n9 ? #0e1a30 : n10 ? #181b1e : id == 0 ? #ffffff : id == 1 ? #0a0a0a : id == 3 ? #1b1f3a.with-alpha(0.94)
         : id == 7 ? #ffffff : id == 8 ? #161110 : id == 9 ? #ffffff : id == 10 ? #ffffff : qn ? #121010 : id == 11 ? #ffffff
         : Palette.alternate-background;
-    out property <brush> nav-ink: id == 0 ? #5b6680 : id == 1 ? #9a9a9a : id == 3 ? #c7d2fe.with-alpha(0.75)
+    out property <brush> nav-ink: n0 ? #9aa8c4 : n7 ? #b9a9dd : n9 ? #9fb0c6 : n10 ? #a4abb0 : id == 0 ? #5b6680 : id == 1 ? #9a9a9a : id == 3 ? #c7d2fe.with-alpha(0.75)
         : id == 7 ? #6b5a92 : id == 8 ? #a8998a : id == 9 ? #566579 : id == 10 ? #495054 : qn ? #b0a8a9 : id == 11 ? #5f5a5b
         : Palette.foreground.with-alpha(0.75);
-    out property <brush> nav-active-bg: id == 0 ? #dce8f7 : id == 1 ? #ffb300 : id == 3 ? #4fe3c1.with-alpha(0.18) : id == 2 ? #cdeee8
+    out property <brush> nav-active-bg: n0 ? #5aa9ff.with-alpha(0.22) : n2 ? #4dd0b8.with-alpha(0.2) : n7 ? #a78bfa.with-alpha(0.22) : n9 ? #4da3e8.with-alpha(0.2) : n10 ? #7fb0ff.with-alpha(0.2) : id == 0 ? #dce8f7 : id == 1 ? #ffb300 : id == 3 ? #4fe3c1.with-alpha(0.18) : id == 2 ? #cdeee8
         : id == 7 ? #ede4ff : id == 8 ? #e8792a : id == 9 ? #e0eefa : id == 10 ? #cbedfd : qn ? #ff9a3c.with-alpha(0.2) : id == 11 ? #ffe7d1
         : Palette.accent-background.with-alpha(0.22);
-    out property <brush> nav-active-ink: id == 0 ? #0b4a8f : id == 1 ? #000000 : id == 3 ? #4fe3c1 : id == 2 ? #00574d
+    out property <brush> nav-active-ink: n0 ? #9ccbff : n2 ? #7fe3cf : n7 ? #d4c4ff : n9 ? #8cc8f5 : n10 ? #b3d0ff : id == 0 ? #0b4a8f : id == 1 ? #000000 : id == 3 ? #4fe3c1 : id == 2 ? #00574d
         : id == 7 ? #5b21b6 : id == 8 ? #1c1210 : id == 9 ? #005a97 : id == 10 ? #002664 : qn ? #ffb066 : id == 11 ? #9a4200
         : Palette.accent-background;
     out property <length> radius: id == 1 ? 4px : id == 3 ? 18px : id == 6 ? 12px : id == 7 ? 20px : id == 8 ? 6px
@@ -1984,6 +1995,8 @@ export component AppWindow inherits Window {
     in-out property <int> get-off-index;
     // Settings > Alerts for saved trips: when the saved trips' next trains are watched.
     in-out property <int> saved-watch-index;
+    // Settings > Look and icon > Dark mode: 0 Off, 1 On, 2 Follow the phone.
+    in-out property <int> dark-mode-index;
     // Settings > Alerts: the phone doesn't let the app set exact alarms (Android 14 and
     // later, by default), so get-off alerts may come late; a button asks for them.
     in property <bool> exact-alarms-missing;
@@ -2087,22 +2100,25 @@ export component AppWindow inherits Window {
     // look), 1 tabs at the bottom, 2 the map first with the rest under it, 3 one home screen.
     in-out property <int> look <=> Look.id;
     out property <int> layout: Look.layout;
-    // The phone's own light or dark, kept for the looks that follow it.
-    property <ColorScheme> system-scheme;
+    // Light or dark: dark for the always-dark looks and while Dark mode is on, light otherwise
+    // (the app doesn't follow the phone's dark mode unless Dark mode says to).
     init => {
-        root.system-scheme = Palette.color-scheme;
         root.apply-scheme();
+        root.system-bars-changed();
     }
     changed look => { root.apply-scheme(); }
+    changed dark-mode => { root.apply-scheme(); }
+    in-out property <bool> dark-mode <=> Look.dark-mode;
     function apply-scheme() {
-        if Look.force-dark {
-            Palette.color-scheme = ColorScheme.dark;
-        } else if Look.force-light {
-            Palette.color-scheme = ColorScheme.light;
-        } else if Palette.color-scheme != root.system-scheme {
-            Palette.color-scheme = root.system-scheme;
-        }
+        Palette.color-scheme = Look.force-dark || Look.dark-mode ? ColorScheme.dark : ColorScheme.light;
     }
+    // What's behind the phone's status bar at the top and its buttons at the bottom, so the
+    // app can make their icons light over dark colours and dark over light ones.
+    out property <brush> status-bg: root.layout == 1 && root.tab != 1 ? Look.header-bg : Look.page;
+    out property <brush> bottom-bg: root.layout == 1 && !Look.float-nav ? Look.nav-bg : Look.page;
+    callback system-bars-changed();
+    changed status-bg => { root.system-bars-changed(); }
+    changed bottom-bg => { root.system-bars-changed(); }
     // Layout 1's band at the top with the app's name and the tab's title (not over the map).
     property <length> band-height: root.layout == 1 && root.tab != 1 ? 88px * Type.scale : 0px;
     // Layout 3's home screen: the next trains for the first saved trip, and what the pinned
@@ -3254,6 +3270,13 @@ export component AppWindow inherits Window {
                     choices: ["Network Navy", "Departure Board", "Map First", "Aurora", "Tabs at the bottom", "One home screen", "Old look (tabs on top)", "Purple Train", "Rusty Robot", "Auckland style", "Sydney style", "Queensland style"];
                     index: root.look;
                     chosen(i) => { root.look-chosen(i); }
+                }
+
+                SettingChoice {
+                    title: "Dark mode";
+                    choices: ["Off", "On", "Follow the phone"];
+                    index <=> root.dark-mode-index;
+                    chosen(i) => { root.setting-choose(31, i); }
                 }
 
                 IconChoice {

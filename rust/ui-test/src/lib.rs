@@ -516,13 +516,24 @@ mod contrast {
         i_slint_backend_testing::init_no_event_loop();
         let app = AppWindow::new().unwrap();
         let mut problems = Vec::new();
-        for id in 0..12 {
+        for (dark, id) in [false, true].into_iter().flat_map(|d| (0..12).map(move |i| (d, i))) {
+            app.set_dark_mode(dark);
             app.set_look(id);
             // Let `changed look` pick the light or dark colours, as on the phone.
             i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(50));
             slint::platform::update_timers_and_animations();
             let l = app.global::<Look>();
             let (page, surface) = (l.get_page(), l.get_surface());
+            // Dark mode gives every look dark pages; off, only the always-dark looks have them.
+            let page_lum = colours(&page).into_iter().map(lum).fold(0.0, f64::max);
+            let always_dark = matches!(id, 1 | 3 | 8);
+            if (dark || always_dark) && page_lum > 0.05 {
+                problems.push(format!("look {id}, dark mode {dark}: the page is light ({page_lum:.2})"));
+            }
+            if !dark && !always_dark && page_lum < 0.5 {
+                problems.push(format!("look {id}, dark mode {dark}: the page is dark ({page_lum:.2})"));
+            }
+            let id = format!("{id}{}", if dark { " (dark mode)" } else { "" });
             let t = app.global::<Tone>();
             for (what, c) in [("on time", t.get_good()), ("late", t.get_late()), ("warning", t.get_warn()), ("cancelled", t.get_bad()), ("bus", t.get_bus()), ("train", t.get_train())] {
                 for (on, bg) in [("page", page.clone()), ("card", surface.clone())] {
