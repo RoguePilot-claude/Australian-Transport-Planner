@@ -353,7 +353,7 @@ impl<'a> Router<'a> {
             has_line[s as usize] = true;
         }
         alight[target as usize] = deadline;
-        for f in tt.footpaths_from[target as usize].iter().filter(|_| walk_in) {
+        for f in tt.footpaths_from[target as usize].iter().filter(|f| walk_in && !tt.is_blocked(f.to)) {
             if let Some(secs) = tt.walk_seconds(f.to, target) {
                 alight[f.to as usize] = alight[f.to as usize].max(deadline - secs);
             }
@@ -378,11 +378,11 @@ impl<'a> Router<'a> {
                     x.2 = c.departure;
                 }
             }
-            if out.board[from] == NO {
+            if out.board[from] == NO && (Some(c.from) == origin || !tt.is_blocked(c.from)) {
                 // Scanning backwards, the first departure that works is the latest.
                 out.board[from] = c.departure;
                 alight[from] = alight[from].max(c.departure - tt.min_change[from]);
-                for f in &tt.footpaths_from[from] {
+                for f in tt.footpaths_from[from].iter().filter(|f| !tt.is_blocked(f.to)) {
                     if let Some(secs) = tt.walk_seconds(f.to, c.from) {
                         alight[f.to as usize] = alight[f.to as usize].max(c.departure - secs);
                     }
@@ -477,7 +477,9 @@ impl<'a> Router<'a> {
                 }
             }
             let (from, to, trip) = (c.from as usize, c.to as usize, c.trip as usize);
-            if sc.soonest[from] <= c.departure {
+            // A step-free plan doesn't get on at a station marked not step-free (but may start
+            // there, and stays on through one).
+            if sc.soonest[from] <= c.departure && (c.from == origin || !tt.is_blocked(c.from)) {
                 let line_ok = first_line.is_none() || c.from != origin || Some(c.line) == first_line;
                 if line_ok {
                     // Board, or re-board the same train further along if that needs fewer
@@ -516,6 +518,10 @@ impl<'a> Router<'a> {
                             cap = cap.min(slot.best.saturating_add(on_from_target));
                         }
                     }
+                }
+                // Nor does it get off at one, unless it's where the trip ends.
+                if tt.is_blocked(c.to) {
+                    continue;
                 }
                 // Nothing from here can make it: not the change, nor a walk (its time to the
                 // target is at least the walk), nor staying on (later stops come later still).

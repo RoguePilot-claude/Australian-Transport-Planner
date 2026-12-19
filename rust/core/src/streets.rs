@@ -22,6 +22,23 @@ pub const FILE_NAME: &str = "streets.zip";
 /// The credit the app shows wherever it uses the street map.
 pub const CREDIT: &str = "Walking routes: map data © OpenStreetMap contributors, ODbL";
 
+/// Where each city's street map is published (by .github/workflows/streets.yml).
+pub const RELEASE_BASE: &str = "https://github.com/RoguePilot-claude/Australian-Transport-Planner/releases/download/streets";
+
+/// The address of `city_id`'s street map.
+pub fn download_url(city_id: &str) -> String {
+    format!("{RELEASE_BASE}/{city_id}.streets.zip")
+}
+
+/// A street map this old (days) is downloaded again when the timetable is; the workflow
+/// makes new ones each month.
+pub const REFRESH_DAYS: i64 = 35;
+
+/// Walks between stops are worked out for stops at most this far apart in a straight line
+/// (as the timetable's own walks), and kept when the street way is at most [WALK_LIMIT_M].
+pub const WALK_RADIUS_M: f64 = 400.0;
+pub const WALK_LIMIT_M: f64 = 1000.0;
+
 /// Edge flags.
 /// Steps (highway=steps).
 pub const STEPS: u8 = 1;
@@ -446,14 +463,33 @@ pub struct Walker<'a> {
     limit_dm: u32,
 }
 
+/// A finished walker's lists, kept for the next one on the same thread: making them for a
+/// city's whole street map each time took longer than a short search.
+type Lists = (Vec<u32>, Vec<u32>, Vec<bool>);
+thread_local! {
+    static SPARE: std::cell::RefCell<Option<Lists>> = const { std::cell::RefCell::new(None) };
+}
+
+impl Drop for Walker<'_> {
+    fn drop(&mut self) {
+        self.reset();
+        let lists = (std::mem::take(&mut self.dist), std::mem::take(&mut self.prev), std::mem::take(&mut self.rough));
+        SPARE.with(|c| *c.borrow_mut() = Some(lists));
+    }
+}
+
 impl<'a> Walker<'a> {
     pub fn new(s: &'a Streets) -> Walker<'a> {
         let n = s.node_count();
+        let (dist, prev, rough) = SPARE
+            .with(|c| c.borrow_mut().take())
+            .filter(|l| l.0.len() == n)
+            .unwrap_or_else(|| (vec![u32::MAX; n], vec![NONE; n], vec![false; n]));
         Walker {
             s,
-            dist: vec![u32::MAX; n],
-            prev: vec![NONE; n],
-            rough: vec![false; n],
+            dist,
+            prev,
+            rough,
             touched: Vec::new(),
             heap: BinaryHeap::new(),
             from: None,
@@ -626,6 +662,16 @@ pub fn walk_between(s: &Streets, a: LatLon, b: LatLon, limit_m: f64, step_free: 
     let mut w = Walker::new(s);
     w.search(sa, limit_m, step_free);
     w.walk_to(a, &sb, b)
+}
+
+/// Metres along the streets from `from` to each of `to`, by one search out to `limit_m`; None
+/// for those it can't reach (or that are too far from a street).
+pub fn walk_metres_to_many(s: &Streets, from: LatLon, to: &[LatLon], limit_m: f64, step_free: bool) -> Vec<Option<f64>> {
+    const SNAP_M: f64 = 250.0;
+    let Some(start) = s.snap(from, SNAP_M, step_free) else { return vec![None; to.len()] };
+    let mut w = Walker::new(s);
+    w.search(start, limit_m, step_free);
+    to.iter().map(|&p| s.snap(p, SNAP_M, step_free).and_then(|t| w.metres_to(&t))).collect()
 }
 
 /// Street walks between stops close together, worked out once for a timetable and a street

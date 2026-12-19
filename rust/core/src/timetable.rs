@@ -256,6 +256,15 @@ pub struct Timetable {
     station_lines: Vec<Vec<u16>>,
     /// Made the first time the router wants it; see [Timetable::least_times_to].
     ride_graph: OnceLock<Option<RideGraph>>,
+    /// Whether each station is step-free, from the timetable's wheelchair_boarding: 0 not
+    /// known, 1 step-free, 2 not. Empty when the timetable says nothing.
+    pub station_access: Vec<u8>,
+    /// The same for each trip, from wheelchair_accessible (a train that carries on as another
+    /// is step-free only if every part is).
+    pub trip_access: Vec<u8>,
+    /// Stations a step-free plan may not get on or off at (a step-free build only; empty
+    /// otherwise). The trip's own start and end are always allowed, and said.
+    pub blocked: Vec<bool>,
 }
 
 /// Every ride between two stations next to each other on some trip, and every walk, with the
@@ -344,6 +353,9 @@ impl Timetable {
             station_trips,
             station_lines,
             ride_graph: OnceLock::new(),
+            station_access: Vec::new(),
+            trip_access: Vec::new(),
+            blocked: Vec::new(),
         }
     }
 
@@ -412,6 +424,9 @@ impl Timetable {
         self.route_line = tt.route_line.clone();
         self.platform_names = tt.platform_names.clone();
         self.date = tt.date;
+        self.station_access = tt.station_access.clone();
+        self.trip_access = tt.trip_access.clone();
+        self.blocked = tt.blocked.clone();
     }
 
     /// The day trip `t` runs on, as the timetable counts it: yesterday's for a trip still
@@ -419,6 +434,22 @@ impl Timetable {
     pub fn service_date(&self, t: usize) -> Option<Date> {
         let day = self.date?;
         Some(if self.trips.get(t)?.gtfs_id.ends_with("@prev") { day.add_days(-1) } else { day })
+    }
+
+    /// Whether a step-free plan may not get on or off at `station`.
+    #[inline]
+    pub fn is_blocked(&self, station: u32) -> bool {
+        !self.blocked.is_empty() && self.blocked[station as usize]
+    }
+
+    /// A station's step-free access: 0 not known, 1 step-free, 2 not.
+    pub fn station_access(&self, station: u32) -> u8 {
+        self.station_access.get(station as usize).copied().unwrap_or(0)
+    }
+
+    /// A trip's step-free access: 0 not known, 1 step-free, 2 not.
+    pub fn trip_access(&self, trip: u32) -> u8 {
+        self.trip_access.get(trip as usize).copied().unwrap_or(0)
     }
 
     /// What runs on a line.
@@ -754,7 +785,7 @@ fn apart(p: (f64, f64), q: (f64, f64)) -> f64 {
 /// between two train stations come from transfers.txt, the walking links and
 /// [nearby_station_walks].
 /// `served` is (any service stops there, a train does) for each station.
-fn nearby_walks(stations: &[Station], served: &[(bool, bool)]) -> Vec<(u32, u32, Seconds)> {
+fn nearby_walks(stations: &[Station], served: &[(bool, bool)], street: &StreetWalk) -> Vec<(u32, u32, Seconds)> {
     let r = WALK_RADIUS_METRES;
     let cell = |(x, y): (f64, f64)| ((x / r).floor() as i64, (y / r).floor() as i64);
     let mut grid: HashMap<(i64, i64), Vec<u32>> = HashMap::new();
@@ -788,7 +819,11 @@ fn nearby_walks(stations: &[Station], served: &[(bool, bool)]) -> Vec<(u32, u32,
         }
         near.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
         for &(d, j) in near.iter().take(MAX_WALKS_PER_STOP) {
-            out.push((i as u32, j, walk_seconds_for(d)));
+            match street(i as u32, j) {
+                Some(Some(m)) => out.push((i as u32, j, crate::streets::walk_seconds(m))),
+                Some(None) => {} // too far by street (a river or a freeway between)
+                None => out.push((i as u32, j, walk_seconds_for(d))),
+            }
         }
     }
     out
@@ -798,7 +833,7 @@ fn nearby_walks(stations: &[Station], served: &[(bool, bool)]) -> Vec<(u32, u32,
 /// the distance like the walks to tram and bus stops, plus two minutes to get off one
 /// platform and onto the other. The feed's own walks and the walking links are better
 /// figures, so the caller keeps these only for pairs that have neither.
-fn nearby_station_walks(stations: &[Station], served: &[(bool, bool)]) -> Vec<(u32, u32, Seconds)> {
+fn nearby_station_walks(stations: &[Station], served: &[(bool, bool)], street: &StreetWalk) -> Vec<(u32, u32, Seconds)> {
     const PLATFORMS_S: Seconds = 120;
     let trains: Vec<u32> = (0..stations.len()).filter(|&i| served[i].1 && stations[i].has_position()).map(|i| i as u32).collect();
     let mut out = Vec::new();
@@ -807,11 +842,29 @@ fn nearby_station_walks(stations: &[Station], served: &[(bool, bool)]) -> Vec<(u
         for &b in &trains[k + 1..] {
             let d = apart(p, xy(&stations[b as usize]));
             if d <= WALK_RADIUS_METRES {
-                out.push((a, b, walk_seconds_for(d) + PLATFORMS_S));
+                match street(a, b) {
+                    Some(Some(m)) => out.push((a, b, crate::streets::walk_seconds(m) + PLATFORMS_S)),
+                    Some(None) => {}
+                    None => out.push((a, b, walk_seconds_for(d) + PLATFORMS_S)),
+                }
             }
         }
     }
     out
+}
+
+/// Metres along the streets between two stations, if the street map knows them: Some(None)
+/// when it knows there's no walk that short (or, for a step-free build, no step-free one).
+type StreetWalk<'a> = dyn Fn(u32, u32) -> Option<Option<f64>> + 'a;
+
+/// What else goes into a day's timetable besides the feed: walks timed along the street map,
+/// and whether to build it for step-free trips.
+#[derive(Clone, Copy, Default)]
+pub struct BuildOptions<'a> {
+    pub walks: Option<&'a crate::streets::StreetWalks>,
+    /// Leave out trips marked not step-free, keep step-free plans from getting on or off at
+    /// stations marked not step-free, and take walks the step-free way (or not at all).
+    pub step_free: bool,
 }
 
 /// Active service indexes for a day: calendar.txt plus calendar_dates.txt exceptions.
@@ -839,6 +892,11 @@ pub fn build(feed: &Feed, date: Date, links: &[WalkingLink]) -> TimetableBuild {
 /// [build], using only the trips of `modes`. Tram and bus stops get walks to every stop or
 /// station within [WALK_RADIUS_METRES].
 pub fn build_with(feed: &Feed, date: Date, links: &[WalkingLink], modes: &[Mode]) -> TimetableBuild {
+    build_full(feed, date, links, modes, BuildOptions::default())
+}
+
+/// [build_with], with walks timed along the street map and a step-free build if `opts` asks.
+pub fn build_full(feed: &Feed, date: Date, links: &[WalkingLink], modes: &[Mode], opts: BuildOptions) -> TimetableBuild {
     let mut warnings = Vec::new();
     let today = active_services(feed, date);
     let yesterday = active_services(feed, date.add_days(-1));
@@ -922,11 +980,14 @@ pub fn build_with(feed: &Feed, date: Date, links: &[WalkingLink], modes: &[Mode]
     };
 
     let mut trips = Vec::new();
+    let mut trip_access: Vec<u8> = Vec::new();
     let mut connections = Vec::new();
     for (offset, services) in [(0, &today), (-DAY, &yesterday)] {
         let active = |t: u32| {
             let trip = &feed.trips[t as usize];
-            services.contains(&trip.service) && modes.contains(&feed.routes[trip.route as usize].mode)
+            services.contains(&trip.service)
+                && modes.contains(&feed.routes[trip.route as usize].mode)
+                && !(opts.step_free && feed.trip_access(t) == 2)
         };
         let continued: HashSet<u32> =
             continues_as.iter().filter(|(&a, &b)| active(a) && active(b)).map(|(_, &b)| b).collect();
@@ -970,6 +1031,15 @@ pub fn build_with(feed: &Feed, date: Date, links: &[WalkingLink], modes: &[Mode]
             let head_trip = &feed.trips[head as usize];
             let is_train = feed.routes[head_trip.route as usize].mode == Mode::Train;
             let id = chain.iter().map(|&c| feed.trips[c as usize].id.as_str()).collect::<Vec<_>>().join("+");
+            // Step-free only if every part is; not if any part is marked not.
+            let parts_access: Vec<u8> = chain.iter().map(|&c| feed.trip_access(c)).collect();
+            trip_access.push(if parts_access.contains(&2) {
+                2
+            } else if parts_access.iter().all(|&a| a == 1) {
+                1
+            } else {
+                0
+            });
             trips.push(TripInfo {
                 gtfs_id: if offset == 0 { id } else { format!("{id}@prev") },
                 line: route_line[head_trip.route as usize],
@@ -1055,8 +1125,42 @@ pub fn build_with(feed: &Feed, date: Date, links: &[WalkingLink], modes: &[Mode]
     // Walks between nearby train stations the feed and the links leave out, so a change on
     // foot is found anywhere, not only where someone wrote it down.
     let known: HashSet<(u32, u32)> = footpaths.iter().flat_map(|&(a, b, _)| [(a, b), (b, a)]).collect();
-    footpaths.extend(nearby_station_walks(&stations, &served).into_iter().filter(|&(a, b, _)| !known.contains(&(a, b))));
-    footpaths.extend(nearby_walks(&stations, &served));
+    // The feed stop each station was made from, to look walks up on the street map by.
+    let mut station_feed = vec![0u32; stations.len()];
+    for (&stop, &st) in &station_index {
+        station_feed[st as usize] = stop;
+    }
+    let street = |a: u32, b: u32| -> Option<Option<f64>> {
+        opts.walks?.metres(station_feed[a as usize], station_feed[b as usize], opts.step_free)
+    };
+    footpaths.extend(nearby_station_walks(&stations, &served, &street).into_iter().filter(|&(a, b, _)| !known.contains(&(a, b))));
+    footpaths.extend(nearby_walks(&stations, &served, &street));
+
+    // Step-free access of each station: its own wheelchair_boarding, or, when it says
+    // nothing, its platforms' if they agree.
+    let mut station_access = vec![0u8; n];
+    let has_access = !feed.stop_access.is_empty();
+    if has_access {
+        let mut platforms: HashMap<u32, (bool, bool, bool)> = HashMap::new(); // (some 0, some 1, some 2)
+        for (i, stop) in feed.stops.iter().enumerate() {
+            if let Some(p) = stop.parent {
+                let e = platforms.entry(p).or_default();
+                match feed.stop_access(i as u32) {
+                    1 => e.1 = true,
+                    2 => e.2 = true,
+                    _ => e.0 = true,
+                }
+            }
+        }
+        for (&stop, &st) in &station_index {
+            station_access[st as usize] = match (feed.stop_access(stop), platforms.get(&stop)) {
+                (a @ (1 | 2), _) => a,
+                (_, Some(&(false, true, false))) => 1,
+                (_, Some(&(false, false, true))) => 2,
+                _ => 0,
+            };
+        }
+    }
 
     let changes = (0..n as u32)
         .map(|i| {
@@ -1073,6 +1177,15 @@ pub fn build_with(feed: &Feed, date: Date, links: &[WalkingLink], modes: &[Mode]
         .filter_map(|i| station_index.get(&feed.station_of(i)).map(|&s| (feed.stops[i as usize].id.clone(), s)))
         .collect();
     timetable.route_line = feed.routes.iter().zip(&route_line).map(|(r, &l)| (r.id.clone(), l)).collect();
+    if opts.step_free {
+        timetable.blocked = station_access.iter().map(|&a| a == 2).collect();
+    }
+    if has_access {
+        timetable.station_access = station_access;
+    }
+    if !feed.trip_access.is_empty() {
+        timetable.trip_access = trip_access;
+    }
     TimetableBuild { timetable, warnings }
 }
 
@@ -1126,6 +1239,96 @@ T1,A,08:00:00,08:00:00,1\nT1,C,08:05:00,08:05:00,2\nT2,B,08:10:00,08:10:00,1\nT2
         let link = WalkingLink { station_a: "Alpha".into(), station_b: "Beta".into(), seconds: 900, note: String::new() };
         let tt = build(&feed, date, &[link]).timetable;
         assert_eq!(tt.walk_seconds(tt.station_by_name("Alpha").unwrap(), tt.station_by_name("Beta").unwrap()), Some(900));
+    }
+
+    /// With a street map, the walk between Alpha and Beta takes the way round by the streets
+    /// (622 m, not 222 m as the crow flies), and a step-free build leaves it out when the only
+    /// way has steps.
+    #[test]
+    fn street_walks_replace_the_straight_guess() {
+        use crate::streets::{RawEdge, StreetWalks, Streets, STEPS};
+        let feed = Feed::read_zip(Cursor::new(zip_of(&[
+            ("stops.txt", "stop_id,stop_name,stop_lat,stop_lon\nA,Alpha,-37.900,145.000\nB,Beta,-37.902,145.000\nC,Gamma,-37.918,145.000\nD,Delta,-37.950,145.000\n"),
+            ("routes.txt", "route_id,route_short_name,route_long_name,route_type\nR1,One,One Line,2\nR2,Two,Two Line,2\n"),
+            ("trips.txt", "route_id,service_id,trip_id\nR1,S,T1\nR2,S,T2\n"),
+            (
+                "stop_times.txt",
+                "trip_id,stop_id,arrival_time,departure_time,stop_sequence\n\
+T1,A,08:00:00,08:00:00,1\nT1,C,08:05:00,08:05:00,2\nT2,B,08:10:00,08:10:00,1\nT2,D,08:20:00,08:20:00,2\n",
+            ),
+            ("calendar.txt", "service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday,start_date,end_date\nS,1,1,1,1,1,1,1,20261201,20261231\n"),
+        ])))
+        .unwrap();
+        let date = Date::from_ymd(2026, 12, 14);
+        let east = (200.0 / geo::m_per_deg_lon(-37.9) * 1e6).round() as i32;
+        let nodes = [(-37_900_000, 145_000_000), (-37_900_000, 145_000_000 + east), (-37_902_000, 145_000_000 + east), (-37_902_000, 145_000_000)];
+        let map = |flags: u8| {
+            let e = |a, b, m: u32, f| RawEdge { a, b, len_dm: m * 10, flags: f, points: vec![] };
+            Streets::from_parts("t", "2026-12-19", &nodes, &[e(0, 1, 200, 0), e(1, 2, 222, flags), e(2, 3, 200, 0)])
+        };
+        let stops: Vec<(u32, LatLon)> = (0..4).map(|i| (i as u32, LatLon::new(feed.stops[i].lat, feed.stops[i].lon))).collect();
+        let walks = StreetWalks::compute(&map(0), &stops, 400.0, 1000.0, "t", |_| {});
+        let opts = BuildOptions { walks: Some(&walks), step_free: false };
+        let tt = build_full(&feed, date, &[], &Mode::ALL, opts).timetable;
+        let id = |tt: &Timetable, n: &str| tt.station_by_name(n).unwrap();
+        // 60 s to find the way, 622 m at 1.2 m/s, and two minutes platform to platform.
+        assert_eq!(tt.walk_seconds(id(&tt, "Alpha"), id(&tt, "Beta")), Some(60 + 518 + 120));
+        let stepped = StreetWalks::compute(&map(STEPS), &stops, 400.0, 1000.0, "t", |_| {});
+        let plain = build_full(&feed, date, &[], &Mode::ALL, BuildOptions { walks: Some(&stepped), step_free: false }).timetable;
+        assert_eq!(plain.walk_seconds(id(&plain, "Alpha"), id(&plain, "Beta")), Some(60 + 518 + 120));
+        let free = build_full(&feed, date, &[], &Mode::ALL, BuildOptions { walks: Some(&stepped), step_free: true }).timetable;
+        assert_eq!(free.walk_seconds(id(&free, "Alpha"), id(&free, "Beta")), None);
+    }
+
+    /// A step-free build drops trips marked not step-free, never gets on or off at a stop
+    /// marked not step-free (but rides through it, and may end there), and keeps what the
+    /// timetable says for the notes.
+    #[test]
+    fn step_free_plans_avoid_marked_stops_and_trips() {
+        use crate::router::Router;
+        let feed = Feed::read_zip(Cursor::new(zip_of(&[
+            (
+                "stops.txt",
+                "stop_id,stop_name,stop_lat,stop_lon,wheelchair_boarding\nP,Pear,-37.90,145.00,1\nQ,Quince,-37.91,145.00,2\nR,Rose,-37.92,145.00,1\nS,Sage,-37.95,145.10,\n",
+            ),
+            ("routes.txt", "route_id,route_short_name,route_long_name,route_type\nR1,One,One Line,2\nR2,Two,Two Line,2\nR3,Three,Three Line,2\n"),
+            ("trips.txt", "route_id,service_id,trip_id,wheelchair_accessible\nR1,S,T1,1\nR2,S,T2,1\nR3,S,T3,2\n"),
+            (
+                "stop_times.txt",
+                "trip_id,stop_id,arrival_time,departure_time,stop_sequence\n\
+T1,P,08:00:00,08:00:00,1\nT1,Q,08:10:00,08:10:00,2\nT1,R,08:20:00,08:20:00,3\n\
+T2,Q,08:15:00,08:15:00,1\nT2,S,08:30:00,08:30:00,2\n\
+T3,P,08:05:00,08:05:00,1\nT3,S,08:10:00,08:10:00,2\n",
+            ),
+            ("calendar.txt", "service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday,start_date,end_date\nS,1,1,1,1,1,1,1,20261201,20261231\n"),
+        ])))
+        .unwrap();
+        let date = Date::from_ymd(2026, 12, 14);
+        let any = build(&feed, date, &[]).timetable;
+        let free = build_full(&feed, date, &[], &Mode::ALL, BuildOptions { walks: None, step_free: true }).timetable;
+        let id = |tt: &Timetable, n: &str| tt.station_by_name(n).unwrap();
+        let arrive = |tt: &Timetable, a: &str, b: &str| Router::new(tt).earliest_arrival(id(tt, a), id(tt, b), 8 * 3600, None).map(|j| j.arrival());
+        assert_eq!(arrive(&any, "Pear", "Sage"), Some(8 * 3600 + 600));
+        // No Three Line (not step-free), and no change at Quince (not step-free).
+        assert_eq!(arrive(&free, "Pear", "Sage"), None);
+        // Riding through Quince is fine, and so is ending there.
+        assert_eq!(arrive(&free, "Pear", "Rose"), Some(8 * 3600 + 1200));
+        assert_eq!(arrive(&free, "Pear", "Quince"), Some(8 * 3600 + 600));
+        assert_eq!((free.station_access(id(&free, "Pear")), free.station_access(id(&free, "Quince")), free.station_access(id(&free, "Sage"))), (1, 2, 0));
+        let j = Router::new(&free).earliest_arrival(id(&free, "Pear"), id(&free, "Quince"), 8 * 3600, None).unwrap();
+        assert_eq!(crate::session::step_free_note(&free, &j), "The timetable marks Quince as not step-free.");
+        // The plain build blocks nothing.
+        assert!(any.blocked.is_empty());
+        let alerts = vec![
+            ("Lift out of service at Quince".to_string(), "Use the ramp at the other end.".to_string()),
+            ("Delays on the One Line".to_string(), "Signal fault".to_string()),
+        ];
+        assert_eq!(
+            crate::session::with_lift_alerts("Note.", &alerts),
+            "Note. Live alert: Lift out of service at Quince."
+        );
+        // "Uplifting" isn't about a lift.
+        assert_eq!(crate::session::with_lift_alerts("", &[("Uplifting music at Pear".into(), String::new())]), "");
     }
 
     #[test]

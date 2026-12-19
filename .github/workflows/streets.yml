@@ -50,18 +50,21 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/osm" "$RUNNER_TEMP/gtfs"
           cd "$RUNNER_TEMP/osm"
-          curl -sSfL --retry 3 -o australia.osm.pbf https://download.geofabrik.de/australia-oceania/australia-latest.osm.pbf &
-          curl -sSfL --retry 3 -o new-zealand.osm.pbf https://download.geofabrik.de/australia-oceania/new-zealand-latest.osm.pbf &
+          curl -sSfL --retry 3 --max-time 2400 -o australia.osm.pbf https://download.geofabrik.de/australia-oceania/australia-latest.osm.pbf &
+          curl -sSfL --retry 3 --max-time 2400 -o new-zealand.osm.pbf https://download.geofabrik.de/australia-oceania/new-zealand-latest.osm.pbf &
           cd "$RUNNER_TEMP/gtfs"
-          curl -sSfL --retry 3 -o melbourne.zip "$VIC_GTFS_URL" &
-          curl -sSfL --retry 3 -o brisbane.zip https://gtfsrt.api.translink.com.au/GTFS/SEQ_GTFS.zip || true &
-          curl -sSfL --retry 3 -o adelaide.zip https://gtfs.adelaidemetro.com.au/v1/static/latest/google_transit.zip || true &
-          curl -sSfL --retry 3 -o auckland.zip https://gtfs.at.govt.nz/gtfs.zip || true &
-          curl -sSfL --retry 3 -o perth.zip https://www.transperth.wa.gov.au/TimetablePDFs/GoogleTransit/Production/google_transit.zip || true &
-          curl -sSfL --retry 3 -o hobart.zip https://www.transport.tas.gov.au/__data/assets/file/0011/557615/tas_gtfs.zip || true &
-          curl -sSfL --retry 3 -o canberra.zip https://www.transport.act.gov.au/googletransit/google_transit_lr.zip || true &
+          curl -sSfL --retry 2 --max-time 600 -o melbourne.zip "$VIC_GTFS_URL" &
+          curl -sSfL --retry 2 --max-time 600 -o brisbane.zip https://gtfsrt.api.translink.com.au/GTFS/SEQ_GTFS.zip || true &
+          curl -sSfL --retry 2 --max-time 600 -o adelaide.zip https://gtfs.adelaidemetro.com.au/v1/static/latest/google_transit.zip || true &
+          curl -sSfL --retry 2 --max-time 600 -o auckland.zip https://gtfs.at.govt.nz/gtfs.zip || true &
+          curl -sSfL --retry 2 --max-time 600 -o perth.zip https://www.transperth.wa.gov.au/TimetablePDFs/GoogleTransit/Production/google_transit.zip || true &
+          curl -sSfL --retry 2 --max-time 600 -o hobart.zip https://www.transport.tas.gov.au/__data/assets/file/0011/557615/tas_gtfs.zip || true &
+          curl -sSfL --retry 2 --max-time 600 -o canberra.zip https://www.transport.act.gov.au/googletransit/google_transit_lr.zip || true &
+          # How the downloads are going, each minute, until they're all done.
+          while pgrep -x curl > /dev/null; do sleep 60; ls -l "$RUNNER_TEMP/osm" "$RUNNER_TEMP/gtfs" | awk '/pbf|zip/ { printf "%s %d MB\n", $9, $5 / 1048576 }'; done
           wait
           ls -l "$RUNNER_TEMP/osm" "$RUNNER_TEMP/gtfs"
+          [ -s "$RUNNER_TEMP/osm/australia.osm.pbf" ] && [ -s "$RUNNER_TEMP/osm/new-zealand.osm.pbf" ]
       - name: Install osmium
         run: sudo apt-get install -y -q osmium-tool > /dev/null
       - uses: dtolnay/rust-toolchain@stable
