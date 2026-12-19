@@ -14,6 +14,9 @@ use std::ops::ControlFlow;
 /// isn't listed while it shows, as TalkBack would read it otherwise.
 pub const MODAL: &str = "modal";
 
+/// Set as `accessible-id` on the map: TalkBack reads its buttons but not what's drawn on it.
+pub const MAP: &str = "map";
+
 /// One thing TalkBack can read or act on.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Node {
@@ -21,13 +24,16 @@ pub struct Node {
     /// image, progress, list, or scroll (a scrolling part of the screen holding others).
     pub kind: &'static str,
     pub label: String,
-    /// A box's choice or what's typed in it; empty for most.
+    /// A box's choice or what's typed in it; for a scrolling part, "f" when it can scroll on
+    /// and "b" when it can scroll back; empty for most.
     pub value: String,
     /// x, y, width and height in the window's logical pixels.
     pub rect: [f32; 4],
     /// Ticked or not, for a check box or switch.
     pub checked: Option<bool>,
     pub enabled: bool,
+    /// The one picked of a set (Today, Tomorrow).
+    pub selected: bool,
     /// The scroll node it's in, by its place in the list.
     pub parent: Option<usize>,
 }
@@ -92,12 +98,18 @@ pub fn walk(root: &impl ElementRoot, width: f32, height: f32) -> (Vec<Node>, Vec
     let mut found: Vec<(Node, Option<ElementHandle>)> = Vec::new();
     // The scrolling parts so far: their place in `found` and what's inside them.
     let mut scrolls: Vec<(usize, HashSet<Print>)> = Vec::new();
+    // What's drawn on the map, which TalkBack doesn't read.
+    let mut hidden: Vec<HashSet<Print>> = Vec::new();
     for e in all {
         let ty = e.type_name().unwrap_or_default();
         if e.accessible_id().is_some_and(|id| id == MODAL) || ty.contains("PopupWindow") || e.bases().is_some_and(|mut b| b.any(|t| t.contains("PopupWindow"))) {
             // A dialog over the screen: only what's on it counts now.
             found.clear();
             scrolls.clear();
+            continue;
+        }
+        if e.accessible_id().is_some_and(|id| id == MAP) {
+            hidden.push(e.query_descendants().match_descendants().find_all().iter().map(print).collect());
             continue;
         }
         let r = rect_of(&e);
@@ -113,32 +125,79 @@ pub fn walk(root: &impl ElementRoot, width: f32, height: f32) -> (Vec<Node>, Vec
         }
         if ty == "Flickable" {
             let inner: HashSet<Print> = e.query_descendants().match_descendants().find_all().iter().map(print).collect();
-            let node = Node { kind: "scroll", label: String::new(), value: String::new(), rect: r, checked: None, enabled: true, parent };
+            // Whether there's more above or below what shows.
+            let top = inner.iter().map(|p| p.2[1]).min().unwrap_or(0) as f32;
+            let bottom = inner.iter().map(|p| p.2[1] + p.2[3]).max().unwrap_or(0) as f32;
+            let mut value = String::new();
+            if bottom > r[1] + r[3] + 2.0 {
+                value.push('f');
+            }
+            if top < r[1] - 2.0 {
+                value.push('b');
+            }
+            let node = Node { kind: "scroll", label: String::new(), value, rect: r, checked: None, enabled: true, selected: false, parent };
             scrolls.push((found.len(), inner));
             found.push((node, Some(e)));
             continue;
         }
         let Some(kind) = e.accessible_role().and_then(kind) else { continue };
-        let label = e.accessible_label().unwrap_or_default().trim().to_string();
+        if matches!(kind, "text" | "image") && hidden.iter().any(|h| h.contains(&print(&e))) {
+            continue;
+        }
+        let mut label = speakable(&e.accessible_label().unwrap_or_default());
         let value = e.accessible_value().unwrap_or_default().trim().to_string();
+        if kind == "edit" && label.is_empty() {
+            // A box with no name of its own says what it's for, from its grey hint.
+            label = match e.accessible_placeholder_text().unwrap_or_default().trim() {
+                "HH:MM" => "Time, as four digits".to_string(),
+                hint => speakable(hint),
+            };
+        }
         if label.is_empty() && value.is_empty() && kind != "edit" {
             continue;
         }
         let checked = if matches!(kind, "check" | "switch") { e.accessible_checked() } else { None };
         let enabled = e.accessible_enabled().unwrap_or(true);
-        found.push((Node { kind, label, value, rect: r, checked, enabled, parent }, Some(e)));
+        let selected = e.accessible_item_selected().unwrap_or(false);
+        found.push((Node { kind, label, value, rect: r, checked, enabled, selected, parent }, Some(e)));
     }
     tidy(&mut found);
     order(found)
 }
 
-/// Writing inside a button (or tab, box…) is read as part of it, so it goes; a text box with
-/// no label of its own takes the writing just above it ("From"), which goes too.
+/// The words of a label TalkBack can say: symbols ("⇅", "☆", "›") left out.
+pub fn speakable(label: &str) -> String {
+    let kept: String = label
+        .chars()
+        .map(|c| match c {
+            '·' => ',',
+            c if c.is_alphanumeric() || c.is_whitespace() || ".,:;'\"!?()-/&+%$@#°–—’".contains(c) => c,
+            _ => ' ',
+        })
+        .collect();
+    kept.split_whitespace().collect::<Vec<_>>().join(" ").replace(" ,", ",").trim_matches(',').trim().to_string()
+}
+
+/// Writing inside a button (or tab, box…) is read as part of it, so it goes, and so does a
+/// title just above a box that says the same as the box ("City" over the City box); a text
+/// box with no label of its own takes the writing just above it ("From"), which goes too.
 fn tidy(found: &mut Vec<(Node, Option<ElementHandle>)>) {
     let mut gone = vec![false; found.len()];
     for i in 0..found.len() {
         let n = &found[i].0;
-        if n.kind == "text" && found.iter().any(|(a, _)| a.acts() && !a.label.is_empty() && inside(n.rect, a.rect)) {
+        if n.kind != "text" {
+            continue;
+        }
+        let said = |a: &Node| {
+            let (t, l) = (n.label.to_lowercase(), a.label.to_lowercase());
+            l == t || l.starts_with(&format!("{t},"))
+        };
+        let in_it = |a: &Node| inside(n.rect, a.rect);
+        let over_it = |a: &Node| {
+            let gap = a.rect[1] - (n.rect[1] + n.rect[3]);
+            (-1.0..40.0).contains(&gap)
+        };
+        if found.iter().any(|(a, _)| a.acts() && !a.label.is_empty() && (in_it(a) || (over_it(a) && said(a)))) {
             gone[i] = true;
         }
     }
@@ -221,15 +280,24 @@ fn order(found: Vec<(Node, Option<ElementHandle>)>) -> (Vec<Node>, Vec<ElementHa
 
 /// The list for AccessBridge.java: a first line `ATP-A11Y <generation>`, then a line for each
 /// node with its kind, label, value, x, y, width and height in the phone's pixels (`scale` to
-/// a logical pixel), checked (-1 not a check box, 0, 1), enabled (0, 1) and parent (-1 none),
-/// split by tabs.
+/// a logical pixel), checked (-1 not a check box, 0, 1), enabled (0, 1), parent (-1 none)
+/// and selected (0, 1), split by tabs.
 pub fn encode(generation: u64, nodes: &[Node], scale: f32) -> String {
+    encode_scrolled(generation, nodes, scale, None)
+}
+
+/// [encode], saying which scrolling part just scrolled (`scrolled=<index>` on the first
+/// line), so TalkBack can carry on into what's come into view.
+pub fn encode_scrolled(generation: u64, nodes: &[Node], scale: f32, scrolled: Option<usize>) -> String {
     let clean = |s: &str| s.replace(['\t', '\n', '\r'], " ");
-    let mut out = format!("ATP-A11Y {generation}\n");
+    let mut out = match scrolled {
+        Some(i) => format!("ATP-A11Y {generation} scrolled={i}\n"),
+        None => format!("ATP-A11Y {generation}\n"),
+    };
     for n in nodes {
         let px = |v: f32| (v * scale).round() as i32;
         out += &format!(
-            "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\n",
+            "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\n",
             n.kind,
             clean(&n.label),
             clean(&n.value),
@@ -240,6 +308,7 @@ pub fn encode(generation: u64, nodes: &[Node], scale: f32) -> String {
             n.checked.map(|c| c as i32).unwrap_or(-1),
             n.enabled as i32,
             n.parent.map(|p| p as i32).unwrap_or(-1),
+            n.selected as i32,
         );
     }
     out

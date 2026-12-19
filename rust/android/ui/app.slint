@@ -311,6 +311,10 @@ component Btn inherits HorizontalLayout {
     in property <string> text;
     in property <bool> primary;
     in property <bool> enabled: true;
+    // What TalkBack says, when the writing alone isn't it ("+" is "Zoom in").
+    in property <string> spoken;
+    // One of a set where one is picked (Today, Tomorrow): TalkBack says it's selected.
+    in property <bool> selected;
     callback clicked();
     if Look.legacy: Button {
         text: root.text;
@@ -343,7 +347,10 @@ component Btn inherits HorizontalLayout {
         }
         ta := TouchArea {
             accessible-role: button;
-            accessible-label: root.text;
+            accessible-label: root.spoken != "" ? root.spoken : root.text;
+            accessible-enabled: root.enabled;
+            accessible-item-selectable: true;
+            accessible-item-selected: root.selected;
             enabled: root.enabled;
             clicked => { root.clicked(); }
         }
@@ -1006,7 +1013,18 @@ component SettingChoice inherits Rectangle {
                     font-size: 14px * Type.scale;
                     color: Look.ink;
                 }
-                Text { text: "▾"; vertical-alignment: center; font-size: 14px * Type.scale; color: Look.ink.with-alpha(0.6); }
+                // Drawn, as the phone's fonts may have no arrow.
+                VerticalLayout {
+                    alignment: center;
+                    Path {
+                        width: 10px;
+                        height: 6px;
+                        viewbox-width: 10;
+                        viewbox-height: 6;
+                        commands: "M 0 0 L 10 0 L 5 6 Z";
+                        fill: Look.ink.with-alpha(0.6);
+                    }
+                }
             }
             box := TouchArea {
                 clicked => { self.open(); }
@@ -1132,6 +1150,9 @@ component IconChoice inherits Rectangle {
 // The selected journey over the whole train network (grey), drawn from the timetable's
 // own track shapes, so it needs no internet. Drag to move, pinch or + and - to zoom.
 component JourneyMap inherits Rectangle {
+    // TalkBack reads the map's buttons but not the map itself (see src/access.rs).
+    accessible-role: groupbox;
+    accessible-id: "map";
     in property <string> network;
     // Bus, tram and train routes' lines in light reds, greens and blues (see routelines.rs).
     in property <[MapLine]> routes;
@@ -1433,8 +1454,8 @@ component JourneyMap inherits Rectangle {
         height: self.preferred-height;
         spacing: 6px;
         alignment: start;
-        Btn { text: "+"; clicked => { root.zoom(2.0); } }
-        Btn { text: "−"; clicked => { root.zoom(0.5); } }
+        Btn { text: "+"; spoken: "Zoom in"; clicked => { root.zoom(2.0); } }
+        Btn { text: "−"; spoken: "Zoom out"; clicked => { root.zoom(0.5); } }
         if root.can-fit: Btn { text: "Trip"; clicked => { root.fit(); } }
         if root.has-train: Btn { text: "Train"; clicked => { root.train(); } }
         if root.has-me: Btn { text: "Me"; clicked => { root.me(); } }
@@ -1798,6 +1819,7 @@ component StationField inherits VerticalLayout {
         spacing: 6px;
         field := LineEdit {
             horizontal-stretch: 1;
+            accessible-label: root.label;
             text <=> root.text;
             placeholder-text: "Type a station or stop";
             edited(t) => { root.edited(t); }
@@ -1818,6 +1840,8 @@ component StationField inherits VerticalLayout {
             color: Look.ink;
         }
         ta := TouchArea {
+            accessible-role: button;
+            accessible-label: m;
             clicked => {
                 root.picked(m);
                 // The name picked replaces what was typed: the cursor goes to its end, not
@@ -2531,8 +2555,8 @@ export component AppWindow inherits Window {
                     HorizontalLayout {
                         spacing: 8px;
                         alignment: start;
-                        Btn { text: "Leave after"; primary: !root.arrive-by; clicked => { root.arrive-by = false; } }
-                        Btn { text: "Arrive by"; primary: root.arrive-by; clicked => { root.arrive-by = true; } }
+                        Btn { text: "Leave after"; primary: !root.arrive-by; selected: !root.arrive-by; clicked => { root.arrive-by = false; } }
+                        Btn { text: "Arrive by"; primary: root.arrive-by; selected: root.arrive-by; clicked => { root.arrive-by = true; } }
                     }
                     HorizontalLayout {
                         spacing: 8px;
@@ -2553,8 +2577,8 @@ export component AppWindow inherits Window {
                     HorizontalLayout {
                         spacing: 8px;
                         alignment: start;
-                        Btn { text: "Today"; primary: root.day-offset == 0; clicked => { root.set-day(0); } }
-                        Btn { text: "Tomorrow"; primary: root.day-offset == 1; clicked => { root.set-day(1); } }
+                        Btn { text: "Today"; primary: root.day-offset == 0; selected: root.day-offset == 0; clicked => { root.set-day(0); } }
+                        Btn { text: "Tomorrow"; primary: root.day-offset == 1; selected: root.day-offset == 1; clicked => { root.set-day(1); } }
                         Btn {
                             text: "Pick a date";
                             primary: root.day-offset != 0 && root.day-offset != 1;
@@ -2808,6 +2832,7 @@ export component AppWindow inherits Window {
                 LineEdit {
                     horizontal-stretch: 1;
                     text <=> root.search-text;
+                    accessible-label: "Search stops or places";
                     placeholder-text: "Search stops or places";
                     edited(t) => { root.map-search-edited(t); }
                     accepted(t) => { root.map-search-go(t); }
@@ -2836,6 +2861,9 @@ export component AppWindow inherits Window {
                     }
                 }
                 fta := TouchArea {
+                    accessible-role: button;
+                    accessible-enabled: f.kind != 3;
+                    accessible-label: f.detail != "" ? f.title + ", " + f.detail : f.title;
                     enabled: f.kind != 3;
                     clicked => { root.map-find-picked(i); }
                 }
@@ -3651,8 +3679,8 @@ export component AppWindow inherits Window {
                     HorizontalLayout {
                         spacing: 8px;
                         alignment: start;
-                        Btn { text: "Today"; primary: root.day-offset == 0; clicked => { root.set-day(0); } }
-                        Btn { text: "Tomorrow"; primary: root.day-offset == 1; clicked => { root.set-day(1); } }
+                        Btn { text: "Today"; primary: root.day-offset == 0; selected: root.day-offset == 0; clicked => { root.set-day(0); } }
+                        Btn { text: "Tomorrow"; primary: root.day-offset == 1; selected: root.day-offset == 1; clicked => { root.set-day(1); } }
                         Btn {
                             text: "Pick a date";
                             primary: root.day-offset != 0 && root.day-offset != 1;

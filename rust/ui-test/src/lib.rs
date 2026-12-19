@@ -791,7 +791,11 @@ mod talkback {
         let text = access::encode(7, &nodes, 2.0);
         assert!(text.starts_with("ATP-A11Y 7\n"));
         assert_eq!(text.lines().count(), nodes.len() + 1);
-        assert!(text.lines().all(|l| l.starts_with("ATP") || l.split('\t').count() == 10));
+        assert!(text.lines().all(|l| l.starts_with("ATP") || l.split('\t').count() == 11));
+        // The box's title isn't read again on its own ("City", then "City, Melbourne").
+        assert!(!nodes.iter().any(|n| n.kind == "text" && n.label == "City"), "{nodes:#?}");
+        // Settings goes on below the screen and not above it.
+        assert_eq!(nodes[scroll].value, "f");
 
         // A scroll moves the page on.
         let before = nodes[city].rect[1];
@@ -809,6 +813,35 @@ mod talkback {
         access::act(app.window(), &elements[saved], Action::Click);
         tick();
         assert_eq!(app.get_tab(), 2);
+    }
+
+    #[test]
+    fn the_plan_screen_says_what_each_thing_is() {
+        i_slint_backend_testing::init_no_event_loop();
+        let app = AppWindow::new().unwrap();
+        app.window().set_size(slint::LogicalSize::new(W, H));
+        app.set_ready(true);
+        app.show().unwrap();
+        tick();
+        let (nodes, _) = access::walk(&app, W, H);
+        assert!(access::find(&nodes, "edit", "From").is_some(), "{nodes:#?}");
+        assert!(access::find(&nodes, "edit", "To").is_some(), "{nodes:#?}");
+        // Symbols aren't read out.
+        assert!(nodes.iter().any(|n| n.label == "Swap") && nodes.iter().any(|n| n.label == "Save trip"), "{nodes:#?}");
+        // Today is the one picked of Today and Tomorrow.
+        let today = access::find(&nodes, "button", "Today").expect("Today");
+        let tomorrow = access::find(&nodes, "button", "Tomorrow").expect("Tomorrow");
+        assert!(today.selected && !tomorrow.selected);
+        assert_eq!(access::speakable("⇅ Swap"), "Swap");
+        assert_eq!(access::speakable("Next train 15 min · arrives 09:25"), "Next train 15 min, arrives 09:25");
+
+        // The map: its buttons are read, with names, but not what's drawn on it.
+        app.set_tab(1);
+        tick();
+        let (nodes, _) = access::walk(&app, W, H);
+        assert!(access::find(&nodes, "button", "Zoom in").is_some() && access::find(&nodes, "button", "Zoom out").is_some(), "{nodes:#?}");
+        assert!(access::find(&nodes, "edit", "Search stops or places").is_some(), "{nodes:#?}");
+        assert!(!nodes.iter().any(|n| n.label.contains("80 px")), "the map's scale isn't read: {nodes:#?}");
     }
 
     #[test]

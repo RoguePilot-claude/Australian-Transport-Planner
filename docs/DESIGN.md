@@ -349,7 +349,11 @@ on its own TalkBack finds nothing to read. `rust/android/src/access.rs` walks Sl
 has changed. `AccessBridge.java` gives it to TalkBack as virtual views of the window, so
 swiping moves between them; a double tap comes back as a tap at the element's middle, and
 TalkBack's scroll actions scroll the part of the screen they're in. An overlay that covers the
-screen sets `accessible-id: "modal"` so what's under it isn't read. Touching the screen to hear
+screen sets `accessible-id: "modal"` so what's under it isn't read, and the map sets
+`accessible-id: "map"` so its buttons are read but not what's drawn on it; with TalkBack on,
+Nearest lists the nearest stops under its box instead of opening the map. A scrolling part
+says which ways it can scroll, so TalkBack scrolls it on as you swipe past its end and moves
+on to the tabs once it's at the bottom. Symbols in labels ("⇅", "☆") aren't read. Touching the screen to hear
 what's under your finger isn't supported: the app gets its touches straight from Android's
 input queue, which TalkBack's hover events don't reach as views. The UI tests check the list
 and the actions on the computer (`talkback` in rust/ui-test).

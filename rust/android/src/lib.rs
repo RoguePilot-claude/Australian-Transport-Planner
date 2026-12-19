@@ -414,6 +414,9 @@ struct App {
     place_at: Option<Instant>,
     /// Nearest was tapped: suggest the stop nearest to you once the phone says where you are.
     suggest_near: bool,
+    /// Nearest was tapped with TalkBack on, for this box (1 From, 2 To): the nearest stops are
+    /// listed under it once the position comes.
+    near_list: Option<i32>,
     /// The walking map: what it's doing now (empty when idle) or what went wrong, and a count
     /// so only the newest preparation is kept.
     walk_status: String,
@@ -595,6 +598,7 @@ pub fn run(base_dir: PathBuf, external_dir: Option<PathBuf>) -> Result<(), slint
         place_busy: false,
         place_at: None,
         suggest_near: false,
+        near_list: None,
         walk_status: String::new(),
         walk_working: false,
         walk_generation: 0,
@@ -738,12 +742,32 @@ fn talkback_tick(ui: &AppWindow) {
     }
 }
 
+/// Has TalkBack say `text` now, when it's on: for news that appears away from its focus.
+fn talkback_say(text: &str) {
+    if talkback_on() {
+        if let Err(e) = widget::call_static_text("au.trainplanner.rust.AccessBridge", "announce", text) {
+            log::warn!("talkback: {e}");
+        }
+    }
+}
+
+/// Whether TalkBack (or another screen reader) is on, as last asked.
+fn talkback_on() -> bool {
+    TALKBACK.with(|t| t.borrow().on)
+}
+
 /// Sends Android the list of what's on screen, when it's changed since the last one.
+/// `scrolled`: where the scrolling part just scrolled by TalkBack is.
 fn talkback_send(ui: &AppWindow) {
+    talkback_send_scrolled(ui, None);
+}
+
+fn talkback_send_scrolled(ui: &AppWindow, scrolled: Option<[f32; 4]>) {
     let size = ui.window().size();
     let scale = ui.window().scale_factor().max(0.1);
     let (nodes, elements) = access::walk(ui, size.width as f32 / scale, size.height as f32 / scale);
     let body = access::encode(0, &nodes, scale);
+    let scrolled = scrolled.and_then(|r| nodes.iter().position(|n| n.kind == "scroll" && n.rect == r));
     let text = TALKBACK.with(|t| {
         let mut t = t.borrow_mut();
         if t.sent == body {
@@ -752,7 +776,7 @@ fn talkback_send(ui: &AppWindow) {
         t.generation += 1;
         t.sent = body;
         t.elements = elements;
-        Some(access::encode(t.generation, &nodes, scale))
+        Some(access::encode_scrolled(t.generation, &nodes, scale, scrolled))
     });
     if let Some(text) = text {
         if let Err(e) = widget::call_static_text("au.trainplanner.rust.AccessBridge", "update", &text) {
@@ -772,8 +796,19 @@ fn talkback_action(generation: u64, index: usize, code: i32) {
             (element, t.window.as_ref().and_then(|w| w.upgrade()))
         });
         let (Some(element), Some(ui)) = (element, ui) else { return };
+        let at = [element.absolute_position().x, element.absolute_position().y, element.size().width, element.size().height];
         access::act(ui.window(), &element, action);
-        talkback_send(&ui);
+        // A scroll shows once the page has moved: send the list again after a frame or two.
+        if action == access::Action::Click {
+            talkback_send(&ui);
+        } else {
+            let weak = ui.as_weak();
+            slint::Timer::single_shot(Duration::from_millis(120), move || {
+                if let Some(ui) = weak.upgrade() {
+                    talkback_send_scrolled(&ui, Some(at));
+                }
+            });
+        }
     });
 }
 
@@ -1853,6 +1888,20 @@ fn wire_location(ui: &AppWindow, app: &Shared) {
     ui.on_nearest_stop(move |target| {
         let ui = weak.unwrap();
         hide_box_matches(&ui);
+        if talkback_on() {
+            // With TalkBack the map is no help: the nearest stops are listed under the box
+            // instead, to pick like any other suggestion.
+            {
+                let mut g = a.lock().unwrap();
+                g.near_list = Some(target);
+                g.loc_asked = true;
+                g.loc_later = false;
+                save_location(&g);
+            }
+            ui.set_error("Finding the stops nearest to you…".into());
+            locate(&ui, &a, false);
+            return;
+        }
         ui.set_pick_target(target);
         show_finds(&ui, &a, Vec::new());
         {
@@ -2360,6 +2409,16 @@ fn plan(ui: &AppWindow, app: &Shared) {
     ui.set_error("".into());
     let from = ui.get_from_text().trim().to_string();
     let to = ui.get_to_text().trim().to_string();
+    if from.is_empty() || to.is_empty() {
+        let missing = match (from.is_empty(), to.is_empty()) {
+            (true, true) => "Pick where you're going from and to first.",
+            (true, false) => "Pick where you're going from first.",
+            _ => "Pick where you're going to first.",
+        };
+        ui.set_error(missing.into());
+        talkback_say(missing);
+        return;
+    }
     run_plan(ui, app, (from, to, time, date), ui.get_arrive_by(), false);
 }
 
@@ -4086,11 +4145,20 @@ fn locate(ui: &AppWindow, app: &Shared, centre: bool) {
                     if std::mem::take(&mut a.lock().unwrap().suggest_near) {
                         suggest_stops_near(&ui, &a, p, "you", true);
                     }
+                    let near_list = a.lock().unwrap().near_list.take();
+                    if let Some(target) = near_list {
+                        list_stops_near(&ui, &a, p, target);
+                    }
                 }
                 Fix::Denied => {
                     // The card under the search box says how to allow it.
                     ui.set_map_note("".into());
                     let mut g = a.lock().unwrap();
+                    if g.near_list.take().is_some() {
+                        let text = "Location is off for ATP. Allow it in Android's settings to find the stops nearest to you.";
+                        ui.set_error(text.into());
+                        talkback_say(text);
+                    }
                     g.suggest_near = false;
                     g.loc_later = false;
                     g.loc_quiet_until = None;
@@ -4098,6 +4166,11 @@ fn locate(ui: &AppWindow, app: &Shared, centre: bool) {
                     location_tick(&ui, &a);
                 }
                 Fix::Waiting => {
+                    if a.lock().unwrap().near_list.take().is_some() {
+                        let text = "Couldn't find where you are. Check that location is on, then tap Nearest again.";
+                        ui.set_error(text.into());
+                        talkback_say(text);
+                    }
                     let nearest = std::mem::take(&mut a.lock().unwrap().suggest_near);
                     let again = if nearest { "Nearest" } else { "Near me" };
                     ui.set_map_note(format!("Couldn't find where you are. Check that location is on, then tap {again}.").into());
@@ -5248,6 +5321,37 @@ fn suggest_stops_near(ui: &AppWindow, app: &Shared, at: LatLon, near_what: &str,
         ui.set_map_note(format!("Pick a stop near {near_what}, below or on the map.").into());
     }
     draw_map(ui, app);
+}
+
+/// With TalkBack on, Nearest lists the closest few stops under the box it's beside, nearest
+/// first, to pick like any suggestion.
+fn list_stops_near(ui: &AppWindow, app: &Shared, at: LatLon, target: i32) {
+    let names: Vec<String> = {
+        let mut g = app.lock().unwrap();
+        let modes = g.session.settings().modes.list().to_vec();
+        let found = g.stops.as_ref().map(|ix| ix.suggest_near(at, &modes, 6)).unwrap_or_default();
+        let found = match (g.session.streets(), &g.stops) {
+            (Some(map), Some(ix)) => walk_metres_from(&map, at, found, ix, g.session.settings().step_free),
+            _ => found,
+        };
+        let mut names = Vec::new();
+        for (i, _) in found {
+            if let Some(n) = stop_label(&mut g, i) {
+                if !names.contains(&n) {
+                    names.push(n);
+                }
+            }
+        }
+        names
+    };
+    if names.is_empty() {
+        ui.set_error("No stops you plan with are within 5 km of you.".into());
+        talkback_say("No stops you plan with are within 5 km of you.");
+        return;
+    }
+    ui.set_error("".into());
+    talkback_say(&format!("{} stops nearest to you are listed under {}, nearest first.", names.len(), if target == 2 { "To" } else { "From" }));
+    set_box_matches(ui, target, names);
 }
 
 /// `found` (stops and straight metres from `at`) with walking metres along the streets where

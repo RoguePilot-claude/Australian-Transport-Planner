@@ -30,6 +30,7 @@ public final class AccessBridge {
         int checked; // -1 not a check box, 0, 1
         boolean enabled;
         int parent; // -1: the window
+        boolean selected;
         final List<Integer> kids = new ArrayList<>();
     }
 
@@ -95,11 +96,19 @@ public final class AccessBridge {
             return;
         }
         final int gen;
+        int scrolledAt = -1;
         try {
-            gen = Integer.parseInt(lines[0].substring(9).trim());
+            String[] head = lines[0].substring(9).trim().split(" ");
+            gen = Integer.parseInt(head[0]);
+            for (int i = 1; i < head.length; i++) {
+                if (head[i].startsWith("scrolled=")) {
+                    scrolledAt = Integer.parseInt(head[i].substring(9));
+                }
+            }
         } catch (NumberFormatException e) {
             return;
         }
+        final int scrolled = scrolledAt;
         final List<Node> list = new ArrayList<>();
         for (int i = 1; i < lines.length; i++) {
             String[] f = lines[i].split("\t", -1);
@@ -118,6 +127,7 @@ public final class AccessBridge {
                 n.checked = Integer.parseInt(f[7]);
                 n.enabled = "1".equals(f[8]);
                 n.parent = Integer.parseInt(f[9]);
+                n.selected = f.length > 10 && "1".equals(f[10]);
                 list.add(n);
             } catch (NumberFormatException e) {
                 // A line that doesn't read is left out.
@@ -154,6 +164,23 @@ public final class AccessBridge {
                 }
                 focused = keep;
                 contentChanged();
+                if (scrolled >= 0) {
+                    send(scrolled, AccessibilityEvent.TYPE_VIEW_SCROLLED);
+                }
+            }
+        });
+    }
+
+    /** Has TalkBack say {@code text} now: news that appears away from its focus. */
+    public static void announce(Context context, final String text) {
+        final View h = host;
+        if (h == null || text == null || text.isEmpty()) {
+            return;
+        }
+        h.post(new Runnable() {
+            @Override
+            public void run() {
+                h.announceForAccessibility(text);
             }
         });
     }
@@ -287,7 +314,8 @@ public final class AccessBridge {
             } else if (!"scroll".equals(n.kind)) {
                 info.setContentDescription(spoken(n));
             }
-            if (acts(n)) {
+            info.setSelected(n.selected);
+            if (acts(n) && n.enabled) {
                 info.setClickable(true);
                 info.setFocusable(true);
                 info.addAction(AccessibilityNodeInfo.ACTION_CLICK);
@@ -297,9 +325,14 @@ public final class AccessBridge {
                 info.setChecked(n.checked == 1);
             }
             if ("scroll".equals(n.kind)) {
-                info.setScrollable(true);
-                info.addAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD);
-                info.addAction(AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD);
+                // Only the ways it can go: at the end, TalkBack moves on past it instead.
+                info.setScrollable(n.value.indexOf('f') >= 0 || n.value.indexOf('b') >= 0);
+                if (n.value.indexOf('f') >= 0) {
+                    info.addAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD);
+                }
+                if (n.value.indexOf('b') >= 0) {
+                    info.addAction(AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD);
+                }
             }
             if (id == focused) {
                 info.setAccessibilityFocused(true);
@@ -345,20 +378,20 @@ public final class AccessBridge {
                     }
                     return true;
                 case AccessibilityNodeInfo.ACTION_CLICK:
-                    if (!acts(list.get(id))) {
+                    if (!acts(list.get(id)) || !list.get(id).enabled) {
                         return false;
                     }
                     act(id, 0);
                     send(id, AccessibilityEvent.TYPE_VIEW_CLICKED);
                     return true;
                 case AccessibilityNodeInfo.ACTION_SCROLL_FORWARD:
-                    if (!"scroll".equals(list.get(id).kind)) {
+                    if (!"scroll".equals(list.get(id).kind) || list.get(id).value.indexOf('f') < 0) {
                         return false;
                     }
                     act(id, 1);
                     return true;
                 case AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD:
-                    if (!"scroll".equals(list.get(id).kind)) {
+                    if (!"scroll".equals(list.get(id).kind) || list.get(id).value.indexOf('b') < 0) {
                         return false;
                     }
                     act(id, 2);
