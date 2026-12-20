@@ -194,6 +194,60 @@ pub struct Settings {
     /// Take an e-scooter on trams and buses too, in Victoria, where people do though the
     /// official rules allow trains only (Settings > Trips; off unless chosen).
     pub scooter_trams_buses: bool,
+    /// What the Plan tab plans: trains (public transport), rides, or both (rides, with trains
+    /// where they help). Kept between visits; [Settings::plan_mode_shown] fits it to the
+    /// sections shown.
+    pub plan_mode: PlanMode,
+    /// The map's Bikes button: bike paths drawn as a layer, like the train, tram and bus lines.
+    pub map_bikes: bool,
+}
+
+/// What the Plan tab plans (its Train, Ride and Both choice), and what a saved trip uses.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PlanMode {
+    /// Trains, trams, buses and ferries.
+    #[default]
+    Train,
+    /// Riding all the way.
+    Ride,
+    /// Rides with trains where they help: ride and park, the bike on board, and the train
+    /// from a stop.
+    Both,
+}
+
+impl PlanMode {
+    pub const ALL: [PlanMode; 3] = [PlanMode::Train, PlanMode::Ride, PlanMode::Both];
+
+    pub fn key(self) -> &'static str {
+        match self {
+            PlanMode::Train => "train",
+            PlanMode::Ride => "ride",
+            PlanMode::Both => "both",
+        }
+    }
+
+    pub fn from_key(k: &str) -> Option<PlanMode> {
+        PlanMode::ALL.into_iter().find(|m| m.key() == k)
+    }
+
+    /// Its place in the Plan tab's choice (0 Train, 1 Ride, 2 Both).
+    pub fn index(self) -> i32 {
+        PlanMode::ALL.iter().position(|&m| m == self).unwrap_or(0) as i32
+    }
+
+    /// Plans by bike or scooter (Ride or Both) rather than by public transport alone.
+    pub fn rides(self) -> bool {
+        self != PlanMode::Train
+    }
+
+    /// The word on a saved trip that doesn't go by train.
+    pub fn tag(self) -> &'static str {
+        match self {
+            PlanMode::Train => "",
+            PlanMode::Ride => "Ride",
+            PlanMode::Both => "Ride and train",
+        }
+    }
 }
 
 /// Which of the app's planning sections show (Settings > Trips, and the first-open question).
@@ -228,6 +282,15 @@ impl Sections {
     pub fn plan(self) -> bool {
         self != Sections::Bikes
     }
+
+    /// The Plan tab's Train, Ride and Both choices these sections offer.
+    pub fn plan_modes(self) -> &'static [PlanMode] {
+        match self {
+            Sections::Both => &PlanMode::ALL,
+            Sections::PublicTransport => &[PlanMode::Train],
+            Sections::Bikes => &[PlanMode::Ride, PlanMode::Both],
+        }
+    }
 }
 
 /// Choices for [Settings::max_ride_km].
@@ -246,7 +309,7 @@ pub const WAY_BACK_CHOICES: [i32; 6] = [0, 11, 12, 13, 14, 15];
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { cutoff_minutes: 30, extra_change_minutes: 0, walk_percent: 100, live_auto: true, modes: Modes::All, auto_update: true, street_map: true, car_park_alerts: true, way_back_from: 0, app_update_check: true, line_style: LineStyle::default(), map_trains: true, map_trams: true, map_buses: true, map_ferries: true, use_server: true, get_off_minutes: 2, sort_by: SortBy::Soonest, saved_watch: crate::savedwatch::SavedWatch::Weekdays, step_free: false, dark_mode: DarkMode::Off, bike: false, vehicle: crate::bikes::Vehicle::Bike, max_ride_km: 0, avoid_hills: false, bike_profile: crate::bikes::Profile::Quieter, sections: Sections::Both, scooter_trams_buses: false }
+        Settings { cutoff_minutes: 30, extra_change_minutes: 0, walk_percent: 100, live_auto: true, modes: Modes::All, auto_update: true, street_map: true, car_park_alerts: true, way_back_from: 0, app_update_check: true, line_style: LineStyle::default(), map_trains: true, map_trams: true, map_buses: true, map_ferries: true, use_server: true, get_off_minutes: 2, sort_by: SortBy::Soonest, saved_watch: crate::savedwatch::SavedWatch::Weekdays, step_free: false, dark_mode: DarkMode::Off, bike: false, vehicle: crate::bikes::Vehicle::Bike, max_ride_km: 0, avoid_hills: false, bike_profile: crate::bikes::Profile::Quieter, sections: Sections::Both, scooter_trams_buses: false, plan_mode: PlanMode::Train, map_bikes: false }
     }
 }
 
@@ -267,13 +330,25 @@ impl Settings {
         }
     }
 
+    /// What the Plan tab plans now: the mode chosen, if the sections shown offer it; trains
+    /// with public transport only; and Both, rides with trains where they help, for bikes
+    /// only when Train was chosen.
+    pub fn plan_mode_shown(&self) -> PlanMode {
+        let offered = self.sections.plan_modes();
+        if offered.contains(&self.plan_mode) {
+            self.plan_mode
+        } else {
+            *offered.last().unwrap_or(&PlanMode::Train)
+        }
+    }
+
     pub fn changes_timetable(&self) -> bool {
         self.extra_change_minutes != 0 || self.walk_percent != 100
     }
 
     pub fn encode(&self) -> String {
         format!(
-            "cutoff_minutes={}\nextra_change_minutes={}\nwalk_percent={}\nlive_auto={}\nmodes={}\nauto_update={}\nstreet_map={}\ncar_park_alerts={}\nway_back_from={}\napp_update_check={}\nline_style={}\nmap_trains={}\nmap_trams={}\nmap_buses={}\nmap_ferries={}\nfeed_source={}\nget_off_minutes={}\nsort_by={}\nsaved_watch={}\nstep_free={}\ndark_mode={}\nbike={}\nvehicle={}\nmax_ride_km={}\navoid_hills={}\nbike_profile={}\nsections={}\nscooter_trams_buses={}\n",
+            "cutoff_minutes={}\nextra_change_minutes={}\nwalk_percent={}\nlive_auto={}\nmodes={}\nauto_update={}\nstreet_map={}\ncar_park_alerts={}\nway_back_from={}\napp_update_check={}\nline_style={}\nmap_trains={}\nmap_trams={}\nmap_buses={}\nmap_ferries={}\nfeed_source={}\nget_off_minutes={}\nsort_by={}\nsaved_watch={}\nstep_free={}\ndark_mode={}\nbike={}\nvehicle={}\nmax_ride_km={}\navoid_hills={}\nbike_profile={}\nsections={}\nscooter_trams_buses={}\nplan_mode={}\nmap_bikes={}\n",
             self.cutoff_minutes,
             self.extra_change_minutes,
             self.walk_percent,
@@ -301,7 +376,9 @@ impl Settings {
             self.avoid_hills,
             BIKE_PROFILE_KEYS.iter().find(|(p, _)| *p == self.bike_profile).map_or("quieter", |(_, k)| k),
             self.sections.key(),
-            self.scooter_trams_buses
+            self.scooter_trams_buses,
+            self.plan_mode.key(),
+            self.map_bikes
         )
     }
 
@@ -344,6 +421,12 @@ impl Settings {
                 ("max_ride_km", Some(n)) if MAX_RIDE_CHOICES.contains(&n) => s.max_ride_km = n,
                 ("avoid_hills", _) if v == "true" || v == "false" => s.avoid_hills = v == "true",
                 ("scooter_trams_buses", _) if v == "true" || v == "false" => s.scooter_trams_buses = v == "true",
+                ("map_bikes", _) if v == "true" || v == "false" => s.map_bikes = v == "true",
+                ("plan_mode", _) => {
+                    if let Some(m) = PlanMode::from_key(v) {
+                        s.plan_mode = m;
+                    }
+                }
                 ("sections", _) => {
                     if let Some(x) = Sections::ALL.into_iter().find(|x| x.key() == v) {
                         s.sections = x;
@@ -448,8 +531,18 @@ mod tests {
             bike_profile: crate::bikes::Profile::LowStress,
             sections: Sections::Bikes,
             scooter_trams_buses: true,
+            plan_mode: PlanMode::Ride,
+            map_bikes: true,
         };
         assert_eq!(Settings::decode(&s.encode()), s);
+        // The Plan tab's choice fits the sections shown.
+        assert_eq!(s.plan_mode_shown(), PlanMode::Ride);
+        assert_eq!(Settings { plan_mode: PlanMode::Train, ..s }.plan_mode_shown(), PlanMode::Both);
+        assert_eq!(Settings { sections: Sections::PublicTransport, ..s }.plan_mode_shown(), PlanMode::Train);
+        assert_eq!(Settings::default().plan_mode_shown(), PlanMode::Train);
+        assert_eq!(Settings::decode("plan_mode=both\nmap_bikes=true").plan_mode, PlanMode::Both);
+        assert_eq!(Settings::decode("plan_mode=boat").plan_mode, PlanMode::Train);
+        assert!(!Settings::default().map_bikes);
         assert!(!s.way_back_at(11 * 3600 + 59 * 60) && s.way_back_at(12 * 3600) && s.way_back_at(23 * 3600));
         assert_eq!((s.way_switched_at(9 * 3600), s.way_switched_at(15 * 3600)), (0, 12 * 3600));
         assert!(!Settings::default().way_back_at(20 * 3600));

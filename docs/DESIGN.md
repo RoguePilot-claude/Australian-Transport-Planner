@@ -282,7 +282,7 @@ offline street map as walking:
 
 ### Step-free trips
 
-The Step-free chip on the Trip tab, or Settings > Trips > Step-free trips, plans with a
+The Step-free chip on the Plan tab, or Settings > Trips > Step-free trips, plans with a
 copy of the day's timetable built for it (`BuildOptions::step_free`):
 
 - trips the timetable marks `wheelchair_accessible = 2` are left out;
@@ -313,8 +313,19 @@ Melbourne's lift outages come) is named in the same note. Walking links written 
 
 ## Screen
 
-- Trip tab: From / To with type-ahead search (stations first, then stops) and the last six
-  stations offered when a box is tapped, Swap, Leave after or Arrive by, time and date, Plan,
+- Four tabs (Rogue's ask, 20 Dec 2026): Explore (1, the map), Plan (0), Pinned (4) and
+  Settings (3); the home screen (5) in One home screen. Saved (2) and Ride (6) went into
+  Plan. Plan's Train, Ride or Both is `plan_mode` in settings.txt (`PlanMode`, fitted to
+  the sections by `Settings::plan_mode_shown`): Train plans with `plan_trains`, Ride and
+  Both with `plan_bikes`, Ride keeping only the trips ridden all the way. Saved trips
+  (favourites.txt) keep their mode and any spot at an end as three more columns, written
+  only when they're needed, so a train trip between stops is the same line as ever; the
+  widget and the saved-trip alerts follow only trips by train between stops
+  (`Favourite::by_train`).
+- Plan tab: Train, Ride or Both, From / To with type-ahead search (stations first, then
+  stops) and, when a box is tapped, Here, Home and Work, the last six stations and the last
+  four places (`recent::offers`, places in recent_places.txt), the saved trips under the
+  boxes, Swap, Leave after or Arrive by, time and date, Plan,
   Earlier trains and Later trains. Results: a comparison table whose rows open the option's
   details in place: a compact timeline (time column, a rail in the mode's colour, stations
   with platforms) where each ride's "N stops" line opens the stops on the way
@@ -324,13 +335,13 @@ Melbourne's lift outages come) is named in the same note. Walking links written 
 - Arrive by (`Planner::compare_arrive_by`): for each place to change, a binary search on
   the leave time for the latest trip that still arrives in time (the earliest arrival from
   a leave time only grows with it), within four hours before the time asked for.
-- Current tab: the pinned trip (saved in current_trip.txt with its name and leave time) is
+- Pinned tab: the pinned trip (saved in current_trip.txt with its name and leave time) is
   found again with `Session::trip` once the timetable loads and on new live info, and shown
   with leaves-in or arrives-in, the next step from `session::next_step` (board, get off,
   next stop), the same timeline with the leg being ridden (`session::riding_leg`) opened once
   by itself, live news and a Map button. Live info is
   also fetched every two minutes while a pinned trip is under way today.
-- Map tab: a search box (stops offline, streets and places on tap), Near me, the
+- Explore tab (the map): a search box (stops offline, streets and places on tap), Near me, the
   OpenStreetMap street map under the network, and every station, tram stop and bus stop
   as dots that appear by zoom level (at most 500 at once), and train, tram and bus routes as
   light blue, green and red lines (`core/src/routelines.rs`): when each part of the timetable
@@ -343,7 +354,10 @@ Melbourne's lift outages come) is named in the same note. Walking links written 
   always), apart from a tapped stop's routes. Buttons at the map's left hide each mode.
   Tiles are fetched one at a time by a background thread, kept on disk for at least 7 days
   with ETag checks, and a missing tile is drawn from a zoomed part of an ancestor tile.
-- Saved and Settings tabs. Settings holds the timetable (Update now, Import zip,
+- Bikes layer: `Streets::bike_paths_in` finds the bike-path edges (kind `KIND_PATH` in the
+  bike layer) through the street map's 220 m grid for the screen, once zoomed in as far as
+  bus lines show, and the map draws them as one green path under the route lines.
+- Settings tab, in groups, each setting one row. Settings holds the timetable (Update now, Import zip,
   weekly update on or off, which kinds of transport to plan with), the app's build and
   update check, the live API key and the planning choices.
 - Looks: every colour, and what each tab is called and where it sits, comes from the `Look`
@@ -384,7 +398,7 @@ swiping moves between them; a double tap comes back as a tap at the element's mi
 TalkBack's scroll actions scroll the part of the screen they're in. An overlay that covers the
 screen sets `accessible-id: "modal"` so what's under it isn't read, and the map sets
 `accessible-id: "map"` so its buttons are read but not what's drawn on it; with TalkBack on,
-Nearest lists the nearest stops under its box instead of opening the map. A scrolling part
+Here (under a tapped From or To box) plans from where you are without the map. A scrolling part
 says which ways it can scroll, so TalkBack scrolls it on as you swipe past its end and moves
 on to the tabs once it's at the bottom. Each thing keeps its virtual view id from list to list
 (by its kind, label and scrolling part), and every list tells TalkBack the whole window

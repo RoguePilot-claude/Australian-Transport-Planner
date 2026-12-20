@@ -293,6 +293,34 @@ impl Streets {
         v
     }
 
+    /// The bike paths (ways made for riding: separated tracks and shared paths) passing
+    /// through the box from `south_west` to `north_east`, each as its points, for the map's
+    /// Bikes layer. None when the map has no bike layer, or when the box covers more than
+    /// `max_cells` cells of the street grid (about 220 m each): too far out to draw them all.
+    pub fn bike_paths_in(&self, south_west: LatLon, north_east: LatLon, max_cells: usize) -> Option<Vec<Vec<LatLon>>> {
+        let bikes = self.bikes.as_ref()?;
+        let micro = |p: LatLon| ((p.lat * 1e6).round() as i32, (p.lon * 1e6).round() as i32);
+        let (lo, hi) = (cell_of(micro(south_west)), cell_of(micro(north_east)));
+        let rows = (hi.0 - lo.0 + 1).max(0) as usize;
+        let cols = (hi.1 - lo.1 + 1).max(0) as usize;
+        if rows.saturating_mul(cols) > max_cells {
+            return None;
+        }
+        let mut seen = std::collections::HashSet::new();
+        let mut out = Vec::new();
+        for y in lo.0..=hi.0 {
+            for x in lo.1..=hi.1 {
+                for &e in self.cell_edges((y, x)) {
+                    let path = bikes.edge.get(e as usize).is_some_and(|&b| crate::bikes::kind_of(b) == crate::bikes::KIND_PATH);
+                    if path && seen.insert(e) {
+                        out.push(self.edge_points(e).into_iter().map(|(a, b)| LatLon::new(to_deg(a), to_deg(b))).collect());
+                    }
+                }
+            }
+        }
+        Some(out)
+    }
+
     pub fn edge_flags(&self, e: u32) -> u8 {
         self.flags[e as usize]
     }
@@ -1076,6 +1104,27 @@ pub(crate) mod tests {
 
     fn at(s: &Streets, v: usize) -> LatLon {
         LatLon::new(to_deg(s.lat[v]), to_deg(s.lon[v]))
+    }
+
+    #[test]
+    fn bike_paths_in_a_box_for_the_map_layer() {
+        let mut s = block();
+        let corner = LatLon::new(-37.8015, 144.9595);
+        let far = LatLon::new(-37.7985, 144.9625);
+        // No bike layer, no paths.
+        assert!(s.bike_paths_in(corner, far, 100).is_none());
+        let n = s.edge_count();
+        let path = crate::bikes::edge_byte(1, crate::bikes::KIND_PATH, false, 0);
+        let road = crate::bikes::edge_byte(3, crate::bikes::KIND_ROAD, false, 0);
+        let mut edge = vec![road; n];
+        edge[0] = path;
+        s.set_bikes(crate::bikes::BikeInfo { edge, node: vec![0; s.node_count()], ..Default::default() });
+        let found = s.bike_paths_in(corner, far, 100).expect("a bike layer");
+        assert_eq!(found.len(), 1, "only the bike path, once though it crosses several cells");
+        assert!(found[0].len() >= 2);
+        // Somewhere else, nothing; too far out to draw, None.
+        assert!(s.bike_paths_in(LatLon::new(-33.9, 151.2), LatLon::new(-33.89, 151.21), 100).unwrap().is_empty());
+        assert!(s.bike_paths_in(LatLon::new(-38.5, 144.0), LatLon::new(-37.0, 146.0), 100).is_none());
     }
 
     #[test]

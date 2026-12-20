@@ -11,8 +11,8 @@ start
 wait 40
 find Wait
 wait 2
-# Trip: the From box
-tap 123 217
+# Plan: the From box (under the Train, Ride and Both chips)
+tap 123 265
 wait 3
 keyboard from-tapped
 text Fli
@@ -21,8 +21,8 @@ keyboard from-typing
 shot keyboard-from
 key BACK
 wait 2
-# Map: the search box
-tapabs 205 862
+# Explore (the map, first of the four tabs): the search box
+tapabs 54 862
 wait 6
 tap 159 72
 wait 3
@@ -33,7 +33,7 @@ keyboard search-typing
 shot keyboard-search
 key BACK
 wait 2
-# Settings: live info and API keys at the top. (The ATP server's address box from build 67
+# Settings (the last of the four tabs): live info and API keys at the top. (The ATP server's address box from build 67
 # is gone; the API key box is tested in rust/ui-test, since it opens behind a button.)
 tapabs 370 862
 wait 3

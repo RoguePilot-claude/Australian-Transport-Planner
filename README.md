@@ -69,7 +69,7 @@ docs alone needs no new build.
 
 The workflow bakes N into the app (`TRAINPLANNER_BUILD`), and the app reads this
 repository's releases from GitHub's API (no sign-in) about once a day when it opens. When a
-higher `build-N` with an APK is out, the Trip tab (and the home screen in **One home
+higher `build-N` with an APK is out, the Plan tab (and the home screen in **One home
 screen**) shows "Test build N is out" with **Download**, which downloads the APK inside the
 app (with progress) and opens Android's installer, and **Not now**, which hides that
 build's notice. The first time, Android asks to allow installs from ATP ("Allow from this
@@ -168,7 +168,7 @@ never saved on the phone. The result is cached and loads in a second or two on l
   `adb push gtfs.zip /sdcard/Android/data/au.trainplanner.rust/files/`), because the app has
   no Android file picker.
 
-The Trip tab shows nothing about the timetable unless something is wrong: no timetable yet,
+The Plan tab shows nothing about the timetable unless something is wrong: no timetable yet,
 it has run out or runs out within 3 days, it is two weeks old, or it is an older trains-only
 timetable. Then a warning card with **Open Settings** appears. The widget shows the same
 warning.
@@ -178,8 +178,26 @@ trams, or trains only.
 
 ## 3. Use it
 
-Tap From or To and the last six stations you planned with are offered before you type; type
-to search stations and tram and bus stops (stations come first). Choose **Leave after** or
+The app has four tabs: **Explore** (the map), **Plan**, **Pinned** and **Settings** (the
+city styles keep their own apps' words for them: Map, Journey, Go and Menu in Auckland
+style; Map, Trip planner, My trip and More in Sydney style; Explore, Map, Live and More in
+Queensland style, where planning comes first).
+
+- **Explore**: the map, with the train, tram, bus and ferry lines and a **Bikes** layer of
+  bike paths (see [Map](#map)).
+- **Plan**: **Train**, **Ride** or **Both** at the top (Train plans public transport, Ride
+  riding all the way, Both rides with a train where it helps; Settings > Planning > How you
+  get around picks which show), then From and To, then your **saved trips** under the
+  boxes, then when, and **Plan**. The choice is kept for next time.
+- **Pinned**: the trip you pinned, by train, a ride or both, with **Map** and, for a ride,
+  **Navigate** (the riding screen with spoken directions; **Riding screen** once it's
+  going) at the top.
+- **Settings**: in groups (see [Settings tab](#settings-tab)).
+
+Tap From or To and **Here** (where you are), **Home** and **Work** (once set) are offered,
+then the last six stations and the last four places (addresses and spots on the map) you
+planned with, before you type; type to search stations and tram and bus stops (stations
+come first). Choose **Leave after** or
 **Arrive by**, tap the time to pick it on a clock dial (hours, then minutes; its keyboard
 button lets you type it instead), choose Today, Tomorrow or any
 day the timetable covers with **Pick a date**, and press **Plan**. It shows the next three trains, one after another, each with its
@@ -209,7 +227,8 @@ there by that time, latest leaving first.
   share a name with one more than 400 m away show their suburb.
 - **Addresses and the nearest stop**: typing three letters or more in From or To adds
   "Search addresses for ..." (OpenStreetMap's Nominatim, only when tapped), which lists the
-  stops near that address. **Nearest** beside From and To opens the stop nearest the phone.
+  stops near that address (on Ride and Both, the address itself goes in the box). **Here**
+  under From and To plans from where you are (by train, from the stop nearest you).
   Stops offered near a place always include the nearest train station, and the nearest tram
   stop unless it is more than 2 km away.
 
@@ -218,19 +237,19 @@ there by that time, latest leaving first.
   stations first.
 - **Replacement buses** are orange: a BUS banner on the option, an orange bar and
   "Replacement bus" label on the leg, and an orange dashed line on the map.
-- **Pin trip** (in an option's details) puts that trip on the **Current** tab, to follow
+- **Pin trip** (in an option's details) puts that trip on the **Pinned** tab, to follow
   while you're on it: when it leaves or how long until it gets in, one line on what to do
   next (where to board and on which platform, or where to get off and the next stop), the
   same compact timeline with the leg you're riding opened, live delays and alerts when it's
   today, and **Map** for its map. It's kept if the app closes, until half an hour after the
   trip arrives (a trip for a later day stays until then), or until **Unpin**, on the Current
   tab or in the pinned option's details.
-- **Leaving near you** (on the Trip tab before you plan, and on the home screen in One
+- **Leaving near you** (on the Plan tab before you plan, and on the home screen in One
   home screen): the next few services from up to three stops around you, each with its
   distance, then the minutes until it leaves, its line, where it's going, the platform and
   live news ("+3", "On time", "Cancelled"). It uses your position only once you've allowed
   it (**Show what's leaving near me**, or Near me on the map) and updates every 30 seconds.
-- **Line status** (under the pinned trip on the **Current** tab, also called Now, and on the
+- **Line status** (under the pinned trip on the **Pinned** tab, and on the
   home screen in One home screen) lists every train line as Good service, trains running
   5+ min late, alerts or trains cancelled, with the alerts' headlines, worst first; trams,
   buses and ferries show only when there's news on them. It needs live info (your key or
@@ -252,10 +271,12 @@ there by that time, latest leaving first.
   after the last one, or the three before the first. Arriving by a time works the same way
   the other way round.
 - **Leaves in N min** shows on each option when it's for today.
-- **☆ Save trip** keeps From and To on the **Saved** tab, where you set a time and tap
-  **Plan**, or **Way back** for the reverse trip. The last trip you planned is filled in
+- **☆ Save trip** keeps the trip under From and To on the Plan tab, the same way whatever
+  it uses: its two stops (or addresses or spots on the map) and whether it's by train, a
+  ride or both (the row says "Ride" or "Ride and train"). Tap one to plan it that way at the
+  time and day above, ⇄ for the way back, × to take it off. The last trip you planned is filled in
   when the app opens.
-- The phone's **back button** goes back to the Trip tab (and closes the date picker or key
+- The phone's **back button** goes back to the Plan tab (and closes the date picker or key
   box) before it closes the app.
 
 ### Live delays
@@ -282,13 +303,18 @@ live times (a late train is moved, a cancelled one left out) and the map shows l
 
 ### Settings tab
 
-Settings are in six groups, in this order: **City and live info** (City, Live info and API
-keys, Update live info by itself), **Trips** (Plan with, Show change options up to, Time to
-change trains, Walking pace, Step-free trips, Home and work, Home trip and widget go the way back from),
-**Alerts** (Get-off alert on the pinned trip, Alerts for saved trips, Alerts about car parks), **Map** (Street map and place search, lines on the
-map, Walking map), **Look and icon** (Look, App icon) and **Timetable and app updates** (Timetable,
-Update the timetable, App, Look for new app builds). New alert settings go under Alerts,
-and new planning ones under Trips. Each setting is described below.
+Settings are in eight groups, in this order, each setting one compact row (its name over its
+choice; tap it for the list): **City and live info** (City, Live info and API keys, Update
+live info by itself), **Planning** (How you get around, Plan with, Step-free trips, Show
+change options up to, Time to change trains, Walking pace), **Riding** (What you ride,
+E-scooter on trams and buses, Longest ride in one trip, Hills on bike routes, Riding to and
+from stations; only when rides are offered), **Home and work** (Home and work, Home button
+and widget go the way back from), **Alerts** (Get-off alert on the pinned trip, Alerts for
+saved trips, Alerts about car parks), **Map** (Street map and place search, lines on the
+map), **Look and icon** (Look, Dark mode, App icon) and **Timetable, walking map and app
+updates** (Timetable, Update the timetable, Walking map, App, Look for new app builds). New
+alert settings go under Alerts, and new planning ones under Planning. Each setting is
+described below.
 
 - At the top, the city and where its data comes from:
   - **City**: the city to plan in. Each keeps its own timetable, trips and API key.
@@ -300,13 +326,13 @@ and new planning ones under Trips. Each setting is described below.
   - **Update live info by itself**: every two minutes for an hour after planning, or only
     when you plan or tap Refresh.
 - **Look**: how the app looks and where its tabs go.
-  - **Network Navy** (the default): a navy band with the tab's name, Plan, Now, Map, Saved
+  - **Network Navy** (the default): a navy band with the tab's name, Explore, Plan, Pinned
     and Settings along the bottom with icons, and each trip as a white card: when it leaves
     and how soon, when it gets in, its lines as labels in their own colours, then whether
     it's on time, the platform and where you change.
   - **Departure Board**: black and amber in capitals, like a station's board, with the
     next train big at the top and each trip's lines as a coloured bar too.
-  - **Map First**: the map fills the top of the screen with Plan, Now, Saved, Map and
+  - **Map First**: the map fills the top of the screen with Plan, Pinned, Explore and
     Settings under it in teal; drag the handle above them to make the map taller or
     shorter, and Map ↑ fills the screen with it.
   - **Aurora**: dark teal to purple, the next train in a ring that counts down the minutes,
@@ -314,7 +340,7 @@ and new planning ones under Trips. Each setting is described below.
   - **Tabs at the bottom**: as Network Navy, in Android's own colours.
   - **One home screen**: the pinned trip, Where to?, the saved trips and the next trains on
     one page, with Back to it from everything else, in Android's own colours.
-  - **Old look (tabs on top)**: the five tabs across the top and the options as a table,
+  - **Old look (tabs on top)**: the four tabs across the top and the options as a table,
     as the app first was.
   - **Purple Train**: from the purple app icon. A lavender page with white cards, a violet
     band at the top, the next train in a ring that counts down the minutes, and the tabs
@@ -325,12 +351,12 @@ and new planning ones under Trips. Each setting is described below.
     like those cities' own transport apps (AT Mobile, Opal Travel and Translink), so people
     used to them find their way at once. None of those apps' names, logos or artwork are
     used.
-    - Auckland style opens on the map, as AT Mobile does, with Journey, Go, Saved, Map and
-      Menu under it, in deep navy and ocean blue with white cards.
-    - Sydney style has Trip planner, My trip, Map, Favourites and More along the bottom
+    - Auckland style opens on the map, as AT Mobile does, with Journey, Go, Map and Menu
+      under it, in deep navy and ocean blue with white cards.
+    - Sydney style has Map, Trip planner, My trip and More along the bottom
       under a navy band, on light grey, and counts down the minutes on every trip, not
       only the first.
-    - Queensland style has Explore, Map, My trips, Live and More along the bottom, in
+    - Queensland style has Explore (its planner), Map, Live and More along the bottom, in
       charcoal and orange. Live times show the minutes
       against the timetable beside each time, as Translink prints them: "+0" on time,
       "+3" late or "-1" early in red.
@@ -346,7 +372,7 @@ and new planning ones under Trips. Each setting is described below.
   app closes while the phone swaps the icon; open it again from the new one.
 - **Home and work**: the two stations or stops you travel between most, picked from the
   list as you type, then **Save**. The widget and the home screen then show home to work,
-  the Trip tab gets a **Home trip** button (home to work, or the way back; tap again for
+  the Plan tab gets a **Home trip** button (home to work, or the way back; tap again for
   the other way), and the app opens on that trip. **Clear** takes them off.
 - **Timetable**: what's saved and until when, **Update now**, **Import zip**, **Update the
   timetable** (weekly by itself, or only when you tap) and **Plan with**.
@@ -354,7 +380,7 @@ and new planning ones under Trips. Each setting is described below.
   **Download** (then **Install**) when a newer build is out. **Look for new app builds**: daily when the app
   opens, or only when you tap Check now.
 - **Home trip and widget go the way back from**: never, or from 11:00 to 15:00. From that
-  hour home and work, the widget's trip, and the Trip tab when it opens on it, go the other
+  hour home and work, the widget's trip, and the Plan tab when it opens on it, go the other
   way (home to work in the morning, work to home after). The widget's flip button still turns it
   round until the next switch.
 - **Alerts about car parks**: show them, or hide alerts about car parks, car spaces or
@@ -363,7 +389,7 @@ and new planning ones under Trips. Each setting is described below.
 - **Time to change trains**: the timetable's minimum, or 2 or 5 minutes more.
 - **Walking pace**: normal, or walks taking 125% or 150% of the usual time.
 - **Step-free trips**: Any way, or Step-free (the same as the Step-free chip above Plan on
-  the Trip tab). See [Walking and step-free](#walking-and-step-free).
+  the Plan tab). See [Walking and step-free](#walking-and-step-free).
 - **Home-screen widget, Trip it shows**.
 
 ### Walking and step-free
@@ -377,8 +403,8 @@ and new planning ones under Trips. Each setting is described below.
   60 s to find the way plus the street distance at 1.2 m/s, and no walk at all where the
   street way is over 1 km (a river or a freeway between). Walks on the map follow the
   streets, a tapped stop's card says how far it is to walk there from the place you searched
-  for or from you (and the map draws that walk), and **Nearest** lists stops by walking
-  distance. Without the walking map, walks are the straight-line guesses as before. Map data
+  for or from you (and the map draws that walk), and stops near you or a place are listed by
+  walking distance. Without the walking map, walks are the straight-line guesses as before. Map data
   © OpenStreetMap contributors, ODbL.
 - **Step-free**: the chip above Plan (or Settings > Trips > Step-free trips). Plans leave
   out trips the timetable marks as not wheelchair accessible, don't get on or off at
@@ -392,11 +418,12 @@ and new planning ones under Trips. Each setting is described below.
 
 ### Bike and scooter routes
 
-- **The Ride tab** plans by bike, e-bike or e-scooter, offline on the city's street map
-  (which since December 2026 carries a bike layer; download it again in Settings > Map if
-  the app says it has none). Plan stays public transport only. **Settings > Trips >
-  Sections** (also asked on first open) shows Plan and Ride, public transport only, or
-  bikes only. From and To on Ride can be a stop, an address (Search addresses under the
+- **Ride and Both on the Plan tab** plan by bike, e-bike or e-scooter, offline on the city's
+  street map (which since December 2026 carries a bike layer; download it again in Settings
+  > Timetable, walking map and app updates if the app says it has none): Ride lists riding
+  all the way, Both adds the trips below with a train where it helps. Train stays public
+  transport only. **Settings > Planning > How you get around** (also asked on first open)
+  offers Train, Ride and Both, public transport only (Train), or bikes only (Ride and Both). From and To on Ride can be a stop, an address (Search addresses under the
   box puts the address itself in it), **Where I am**, or any spot tapped on the map, whose
   card offers From here, To here and **Navigate here** (from where you are, planned and
   with voice directions started at once). Planning trains, a spot or an address lists the
@@ -419,9 +446,9 @@ and new planning ones under Trips. Each setting is described below.
   bus, ferry) from it is listed too. No option rides away from the start to catch a train
   back past it. Any of them pins like a trip by public transport, a ride on its own too: the
   Pinned view and the widgets show the ride with the train between. A ride over the longest
-  ride setting isn't listed. With Sections set to bikes only, nothing after a ride is a bus.
-- **Navigate** (on the Map tab, under a bike or scooter option, and Navigate here on a map
-  spot, planned on its own so the trip on Plan or Ride stays) opens the **riding screen**: the map follows you, turned the way you're going
+  ride setting isn't listed. With bikes only, nothing after a ride is a bus.
+- **Navigate** (on the map under a bike or scooter option, on the Pinned tab for a pinned
+  ride, and Navigate here on a map spot, planned on its own so the trip on Plan or Ride stays) opens the **riding screen**: the map follows you, turned the way you're going
   (Overview shows the whole route), the next thing to do in big writing with its arrow and
   distance, the street you're on, arrival time, distance left, speed, range left with a
   motor and a longest-ride setting, the train part of a ride and train trip, and "Off the
@@ -440,7 +467,7 @@ and new planning ones under Trips. Each setting is described below.
   on near the station you get off at. Street and path names come with the street map (a
   `names.bin` beside `bikes.bin`); paths without a name of their own take their signed
   route's ("Capital City Trail").
-- **Settings > Trips**: **What you ride** (Bike, E-bike, E-scooter), **Longest ride in one
+- **Settings > Riding**: **What you ride** (Bike, E-bike, E-scooter), **Longest ride in one
   trip** (no limit, or 5 to 40 km: with a motor each metre climbed counts as about 18 m of
   range; routes over it are listed saying so, and bike and train trips keep the riding in
   both ends within it), **E-scooter on trams and buses** (Melbourne with an e-scooter only;
@@ -494,7 +521,7 @@ follow the real track; trams and buses are drawn stop to stop.
   stop and the stops just around it (the other side of the road, and a station's tram stop
   and bus bays within 200 m), and the map draws those routes brighter, with all their stops,
   whatever the zoom or the side buttons. Tap a second stop on one of them and the card
-  becomes "A to B" with **Plan this trip** (plans it on the Trip tab, at the time and day
+  becomes "A to B" with **Plan this trip** (plans it on the Plan tab, at the time and day
   already there) and **Swap**.
 - **Route lines:** train, tram and bus routes show as thin, light lines along their tracks
   and roads, in the colour of their stops (blue, green, red), and routes that share a track or
@@ -507,11 +534,16 @@ follow the real track; trams and buses are drawn stop to stop.
   brighter on a white edge, at any zoom, and fades the rest. The lines
   come from each part's `shapes.txt` and are kept with the timetable, so a timetable saved
   by an older build needs **Update now** once to get them.
+- **Bikes:** with the street map's bike layer downloaded, a **Bikes** button joins Trains,
+  Trams, Buses and Ferries at the map's left. It draws the bike paths (separated tracks and
+  shared paths, from OpenStreetMap) as green lines under the train, tram and bus lines, once
+  zoomed in as far as bus lines show (further out there are too many to draw quickly). Off
+  until tapped; the choice is kept (`map_bikes` in settings.txt).
 - **Pick a stop:** the **Map** button beside From and To opens the map at the stop already in
   the box, or at where you are, ready to tap one.
 - **You:** with location allowed, a blue map pin (its tip on your spot) shows where you are, with a pale circle for how
-  far off it may be, and follows you while the Map tab is open (it stops when you leave the
-  tab). The Map tab asks for location with a short card the first time; if it was turned off,
+  far off it may be, and follows you while the Explore tab (the map) is open (it stops when you leave the
+  tab). The Explore tab (the map) asks for location with a short card the first time; if it was turned off,
   the card's **Open settings** goes to the app's page in Android's settings. The location
   stays on the phone.
 - **Near me:** centres the map on you.
@@ -576,7 +608,7 @@ where you change after that. From half an hour before it leaves until it arrives
 about every minute (Android may hold these back a little to save battery). Once the trip is
 over, or you unpin it, the widgets go back to the saved trip. Next departure shows only when
 the trip leaves or gets in and the next step.
-Tapping a widget while a trip is pinned opens the app on the **Current** tab, whichever
+Tapping a widget while a trip is pinned opens the app on the **Pinned** tab, whichever
 tab you had open last.
 
 ### Alerts on the pinned trip
@@ -592,9 +624,9 @@ when the news clears, the trip ends or you unpin it. Tap it to open the trip.
 
 When a train still ahead of you is cancelled, or delays mean you'd miss a change, the trip
 no longer works. The notification says the trip needs a new plan, the widget gets a thick red
-border and a warning, and the Current tab shows a red **This trip needs a new plan** card
+border and a warning, and the Pinned tab shows a red **This trip needs a new plan** card
 with the best new way, found by itself from where the trip broke (the station of that
-train, from when you'll be there). **Choose a new way** plans it on the Trip tab from there,
+train, from when you'll be there). **Choose a new way** plans it on the Plan tab from there,
 with every way to change and the Soonest, Fastest, Fewer changes and Less walking choices,
 as for any trip; **Pin the suggested way** pins the one on the card in one tap. The card
 and the notification also give that next one on the same way, in the same short line.
