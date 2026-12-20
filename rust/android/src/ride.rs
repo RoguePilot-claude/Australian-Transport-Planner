@@ -60,6 +60,9 @@ pub struct Screen {
     pub waiting: bool,
     pub train: String,
     pub motor: bool,
+    /// Which ride of the trip this is (0 first), of how many.
+    pub part: usize,
+    pub parts: usize,
 }
 
 /// Spoken directions muted from the riding screen (the screen still shows them).
@@ -90,6 +93,8 @@ pub fn screen() -> Screen {
         waiting: r.nav.is_none() && !r.done,
         train: r.train.clone(),
         motor: part.route.rider.vehicle.motor(),
+        part: r.current.min(r.parts.len() - 1),
+        parts: r.parts.len(),
     }
 }
 

@@ -346,22 +346,33 @@ fn with_train(
             _ => None,
         })
         .collect();
-    let off = tt.station(j.legs.last().unwrap().to()).name.clone();
-    let train_part = Some((first_name.clone(), off, j.departure(), j.arrival()));
+    let train_part = Some(crate::session::train_part(tt, j, first_name.clone()));
+    // When it sets off: the ride's start, or with no ride to the station (starting at it),
+    // when the train leaves, as the time shown with the option and its countdown both say.
+    let leaves = legs.first().map_or(start0, |l| l.start);
+    // The city's rules for taking it on board go with the ride, not in the replacement bus
+    // warning (which showed on every bike on board trip).
+    if !note.is_empty() {
+        if let Some(l) = legs.iter_mut().find(|l| l.kind == "bike") {
+            if !l.note.is_empty() {
+                l.note.push_str(". ");
+            }
+            l.note.push_str(note);
+        }
+    }
     OptionView {
         trip_ids,
         train_part,
         label,
         arrive: clock(end),
-        minutes: mins(end - start0).to_string(),
+        minutes: mins(end - leaves).to_string(),
         changes: j.changes().to_string(),
         wait: (j.wait_seconds() / 60).to_string(),
         walk: (j.walk_seconds() / 60 + walk_mins).to_string(),
         has_journey: true,
-        depart_at: start0,
+        depart_at: leaves,
         arrive_at: end,
         platform: legs.iter().find(|l| l.kind != "walk" && l.kind != "bike").map(|l| l.platform.clone()).unwrap_or_default(),
-        bus_note: note.to_string(),
         rides,
         legs,
         map: Some(map),
@@ -409,6 +420,8 @@ fn park_and_ride(inp: &Input, bm: &BikeMap, pa: LatLon) -> Vec<OptionView> {
             .into_iter()
             .zip(&ends)
             .filter_map(|(j, e)| j.map(|j| (j.arrival() + walk_s(&e.1), j, e)))
+            // Not parking at one station to walk to another: ride to that one instead.
+            .filter(|x| starts_on_board(&x.1))
             .min_by_key(|x| x.0);
         let Some((done, j, (_, walk))) = best else { continue };
         if backtracks(tt, &j, pa) || route.metres < MIN_PARK_RIDE_M || on_replacement_bus(tt, &j) {
@@ -458,6 +471,11 @@ fn train_ends(inp: &Input) -> Vec<(u32, Option<crate::streets::Walk>)> {
     }
 }
 
+/// Whether journey `j` gets on straight away, with no walk to another stop first.
+fn starts_on_board(j: &Journey) -> bool {
+    j.legs.first().is_some_and(|l| l.is_ride())
+}
+
 /// Whether journey `j` takes a replacement bus (no place for a bike, and a slow way to go).
 fn on_replacement_bus(tt: &Timetable, j: &Journey) -> bool {
     j.rides().any(|l| match *l {
@@ -499,7 +517,12 @@ fn transit_only(inp: &Input) -> Option<OptionView> {
     let targets: Vec<(u32, Seconds)> = ends.iter().map(|e| (e.0, Seconds::MAX)).collect();
     let journeys = Router::new(tt).earliest_arrivals_by(s, &targets, inp.time, None, None, Ends::ANY);
     let walk_s = |w: &Option<crate::streets::Walk>| w.as_ref().map_or(0, |w| w.minutes() * 60);
-    let (_, j, (_, walk)) = journeys.into_iter().zip(&ends).filter_map(|(j, e)| j.map(|j| (j.arrival() + walk_s(&e.1), j, e))).min_by_key(|x| x.0)?;
+    // A walk alone (Town Hall to Flinders Street through the tunnel) is no train from here.
+    let (_, j, (_, walk)) = journeys
+        .into_iter()
+        .zip(&ends)
+        .filter_map(|(j, e)| j.filter(|j| j.rides().next().is_some()).map(|j| (j.arrival() + walk_s(&e.1), j, e)))
+        .min_by_key(|x| x.0)?;
     let mode = j.rides().next().map(|l| match *l {
         crate::timetable::Leg::Ride { trip, .. } => tt.line_mode(tt.trips[trip as usize].line),
         _ => crate::gtfs::Mode::Train,
@@ -536,7 +559,7 @@ fn transit_only(inp: &Input) -> Option<OptionView> {
         legs,
         map: Some(map),
         trip_ids,
-        train_part: Some((inp.from.name.clone(), tt.station(j.legs.last().unwrap().to()).name.clone(), j.departure(), j.arrival())),
+        train_part: Some(crate::session::train_part(tt, &j, inp.from.name.clone())),
         ..Default::default()
     };
     if let Some(w) = walk {
@@ -628,7 +651,9 @@ fn on_board(inp: &Input, bm: &BikeMap, pa: LatLon, pb: LatLon) -> Vec<OptionView
         for (j, (t, _)) in journeys.into_iter().zip(&targets) {
             let Some(j) = j else { continue };
             let Some((_, route_out)) = outs.iter().find(|o| o.0 == *t) else { continue };
-            if backtracks(&btt, &j, pa) {
+            // Riding to one station to walk the bike to another (riding past Flinders Street
+            // to Town Hall and walking back), or walking it off at the end: ride there instead.
+            if backtracks(&btt, &j, pa) || !starts_on_board(&j) || !j.legs.last().is_some_and(|l| l.is_ride()) {
                 continue;
             }
             if route_in.range_m() + route_out.range_m() > limit {
@@ -701,6 +726,24 @@ mod tests {
         assert!(board.arrive_at < only.arrive_at, "the train is quicker than riding 10 km");
         assert!(board.fastest);
         assert!(board.map.as_ref().unwrap().legs.len() >= 3);
+        // The city's rules for bikes on board go with the ride, not as a replacement bus.
+        assert_eq!(board.bus_note, "");
+        assert!(board.legs[0].note.contains("Bikes go on trains"), "{}", board.legs[0].note);
+        // Pinned, its train is found again by what Plan calls it, from S to T.
+        let part = board.train_part.as_ref().unwrap();
+        assert_eq!((part.on_id.as_str(), part.off_id.as_str(), part.label.as_str()), ("S", "T", crate::planner::DIRECT));
+    }
+
+    #[test]
+    fn a_walk_between_stations_is_no_train() {
+        let (tt, s) = world();
+        // From T to B there's only the walk: no "Train from T" that walks, and no riding to a
+        // station to walk the bike from there.
+        let inp = Input { tt: &tt, shapes: None, streets: &s, from: End::station(&tt, 2).unwrap(), to: End::station(&tt, 3).unwrap(), time: 8 * 3600, arrive_by: false, date: Date::from_ymd(2026, 12, 21), city: City::Melbourne, settings: Settings::default() };
+        let views = plan(&inp).unwrap();
+        for v in &views {
+            assert!(v.legs.iter().any(|l| l.kind == "bike" || l.kind == "ride"), "{}: {:?}", v.label, v.legs.iter().map(|l| l.kind).collect::<Vec<_>>());
+        }
     }
 
     #[test]
@@ -718,7 +761,7 @@ mod tests {
         let labels: Vec<&str> = views.iter().map(|v| v.label.as_str()).collect();
         let train = views.iter().find(|v| v.label == "Train from S").unwrap_or_else(|| panic!("{labels:?}"));
         assert!(train.legs.iter().all(|l| l.kind != "bike"));
-        assert_eq!(train.train_part.as_ref().map(|t| t.0.as_str()), Some("S"));
+        assert_eq!(train.train_part.as_ref().map(|t| t.on.as_str()), Some("S"));
         // No ride of a few metres shown as a leg (getting on at S, where the trip starts).
         for v in &views {
             for l in v.legs.iter().filter(|l| l.kind == "bike") {

@@ -43,6 +43,15 @@ impl Interchange {
     }
 }
 
+/// What the comparison would call journey `j`: "Direct, no change", or each change it makes.
+pub fn journey_label(j: &Journey, tt: &Timetable) -> String {
+    if j.changes() == 0 {
+        return DIRECT.into();
+    }
+    let ics: Vec<Interchange> = j.interchanges().into_iter().map(|(a, b)| Interchange::walk(a, b)).collect();
+    label_all(&ics, tt)
+}
+
 pub fn label_all(ics: &[Interchange], tt: &Timetable) -> String {
     ics.iter()
         .enumerate()

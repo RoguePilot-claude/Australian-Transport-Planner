@@ -117,7 +117,7 @@ pub struct OptionView {
     pub trip_ids: Vec<String>,
     /// A ride and train trip's train part, as a trip of its own to pin: the station got on
     /// at, the one got off at, and when the train leaves and gets in.
-    pub train_part: Option<(String, String, Seconds, Seconds)>,
+    pub train_part: Option<TrainPart>,
     /// From [Session::plan_trains]: which of the trains this option leaves on (0 for the
     /// first), whether it's that train's quickest way (shown first, the rest nested under
     /// it), and on that quickest way, how many other ways there are on the same train.
@@ -129,6 +129,33 @@ pub struct OptionView {
     /// For a bike or scooter option: each ride, with what's said on arriving, for spoken
     /// directions ([crate::guidance]).
     pub rides: Vec<(crate::bikes::BikeRoute, String)>,
+}
+
+/// The part of a ride and train trip found in the timetable again once pinned: where it gets
+/// on and off (names and the feed's ids), when, and what Plan would call it.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct TrainPart {
+    pub on: String,
+    pub off: String,
+    pub on_id: String,
+    pub off_id: String,
+    pub leaves: Seconds,
+    pub gets_in: Seconds,
+    pub label: String,
+}
+
+/// The [TrainPart] of journey `j` on `tt`, getting on with the name `on`.
+pub fn train_part(tt: &Timetable, j: &Journey, on: String) -> TrainPart {
+    let (a, b) = (j.legs[0].from(), j.legs.last().map_or(0, |l| l.to()));
+    TrainPart {
+        on,
+        off: tt.station(b).name.clone(),
+        on_id: tt.station(a).gtfs_id.clone(),
+        off_id: tt.station(b).gtfs_id.clone(),
+        leaves: j.departure(),
+        gets_in: j.arrival(),
+        label: crate::planner::journey_label(j, tt),
+    }
 }
 
 /// What the map says about a live train that was tapped.
@@ -802,12 +829,19 @@ impl Session {
     /// before, such as the one pinned), with live news laid over it when `feed` is given, and
     /// which live trains go on its map. Leaves the last plan alone.
     pub fn trip_and_trains(&mut self, date: Date, from: &str, to: &str, depart_at: Seconds, label: &str, feed: Option<&LiveFeed>) -> Option<(OptionView, Option<TrainPick>)> {
+        self.trip_and_trains_on(date, from, to, depart_at, label, &[], feed)
+    }
+
+    /// [Session::trip_and_trains], or the option on the trains `trips` whatever it's called.
+    #[allow(clippy::too_many_arguments)]
+    fn trip_and_trains_on(&mut self, date: Date, from: &str, to: &str, depart_at: Seconds, label: &str, trips: &[String], feed: Option<&LiveFeed>) -> Option<(OptionView, Option<TrainPick>)> {
         // Every option, however slow, so the one wanted isn't cut.
         let (views, journeys, times_live) = self.build(date, from, to, depart_at, false, 24 * 60, false).ok()?;
         let i = views
             .iter()
             .position(|v| v.has_journey && v.label == label)
-            .or_else(|| views.iter().position(|v| v.has_journey && names_change(&v.label, label)))?;
+            .or_else(|| views.iter().position(|v| v.has_journey && names_change(&v.label, label)))
+            .or_else(|| views.iter().position(|v| v.has_journey && !trips.is_empty() && v.trip_ids == trips))?;
         let mut v = views.into_iter().nth(i)?;
         let car_parks = self.settings.car_park_alerts;
         let (tt, _) = self.plan_tt(date)?;
@@ -841,8 +875,9 @@ impl Session {
         if trip.ride_only {
             return Some((ride_view(trip, Vec::new()), None));
         }
-        let (v, pick) = self.find_pinned_with_trains(trip.date, &trip.from, &trip.to, trip.depart_at, &trip.label, &trip.trips, feed)?;
+        let (mut v, pick) = self.find_pinned_with_trains(trip.date, &trip.from, &trip.to, trip.depart_at, &trip.label, &trip.trips, feed)?;
         if trip.rides.is_empty() {
+            v.label = trip.shown_label().to_string();
             return Some((v, pick));
         }
         Some((ride_view(trip, vec![v]), pick))
@@ -867,13 +902,13 @@ impl Session {
         let first_train = |t: &Found| !trips.is_empty() && t.as_ref().is_some_and(|t| t.0.trip_ids.first() == trips.first());
         let fits = |t: &Found| if trips.is_empty() { near(t) } else { all_trains(t) };
         self.set_live(date, None);
-        let timetabled = self.trip_and_trains(date, from, to, depart_at, label, feed);
+        let timetabled = self.trip_and_trains_on(date, from, to, depart_at, label, trips, feed);
         if fits(&timetabled) {
             return timetabled;
         }
         if let Some(f) = feed {
             self.set_live(date, Some(f));
-            let live = self.trip_and_trains(date, from, to, depart_at, label, feed);
+            let live = self.trip_and_trains_on(date, from, to, depart_at, label, trips, feed);
             self.set_live(date, None);
             if fits(&live) {
                 return live;
@@ -885,7 +920,7 @@ impl Session {
             let mut same_first = None;
             let mut start = depart_at - 30 * 60;
             for _ in 0..16 {
-                let t = self.trip_and_trains(date, from, to, start, label, feed);
+                let t = self.trip_and_trains_on(date, from, to, start, label, trips, feed);
                 let Some(dep) = t.as_ref().map(|t| t.0.depart_at).filter(|d| *d <= depart_at + 30 * 60) else { break };
                 if all_trains(&t) {
                     return t;
@@ -909,7 +944,7 @@ impl Session {
         let mut found = None;
         let mut start = depart_at - 20 * 60;
         for _ in 0..12 {
-            match self.trip_and_trains(date, from, to, start, label, feed) {
+            match self.trip_and_trains_on(date, from, to, start, label, trips, feed) {
                 Some(t) if t.0.depart_at <= depart_at + SAME => {
                     start = t.0.depart_at.max(start) + 60;
                     found = Some(t);
@@ -1256,7 +1291,7 @@ fn ride_view(trip: &crate::current::CurrentTrip, trains: Vec<OptionView>) -> Opt
     legs.append(&mut v.legs);
     legs.extend(after);
     v.legs = legs;
-    v.label = trip.label.clone();
+    v.label = trip.shown_label().to_string();
     v.has_journey = true;
     v.depart_at = v.legs.first().map_or(trip.depart_at, |l| l.start);
     v.arrive_at = v.legs.last().map_or(trip.arrive_at, |l| l.end);
@@ -1411,8 +1446,17 @@ pub fn next_step(v: &OptionView, now: Seconds) -> String {
         }
         if l.kind == "walk" {
             return match v.legs.get(i + 1) {
+                Some(n) if n.kind == "bike" => format!("{}, then ride to {} at {}", l.what, n.to, clock(n.start)),
                 Some(n) => format!("{}, then board at {} for {}{}", l.what, clock(n.start), n.what, platform(&n.platform)),
                 None => l.what.clone(),
+            };
+        }
+        // A bike or scooter leg of a ride: riding, not boarding and getting off.
+        if l.kind == "bike" {
+            return if now < l.start {
+                format!("Set off in {}: ride to {}", minutes_text(l.start - now), l.to)
+            } else {
+                format!("Riding to {}, there in {}", l.to, minutes_text(l.end - now))
             };
         }
         if now < l.start {
@@ -1434,6 +1478,9 @@ pub fn first_board(v: &OptionView) -> String {
         .iter()
         .find(|l| l.kind != "walk")
         .map(|l| {
+            if l.kind == "bike" {
+                return format!("Set off at {}: ride to {}", clock(l.start), l.to);
+            }
             let platform = if l.platform.is_empty() { String::new() } else { format!(", platform {}", l.platform) };
             format!("Board at {}{} at {}: {}", l.from, platform, clock(l.start), l.what)
         })
@@ -1448,6 +1495,15 @@ pub fn riding_leg(v: &OptionView, now: Seconds) -> Option<usize> {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+
+    #[test]
+    fn a_ride_says_ride_not_board_and_get_off() {
+        let bike = LegView { kind: "bike", from: "Home".into(), to: "Richmond".into(), start: 100, end: 700, ..Default::default() };
+        let v = OptionView { legs: vec![bike], has_journey: true, ..Default::default() };
+        assert_eq!(next_step(&v, 40), "Set off in 1 min: ride to Richmond");
+        assert_eq!(next_step(&v, 200), "Riding to Richmond, there in 9 min");
+        assert!(first_board(&v).starts_with("Set off at "));
+    }
     use crate::gtfs::*;
 
     /// A tiny feed with a Metro Tunnel style in-seat transfer at Town Hall.

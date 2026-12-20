@@ -3807,6 +3807,11 @@ export component AppWindow inherits Window {
                     wrap: word-wrap;
                     color: Look.ink.with-alpha(0.8);
                 }
+                // A pinned trip that can't be shown (not found in the timetable): still unpinnable.
+                if !root.has-pin && root.pin-note != "": HorizontalLayout {
+                    alignment: start;
+                    Btn { text: "Unpin"; clicked => { root.unpin(); } }
+                }
                 if root.has-pin && root.pin-broken != "": BrokenTrip {
                     what: root.pin-broken;
                     fix: root.pin-fix;

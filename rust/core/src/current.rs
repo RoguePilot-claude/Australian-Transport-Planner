@@ -28,6 +28,9 @@ pub struct CurrentTrip {
     pub rides: Vec<PinnedRide>,
     /// A ride with no train: nothing to find in the timetable, the legs are the trip.
     pub ride_only: bool,
+    /// A trip pinned from Ride: the option's name there ("Bike on board from Richmond"),
+    /// while `label` is what Plan calls its trains, to find them again by. Empty otherwise.
+    pub ride_label: String,
 }
 
 /// One bike or scooter leg of a pinned ride.
@@ -101,6 +104,9 @@ impl CurrentTrip {
         if self.ride_only {
             s += "ride_only=1\n";
         }
+        if !self.ride_label.is_empty() {
+            s += &format!("ride_label={}\n", one_line(&self.ride_label));
+        }
         s
     }
 
@@ -117,6 +123,7 @@ impl CurrentTrip {
             trips: get("trips").map(|t| t.split('|').filter(|t| !t.is_empty()).map(str::to_string).collect()).unwrap_or_default(),
             rides: text.lines().filter_map(|l| l.strip_prefix("ride=")).filter_map(PinnedRide::decode).collect(),
             ride_only: get("ride_only") == Some("1"),
+            ride_label: get("ride_label").unwrap_or_default().to_string(),
         };
         (!trip.from.is_empty() && !trip.to.is_empty()).then_some(trip)
     }
@@ -136,7 +143,24 @@ impl CurrentTrip {
 
     /// "07:58 Westall to Upfield, arrive 08:59" for the Trip tab.
     pub fn summary(&self) -> String {
-        format!("{} {} to {}, arrive {}", clock(self.depart_at), self.from, self.to, clock(self.arrive_at))
+        let (from, to) = self.ends();
+        format!("{} {} to {}, arrive {}", clock(self.depart_at), from, to, clock(self.arrive_at))
+    }
+
+    /// Where the whole trip starts and ends: a ride's own ends around its trains.
+    pub fn ends(&self) -> (&str, &str) {
+        let from = self.rides.iter().find(|r| !r.after).map_or(self.from.as_str(), |r| r.from.as_str());
+        let to = self.rides.iter().rev().find(|r| r.after).map_or(self.to.as_str(), |r| r.to.as_str());
+        (from, to)
+    }
+
+    /// The trip's name as its plan showed it.
+    pub fn shown_label(&self) -> &str {
+        if self.ride_label.is_empty() {
+            &self.label
+        } else {
+            &self.ride_label
+        }
     }
 }
 
@@ -160,6 +184,7 @@ mod tests {
             trips: vec!["1.T2.2-PKM-vpt-1.1.R".into(), "2.T2.2-UFD-vpt-1.4.R".into()],
             rides: Vec::new(),
             ride_only: false,
+            ride_label: String::new(),
         }
     }
 
@@ -172,6 +197,15 @@ mod tests {
         assert_eq!(back.rides.len(), 1);
         assert_eq!(back.rides[0].what, "Ride 5 min / 1.2 km");
         assert!(back.ride_only);
+        // A ride and train trip: its trains go by Plan's name, it shows by Ride's, from the
+        // ride's own start to the ride's own end.
+        t.ride_only = false;
+        t.ride_label = "Bike on board from Westall".into();
+        t.rides.push(PinnedRide { after: true, start: 900, end: 1200, from: "Upfield".into(), to: "3 Park Rd".into(), line: "Scooter".into(), title: String::new(), what: String::new(), detail: String::new() });
+        let back = CurrentTrip::decode(&t.encode()).unwrap();
+        assert_eq!(back.shown_label(), "Bike on board from Westall");
+        assert_eq!(back.ends(), ("12 Smith St", "3 Park Rd"));
+        assert!(back.summary().contains("12 Smith St to 3 Park Rd"));
     }
 
     #[test]

@@ -404,6 +404,13 @@ struct App {
     navigate_pending: bool,
     /// The route being ridden with directions, shown on the map while they're on.
     ride_map: Option<JourneyMap>,
+    /// For a ride with a train: when each ride of it was planned to end, and when the whole
+    /// trip gets in, for the riding screen's arrival time.
+    ride_times: Option<(Vec<i32>, i32)>,
+    /// The plan of the other kind, put aside when Plan or Ride opens over it and back on
+    /// screen when its own tab opens again (Plan and Ride share one list).
+    /// One for trains (0) and one for a ride (1).
+    stash: [Option<PlanStash>; 2],
     /// Ride's Where I am was tapped by From (1) or To (2) before the phone knew where it was.
     here_pending: Option<i32>,
     /// Where the phone was when last asked, and whether it's being asked now (and the map
@@ -448,6 +455,18 @@ struct App {
 }
 
 type Shared = Arc<Mutex<App>>;
+
+/// A plan put aside by [App::stash]: a ride (`ride`) or trains, with what showed with it.
+struct PlanStash {
+    ride: bool,
+    maps: Vec<MapEntry>,
+    views: Vec<OptionView>,
+    selected: usize,
+    plan_date: Option<Day>,
+    last_request: Option<(String, String, i32, Day)>,
+    boxes: (SharedString, SharedString),
+    note: SharedString,
+}
 
 /// What the Map tab shows for one option: its title, a line under it, and the drawing.
 #[derive(Clone)]
@@ -610,6 +629,8 @@ pub fn run(base_dir: PathBuf, external_dir: Option<PathBuf>) -> Result<(), slint
         plan_ride: false,
         navigate_pending: false,
         ride_map: None,
+        ride_times: None,
+        stash: [None, None],
         here_pending: None,
         me: None,
         me_acc: 0.0,
@@ -1592,7 +1613,13 @@ fn wire_settings_choices(ui: &AppWindow, app: &Shared) {
         if which == 37 {
             // Public transport only: a ride planned before leaves the map and its Navigate.
             let stale = {
-                let g = a.lock().unwrap();
+                let mut g = a.lock().unwrap();
+                if !s.sections.ride() {
+                    g.stash[1] = None;
+                }
+                if !s.sections.plan() {
+                    g.stash[0] = None;
+                }
                 !s.sections.ride() && g.plan_ride && !g.views.is_empty()
             };
             if stale {
@@ -2143,15 +2170,10 @@ fn wire_location(ui: &AppWindow, app: &Shared) {
         location_tick(&ui, &a);
         // Lists under the From and To boxes close when another page opens.
         hide_box_matches(&ui);
-        // Plan shows trains and Ride shows rides: a plan of the other kind goes.
+        // Plan shows trains and Ride shows rides: a plan of the other kind is put aside, and
+        // this tab's own comes back.
         if tab == 0 || tab == 6 {
-            let other = {
-                let g = a.lock().unwrap();
-                !g.views.is_empty() && g.plan_ride != rides(&g.session.settings(), tab)
-            };
-            if other {
-                clear_plan(&ui, &a);
-            }
+            swap_plans(&ui, &a, tab);
         }
         // The Now tab and the home screen list how each line is running: fresh live info
         // for it when what's kept is more than two minutes old.
@@ -2800,6 +2822,63 @@ fn step_to(ui: &AppWindow, app: &Shared, found: Option<i32>, arrive_by: bool, ea
 
 /// Back from the trains planned: takes the options away, leaving From, To and the time as
 /// they are, and shows what's leaving near you again.
+/// Plan (`tab` 0) or Ride (6) opened: a plan of the other kind on screen is put aside, and
+/// one of this tab's kind put aside earlier comes back, with the From and To it was for.
+fn swap_plans(ui: &AppWindow, app: &Shared, tab: i32) {
+    let want = {
+        let g = app.lock().unwrap();
+        rides(&g.session.settings(), tab)
+    };
+    let put_aside = {
+        let mut g = app.lock().unwrap();
+        if !g.views.is_empty() && g.plan_ride != want {
+            let ride = g.plan_ride;
+            g.stash[ride as usize] = Some(PlanStash {
+                ride,
+                maps: std::mem::take(&mut g.maps),
+                views: std::mem::take(&mut g.views),
+                selected: g.selected,
+                plan_date: g.plan_date,
+                last_request: g.last_request.clone(),
+                boxes: (ui.get_from_text(), ui.get_to_text()),
+                note: ui.get_result_note(),
+            });
+            true
+        } else {
+            false
+        }
+    };
+    if put_aside {
+        clear_plan(ui, app);
+    }
+    let back = {
+        let mut g = app.lock().unwrap();
+        match g.stash[want as usize].take() {
+            Some(st) if g.views.is_empty() => {
+                g.maps = st.maps;
+                g.views = st.views;
+                g.selected = st.selected.min(g.views.len().saturating_sub(1));
+                g.plan_date = st.plan_date;
+                g.last_request = st.last_request;
+                g.plan_ride = st.ride;
+                Some((g.selected, st.boxes, st.note))
+            }
+            other => {
+                g.stash[want as usize] = other;
+                None
+            }
+        }
+    };
+    if let Some((selected, (from, to), note)) = back {
+        set_box_text(ui, 1, from);
+        set_box_text(ui, 2, to);
+        ui.set_selected(selected as i32);
+        ui.set_result_note(note);
+        refresh_rows(ui, app);
+        show_selected_map(ui, app);
+    }
+}
+
 fn clear_plan(ui: &AppWindow, app: &Shared) {
     {
         let mut g = app.lock().unwrap();
@@ -2849,15 +2928,30 @@ fn pin(ui: &AppWindow, app: &Shared, i: i32) {
                 detail: l.detail.clone(),
             })
             .collect();
-        let trip = if let Some((on, off, leaves, gets_in)) = v.train_part.clone() {
+        let trip = if let Some(t) = v.train_part.clone() {
             // A ride and a train (or Ride's train from a stop): the train part is found again
-            // with alerts and live news like any trip, the rides kept around it.
-            CurrentTrip { from: on, to: off, time: leaves, date, label: v.label.clone(), depart_at: leaves, arrive_at: gets_in, trips: v.trip_ids.clone(), rides, ride_only: false }
+            // with alerts and live news like any trip, by the stops' names as Plan has them
+            // and what Plan calls it, the rides kept around it.
+            let on = g.session.label_for_id(&t.on_id).unwrap_or(t.on);
+            let off = g.session.label_for_id(&t.off_id).unwrap_or(t.off);
+            CurrentTrip {
+                from: on,
+                to: off,
+                time: t.leaves,
+                date,
+                label: t.label,
+                depart_at: t.leaves,
+                arrive_at: t.gets_in,
+                trips: v.trip_ids.clone(),
+                rides,
+                ride_only: false,
+                ride_label: v.label.clone(),
+            }
         } else if !rides.is_empty() {
             // A ride alone: pinned as planned.
-            CurrentTrip { from, to, time, date, label: v.label.clone(), depart_at: v.depart_at, arrive_at: v.arrive_at, trips: Vec::new(), rides, ride_only: true }
+            CurrentTrip { from, to, time, date, label: v.label.clone(), depart_at: v.depart_at, arrive_at: v.arrive_at, trips: Vec::new(), rides, ride_only: true, ride_label: String::new() }
         } else {
-            CurrentTrip { from, to, time, date, label: v.label.clone(), depart_at: v.depart_at, arrive_at: v.arrive_at, trips: v.trip_ids.clone(), rides: Vec::new(), ride_only: false }
+            CurrentTrip { from, to, time, date, label: v.label.clone(), depart_at: v.depart_at, arrive_at: v.arrive_at, trips: v.trip_ids.clone(), rides: Vec::new(), ride_only: false, ride_label: String::new() }
         };
         log::info!("pin: {} {} at {}, same as pinned: {}", trip.date, trip.label, clock(trip.depart_at), g.current.as_ref() == Some(&trip));
         let (today, now) = local_now();
@@ -2951,7 +3045,10 @@ fn is_pinned(g: &App, v: &OptionView) -> bool {
     match (&g.current, &g.last_request) {
         (Some(c), Some((from, to, _, date))) => {
             let same_trains = if c.trips.is_empty() || v.trip_ids.is_empty() { c.depart_at == v.depart_at } else { c.trips == v.trip_ids };
-            v.has_journey && c.date == *date && &c.from == from && &c.to == to && c.label == v.label && same_trains
+            // Pinned from Ride with a train: kept by the train part's stops, so known by
+            // Ride's name for it and its trains.
+            let same_ends = !c.ride_label.is_empty() || (&c.from == from && &c.to == to);
+            v.has_journey && c.date == *date && same_ends && c.shown_label() == v.label && same_trains
         }
         _ => false,
     }
@@ -3429,7 +3526,12 @@ fn start_ride(ui: &AppWindow, a: &Shared, v: &OptionView) {
         }
         match ride::start(streets, rides, max_ride, train) {
             Ok(banner) => {
-                a.lock().unwrap().ride_map = v.map.clone();
+                {
+                    let mut g = a.lock().unwrap();
+                    g.ride_map = v.map.clone();
+                    let with_train = v.legs.iter().any(|l| l.kind != "bike" && l.kind != "walk");
+                    g.ride_times = with_train.then(|| (v.legs.iter().filter(|l| l.kind == "bike").map(|l| l.end).collect(), v.arrive_at));
+                }
                 ui.set_ride_on(true);
                 ui.set_ride_banner(banner.into());
                 ride::set_muted(ui.get_nav_muted());
@@ -3491,7 +3593,15 @@ fn nav_tick(ui: &AppWindow, app: &Shared) {
         }
     }
     ui.set_nav_speed(sc.speed.map(|v| format!("{:.0} km/h", v * 3.6)).unwrap_or_default().into());
-    ui.set_nav_eta(sc.seconds_left.map(|t| clock(now + t.round() as i32)).unwrap_or_default().into());
+    // The whole trip's arrival: on a ride to a train, when the trip gets in, later by as much
+    // as this ride runs late.
+    let times = app.lock().unwrap().ride_times.clone();
+    let eta = sc.seconds_left.map(|t| now + t.round() as i32).map(|done| match &times {
+        Some((ends, arrive)) if sc.part + 1 < sc.parts => arrive + (done - ends.get(sc.part).copied().unwrap_or(done)).max(0),
+        _ => done,
+    });
+    let eta = if sc.waiting { times.as_ref().map(|t| t.1) } else { eta };
+    ui.set_nav_eta(eta.map(clock).unwrap_or_default().into());
     let info = if sc.rerouting {
         "Off the route: finding a new way…".to_string()
     } else if sc.waiting {

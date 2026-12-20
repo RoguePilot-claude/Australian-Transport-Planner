@@ -622,6 +622,7 @@ mod tests {
             trips: Vec::new(),
             rides: Vec::new(),
             ride_only: false,
+            ride_label: String::new(),
         };
         let path = dir.join(CURRENT_FILE);
         let pin = |age: Duration| {

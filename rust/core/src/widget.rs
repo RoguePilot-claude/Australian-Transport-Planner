@@ -316,7 +316,8 @@ pub fn widget_view(
 /// The trip you've pinned, `trip`, at `now` on `today`: what to do next, when it leaves or
 /// gets in, and where you change after that. `session` must already have the timetable.
 pub fn pinned_view(session: &mut Session, trip: &CurrentTrip, today: Date, now: Seconds, live_state: LiveState) -> WidgetView {
-    let title = format!("{} → {}", trip.from, trip.to);
+    let (from, to) = trip.ends();
+    let title = format!("{from} → {to}");
     if !session.has_feed() && !trip.ride_only {
         return WidgetView::message(title, "Open ATP and download the timetable first.", false);
     }
@@ -351,9 +352,13 @@ pub fn pinned_view(session: &mut Session, trip: &CurrentTrip, today: Date, now: 
         None if now_on.is_some() => format!("You've arrived at {}.", v.legs.last().map(|l| l.to.as_str()).unwrap_or(&trip.to)),
         None => String::new(),
         Some((i, l)) if l.kind == "walk" => match v.legs.get(i + 1) {
+            Some(next) if next.kind == "bike" => format!("{}, then ride to {} at {}", l.what, next.to, clock(next.start)),
             Some(next) => format!("{}, then board at {} for {}{}", l.what, clock(next.start), next.what, platform(&next.platform)),
             None => format!("{}, arriving {}", l.what, clock(l.end)),
         },
+        // A bike or scooter leg: riding, not boarding and getting off.
+        Some((_, l)) if l.kind == "bike" && n < l.start => format!("Set off at {}: ride to {}", clock(l.start), l.to),
+        Some((_, l)) if l.kind == "bike" => format!("Riding to {}, there at {}", l.to, clock(l.end)),
         Some((_, l)) if n < l.start => format!("Board at {}{} at {}: {}", l.from, platform(&l.platform), clock(l.start), l.what),
         Some((_, l)) => {
             let off = format!("Get off at {}{} at {}", l.to, platform(&l.to_platform), clock(l.end));
@@ -379,7 +384,7 @@ pub fn pinned_view(session: &mut Session, trip: &CurrentTrip, today: Date, now: 
         .legs
         .iter()
         .skip(current.map_or(v.legs.len(), |i| i + 1))
-        .filter(|l| l.kind != "walk")
+        .filter(|l| l.kind != "walk" && l.kind != "bike")
         .skip(usize::from(current.is_some_and(|i| v.legs[i].kind == "walk")))
         .map(|l| format!("{} at {}{}", l.from, clock(l.start), platform(&l.platform)))
         .collect();
@@ -459,6 +464,10 @@ pub fn pinned_news(session: &mut Session, trip: &CurrentTrip, today: Date, now: 
     }
     // The trip as timetabled, with the live news laid over it: planning on live times would
     // leave out a cancelled train, and the trip with it.
+    // A ride alone has no trains to have news about.
+    if trip.ride_only {
+        return news;
+    }
     let Some(v) = session.find_pinned(trip.date, &trip.from, &trip.to, trip.depart_at, &trip.label, &trip.trips, Some(feed)) else {
         return news;
     };
@@ -511,9 +520,9 @@ pub fn pinned_news(session: &mut Session, trip: &CurrentTrip, today: Date, now: 
     }
     news.key = key.join("|");
     news.title = if v.live_level == LiveLevel::Problem && trouble(&v, now_on).is_some() {
-        format!("{} → {} needs a new plan: {worst}", trip.from, trip.to)
+        format!("{} → {} needs a new plan: {worst}", trip.ends().0, trip.ends().1)
     } else {
-        format!("{} → {}: {worst}", trip.from, trip.to)
+        format!("{} → {}: {worst}", trip.ends().0, trip.ends().1)
     };
     news.text = lines.join("\n");
     news
@@ -543,7 +552,7 @@ pub fn get_off(session: &mut Session, trip: &CurrentTrip, today: Date, now: Seco
     let out = GetOff::default();
     // The last train may run late, so look on past the timetabled arrival; [get_off_in]
     // goes by when each train is now due.
-    if before <= 0 || now_on >= trip.arrive_at + GET_OFF_AFTER + live::MAX_DELAY || !session.has_feed() {
+    if before <= 0 || trip.ride_only || now_on >= trip.arrive_at + GET_OFF_AFTER + live::MAX_DELAY || !session.has_feed() {
         return out;
     }
     let Some(v) = session.find_pinned(trip.date, &trip.from, &trip.to, trip.depart_at, &trip.label, &trip.trips, feed) else {
@@ -555,7 +564,8 @@ pub fn get_off(session: &mut Session, trip: &CurrentTrip, today: Date, now: Seco
 /// [get_off] for the pinned trip's view `v`, `now_on` seconds after midnight of its day.
 pub fn get_off_in(v: &OptionView, now_on: Seconds, before: Seconds) -> GetOff {
     let mut out = GetOff::default();
-    let rides: Vec<usize> = (0..v.legs.len()).filter(|&i| v.legs[i].kind != "walk").collect();
+    // The trains, trams, buses and ferries: a bike or scooter leg has no stop to get off at.
+    let rides: Vec<usize> = (0..v.legs.len()).filter(|&i| v.legs[i].kind != "walk" && v.legs[i].kind != "bike").collect();
     for (n, &i) in rides.iter().enumerate() {
         let l = &v.legs[i];
         // The live feed's word on when it reaches the stop (already the leg's own time when
@@ -571,7 +581,7 @@ pub fn get_off_in(v: &OptionView, now_on: Seconds, before: Seconds) -> GetOff {
         }
         let last = n + 1 == rides.len();
         let then = match v.legs.get(i + 1) {
-            Some(next) if !last || next.kind == "walk" => format!(" Then {}.", lower_first(&next.what)),
+            Some(next) if !last || next.kind == "walk" || next.kind == "bike" => format!(" Then {}.", lower_first(&next.what)),
             _ => String::new(),
         };
         let platform = if l.to_platform.is_empty() { String::new() } else { format!(", platform {}", l.to_platform) };
@@ -720,6 +730,7 @@ mod tests {
             trips: Vec::new(),
             rides: Vec::new(),
             ride_only: false,
+            ride_label: String::new(),
         };
         let no_feed = pinned_view(&mut s, &trip, d, 0, LiveState::Off);
         assert_eq!(no_feed.title, "Westall → Upfield");
@@ -792,6 +803,7 @@ mod tests {
             trips: Vec::new(),
             rides: Vec::new(),
             ride_only: false,
+            ride_label: String::new(),
         };
         // Too early: look again an hour before it leaves. The day before too.
         let n = pinned_news(&mut s, &trip, d, 6 * 3600, None);

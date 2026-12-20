@@ -165,6 +165,11 @@ pub fn tidy_name(raw: &str) -> Option<String> {
     if first.is_empty() || !first.chars().any(|c| c.is_alphabetic()) {
         return None;
     }
+    // A station's platform ("Platform 6") is no way to name: the train may well leave from
+    // another, and saying one would send you to it.
+    if first.to_ascii_lowercase().starts_with("platform") {
+        return None;
+    }
     let mut words: Vec<String> = first.split_whitespace().map(str::to_string).collect();
     if first.chars().all(|c| !c.is_uppercase()) {
         for w in &mut words {
@@ -407,6 +412,11 @@ impl Guide {
                 g.cross = g.cross.filter(|c| c.lights || c.stress >= 3);
             }
             if !(g.cross.is_some() || turns || joins || walk_start || walk_end) {
+                continue;
+            }
+            // Turning back in the first few metres is where the route met the street just past
+            // a corner, not something to do.
+            if turns && turn == Turn::UTurn && g.along < 25.0 && g.cross.is_none() && !walk_start && !walk_end {
                 continue;
             }
             if walk_start {
@@ -871,6 +881,7 @@ mod tests {
         assert_eq!(tidy_name("St Kilda Road").as_deref(), Some("St Kilda Road"));
         assert_eq!(tidy_name("123").as_deref(), None);
         assert_eq!(tidy_name(" ").as_deref(), None);
+        assert_eq!(tidy_name("Platform 6").as_deref(), None);
     }
 
     #[test]
