@@ -104,6 +104,9 @@ fn plan(c: City, a: &[String]) {
         println!("check:   bus route {} {:?} {:?}", r.id, r.short_name, r.long_name);
     }
     network_maps(&feed);
+    if let Ok(v) = std::env::var("NETMAP_PROBE") {
+        probe_shapes(&dir, &v);
+    }
     let mut s = Session::default();
     s.set_links(c.links());
     s.set_feed(std::sync::Arc::new(feed));
@@ -263,5 +266,55 @@ fn draw_network(m: &trainplanner_core::routelines::LineMap, view: &trainplanner_
             let _ = std::fs::create_dir_all(dir);
         }
         let _ = std::fs::write(path, svg);
+    }
+}
+
+/// The timetable's own shapes through the NETMAP_PROBE box: each step longer than 200 m
+/// there, with its shape and how far apart that shape's points usually are, to tell a
+/// shape's own straight jump from one the map made.
+fn probe_shapes(dir: &Path, probe: &str) {
+    use std::io::Read;
+    let b: Vec<f64> = probe.split(',').filter_map(|x| x.trim().parse().ok()).collect();
+    if b.len() != 4 {
+        return;
+    }
+    let Ok(entries) = std::fs::read_dir(dir) else { return };
+    for e in entries.flatten() {
+        let path = e.path();
+        if path.extension().is_none_or(|x| x != "zip") {
+            continue;
+        }
+        let Ok(f) = std::fs::File::open(&path) else { continue };
+        let Ok(mut z) = zip::ZipArchive::new(f) else { continue };
+        let Ok(mut entry) = z.by_name("shapes.txt") else { continue };
+        let mut text = String::new();
+        if entry.read_to_string(&mut text).is_err() {
+            continue;
+        }
+        let mut lines = text.lines();
+        let head: Vec<String> = lines.next().unwrap_or("").split(',').map(|h| h.trim().trim_start_matches('\u{feff}').trim_matches('"').to_string()).collect();
+        let col = |n: &str| head.iter().position(|h| h == n);
+        let (Some(id), Some(la), Some(lo), Some(sq)) = (col("shape_id"), col("shape_pt_lat"), col("shape_pt_lon"), col("shape_pt_sequence")) else { continue };
+        let mut shapes: std::collections::HashMap<String, Vec<(i64, f64, f64)>> = Default::default();
+        for l in lines {
+            let c: Vec<&str> = l.split(',').map(|x| x.trim_matches('"')).collect();
+            let (Some(i), Some(a), Some(o), Some(q)) = (c.get(id), c.get(la), c.get(lo), c.get(sq)) else { continue };
+            let (Ok(a), Ok(o), Ok(q)) = (a.parse::<f64>(), o.parse::<f64>(), q.parse::<i64>()) else { continue };
+            shapes.entry(i.to_string()).or_default().push((q, a, o));
+        }
+        for (sid, mut pts) in shapes {
+            pts.sort_by_key(|p| p.0);
+            let d: Vec<f64> = pts.windows(2).map(|w| trainplanner_core::geo::metres(trainplanner_core::map::LatLon::new(w[0].1, w[0].2), trainplanner_core::map::LatLon::new(w[1].1, w[1].2))).collect();
+            let mut sorted = d.clone();
+            sorted.sort_by(f64::total_cmp);
+            let median = sorted.get(sorted.len() / 2).copied().unwrap_or(0.0);
+            for (k, w) in pts.windows(2).enumerate() {
+                let (a, c) = ((w[0].1, w[0].2), (w[1].1, w[1].2));
+                let inside = a.0.max(c.0) >= b[0] && a.0.min(c.0) <= b[2] && a.1.max(c.1) >= b[1] && a.1.min(c.1) <= b[3];
+                if inside && d[k] > 200.0 {
+                    println!("shape-probe: {} {sid} {:.5},{:.5} -> {:.5},{:.5} {:.0} m (median step {median:.0} m, {} points)", path.file_name().unwrap().to_string_lossy(), a.0, a.1, c.0, c.1, d[k], pts.len());
+                }
+            }
+        }
     }
 }
