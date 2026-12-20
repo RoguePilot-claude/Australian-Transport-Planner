@@ -32,8 +32,12 @@ APK="$(cd .. && pwd)/target/release/apk/AustralianTransportPlanner.apk"
 # cargo-apk can't add Java code or a widget, so rebuild the APK around its native libraries
 # with the SDK's own tools: our manifest and widget resources (aapt2), the widget class
 # (javac and d8), then the libraries, aligned and signed with the same key.
-BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
-PLATFORM="$(ls -d "$ANDROID_HOME"/platforms/android-* | sort -V | tail -1)/android.jar"
+# The released Android 15 SDK the app targets, when it's there: the newest one on a machine
+# can be a preview ("DEV"), and an app built against a preview isn't a normal release build.
+BT="$ANDROID_HOME/build-tools/35.0.0"
+[ -x "$BT/aapt2" ] || BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+PLATFORM="$ANDROID_HOME/platforms/android-35/android.jar"
+[ -f "$PLATFORM" ] || PLATFORM="$(ls -d "$ANDROID_HOME"/platforms/android-* | sort -V | tail -1)/android.jar"
 [ -x "$BT/aapt2" ] && [ -f "$PLATFORM" ] || { echo "Need SDK build-tools and a platform (sdkmanager \"build-tools;35.0.0\" \"platforms;android-35\")"; exit 1; }
 W="$(cd .. && pwd)/target/widget-apk"
 rm -rf "$W" && mkdir -p "$W/gen" "$W/classes" "$W/dex" "$W/native"
