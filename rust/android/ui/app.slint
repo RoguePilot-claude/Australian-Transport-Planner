@@ -2167,6 +2167,9 @@ export component AppWindow inherits Window {
     in property <[string]> max-ride-choices;
     in-out property <int> max-ride-index;
     in-out property <int> avoid-hills-index;
+    // E-scooters on trams and buses too (Victoria, by choice): shown with an e-scooter there.
+    in-out property <int> scooter-trams-buses-index;
+    in property <bool> scooter-trams-buses-shown;
     in-out property <int> bike-profile-index;
     in property <[string]> line-style-choices;
     in-out property <int> line-style-index;
@@ -3552,6 +3555,12 @@ export component AppWindow inherits Window {
                     choices: ["Bike", "E-bike", "E-scooter (follows the state's scooter rules)"];
                     index <=> root.vehicle-index;
                     chosen(i) => { root.setting-choose(33, i); }
+                }
+                if root.sections != 1 && root.scooter-trams-buses-shown: SettingChoice {
+                    title: "E-scooter on trams and buses";
+                    choices: ["No: trains only, as the official rules say", "Yes: trams and buses too"];
+                    index <=> root.scooter-trams-buses-index;
+                    chosen(i) => { root.setting-choose(38, i); }
                 }
                 if root.sections != 1: SettingChoice {
                     title: "Longest ride in one trip";

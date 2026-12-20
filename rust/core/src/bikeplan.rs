@@ -576,11 +576,13 @@ fn walk_on(inp: &Input, v: &mut OptionView, from: String, w: &crate::streets::Wa
 }
 
 /// The day's timetable with only what a bike may board (see [bikes::on_board_at]).
-fn bike_timetable(tt: &Timetable, city: City, vehicle: Vehicle, date: Date) -> Timetable {
+/// Rail replacement buses only where buses are allowed (an e-scooter on buses, by choice).
+fn bike_timetable(tt: &Timetable, city: City, vehicle: Vehicle, trams_buses: bool, date: Date) -> Timetable {
+    let buses = bikes::on_board_modes(city, vehicle, trams_buses).contains(&crate::gtfs::Mode::Bus);
     let connections: Vec<_> = tt
         .connections
         .iter()
-        .filter(|c| !is_replacement_bus(tt.line_name(c.line)) && bikes::on_board_at(city, vehicle, tt.line_mode(c.line), date, c.departure))
+        .filter(|c| (buses || !is_replacement_bus(tt.line_name(c.line))) && bikes::on_board_at(city, vehicle, trams_buses, tt.line_mode(c.line), date, c.departure))
         .copied()
         .collect();
     let footpaths: Vec<(u32, u32, Seconds)> =
@@ -592,7 +594,7 @@ fn bike_timetable(tt: &Timetable, city: City, vehicle: Vehicle, date: Date) -> T
 
 /// Ride to a station, take the bike on board, and ride from the station you get off at.
 fn on_board(inp: &Input, bm: &BikeMap, pa: LatLon, pb: LatLon) -> Vec<OptionView> {
-    let modes = bikes::on_board_modes(inp.city, inp.settings.vehicle);
+    let modes = bikes::on_board_modes(inp.city, inp.settings.vehicle, inp.settings.scooter_trams_buses);
     if modes.is_empty() {
         return Vec::new();
     }
@@ -612,7 +614,7 @@ fn on_board(inp: &Input, bm: &BikeMap, pa: LatLon, pb: LatLon) -> Vec<OptionView
     if ins.is_empty() || outs.is_empty() {
         return Vec::new();
     }
-    let btt = bike_timetable(tt, inp.city, inp.settings.vehicle, inp.date);
+    let btt = bike_timetable(tt, inp.city, inp.settings.vehicle, inp.settings.scooter_trams_buses, inp.date);
     let limit = max_ride_m(inp);
     let router = Router::new(&btt);
     let mut found: Vec<(Seconds, OptionView)> = Vec::new();
@@ -635,7 +637,7 @@ fn on_board(inp: &Input, bm: &BikeMap, pa: LatLon, pb: LatLon) -> Vec<OptionView
             let off = j.arrival() + BOARD_S;
             let total = off + route_out.seconds.round() as Seconds;
             let label = format!("{} on board from {}", noun(inp), btt.station(*s).name);
-            let v = with_train(inp, &btt, &j, label, (route_in, inp.time, ""), Some((route_out, off)), pa, Some(pb), bikes::on_board_note(inp.city, inp.settings.vehicle));
+            let v = with_train(inp, &btt, &j, label, (route_in, inp.time, ""), Some((route_out, off)), pa, Some(pb), bikes::on_board_note(inp.city, inp.settings.vehicle, inp.settings.scooter_trams_buses));
             found.push((total, v));
         }
     }
@@ -757,7 +759,7 @@ mod tests {
         // Monday 21 December 2026, 08:10 in Perth: the peak.
         let perth = Input { city: City::Perth, ..inp };
         assert!(!plan(&perth).unwrap().iter().any(|v| v.label.starts_with("Bike on board")));
-        assert!(bikes::on_board_at(City::Perth, Vehicle::Bike, crate::gtfs::Mode::Train, Date::from_ymd(2026, 12, 19), 8 * 3600), "Saturday is fine");
+        assert!(bikes::on_board_at(City::Perth, Vehicle::Bike, false, crate::gtfs::Mode::Train, Date::from_ymd(2026, 12, 19), 8 * 3600), "Saturday is fine");
     }
 
     #[test]

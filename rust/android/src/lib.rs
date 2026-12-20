@@ -1528,6 +1528,8 @@ fn wire_settings_choices(ui: &AppWindow, app: &Shared) {
                 33 => s.vehicle = trainplanner_core::bikes::Vehicle::ALL.get(index.max(0) as usize).copied().unwrap_or_default(),
                 36 => s.max_ride_km = MAX_RIDE_CHOICES.get(index.max(0) as usize).copied().unwrap_or(0),
                 34 => s.avoid_hills = index == 1,
+                // E-scooters on Victoria's trams and buses too: Settings > Trips.
+                38 => s.scooter_trams_buses = index == 1,
                 35 => s.bike_profile = BIKE_PROFILE_KEYS.get(index.max(0) as usize).map(|k| k.0).unwrap_or_default(),
                 6 => s.auto_update = index == 0,
                 _ => {
@@ -1570,7 +1572,7 @@ fn wire_settings_choices(ui: &AppWindow, app: &Shared) {
         if which == 9 {
             show_home(&ui, &a);
         }
-        if (32..=36).contains(&which) && !a.lock().unwrap().views.is_empty() {
+        if ((32..=36).contains(&which) || which == 38) && !a.lock().unwrap().views.is_empty() {
             plan(&ui, &a);
         }
         if which == 37 {
@@ -2581,6 +2583,8 @@ fn show_settings(ui: &AppWindow, s: &Settings) {
     ui.set_max_ride_choices(strings(MAX_RIDE_CHOICES.iter().map(|&k| if k == 0 { "No limit".to_string() } else { format!("{k} km (hills count against it with a motor)") }).collect()));
     ui.set_max_ride_index(MAX_RIDE_CHOICES.iter().position(|&k| k == s.max_ride_km).unwrap_or(0) as i32);
     ui.set_avoid_hills_index(if s.avoid_hills { 1 } else { 0 });
+    ui.set_scooter_trams_buses_index(if s.scooter_trams_buses { 1 } else { 0 });
+    ui.set_scooter_trams_buses_shown(s.vehicle == trainplanner_core::bikes::Vehicle::EScooter && city() == City::Melbourne);
     ui.set_bike_profile_index(BIKE_PROFILE_KEYS.iter().position(|k| k.0 == s.bike_profile).unwrap_or(1) as i32);
     ui.set_get_off_index(GET_OFF_CHOICES.iter().position(|&m| m == s.get_off_minutes).unwrap_or(0) as i32);
     ui.set_modes_choices(strings(Modes::CHOICES.iter().map(|m| m.label().to_string()).collect()));

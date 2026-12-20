@@ -191,6 +191,9 @@ pub struct Settings {
     pub bike_profile: crate::bikes::Profile,
     /// Which sections show: Plan and Ride, public transport only, or bikes only.
     pub sections: Sections,
+    /// Take an e-scooter on trams and buses too, in Victoria, where people do though the
+    /// official rules allow trains only (Settings > Trips; off unless chosen).
+    pub scooter_trams_buses: bool,
 }
 
 /// Which of the app's planning sections show (Settings > Trips, and the first-open question).
@@ -243,7 +246,7 @@ pub const WAY_BACK_CHOICES: [i32; 6] = [0, 11, 12, 13, 14, 15];
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { cutoff_minutes: 30, extra_change_minutes: 0, walk_percent: 100, live_auto: true, modes: Modes::All, auto_update: true, street_map: true, car_park_alerts: true, way_back_from: 0, app_update_check: true, line_style: LineStyle::default(), map_trains: true, map_trams: true, map_buses: true, map_ferries: true, use_server: true, get_off_minutes: 2, sort_by: SortBy::Soonest, saved_watch: crate::savedwatch::SavedWatch::Weekdays, step_free: false, dark_mode: DarkMode::Off, bike: false, vehicle: crate::bikes::Vehicle::Bike, max_ride_km: 0, avoid_hills: false, bike_profile: crate::bikes::Profile::Quieter, sections: Sections::Both }
+        Settings { cutoff_minutes: 30, extra_change_minutes: 0, walk_percent: 100, live_auto: true, modes: Modes::All, auto_update: true, street_map: true, car_park_alerts: true, way_back_from: 0, app_update_check: true, line_style: LineStyle::default(), map_trains: true, map_trams: true, map_buses: true, map_ferries: true, use_server: true, get_off_minutes: 2, sort_by: SortBy::Soonest, saved_watch: crate::savedwatch::SavedWatch::Weekdays, step_free: false, dark_mode: DarkMode::Off, bike: false, vehicle: crate::bikes::Vehicle::Bike, max_ride_km: 0, avoid_hills: false, bike_profile: crate::bikes::Profile::Quieter, sections: Sections::Both, scooter_trams_buses: false }
     }
 }
 
@@ -270,7 +273,7 @@ impl Settings {
 
     pub fn encode(&self) -> String {
         format!(
-            "cutoff_minutes={}\nextra_change_minutes={}\nwalk_percent={}\nlive_auto={}\nmodes={}\nauto_update={}\nstreet_map={}\ncar_park_alerts={}\nway_back_from={}\napp_update_check={}\nline_style={}\nmap_trains={}\nmap_trams={}\nmap_buses={}\nmap_ferries={}\nfeed_source={}\nget_off_minutes={}\nsort_by={}\nsaved_watch={}\nstep_free={}\ndark_mode={}\nbike={}\nvehicle={}\nmax_ride_km={}\navoid_hills={}\nbike_profile={}\nsections={}\n",
+            "cutoff_minutes={}\nextra_change_minutes={}\nwalk_percent={}\nlive_auto={}\nmodes={}\nauto_update={}\nstreet_map={}\ncar_park_alerts={}\nway_back_from={}\napp_update_check={}\nline_style={}\nmap_trains={}\nmap_trams={}\nmap_buses={}\nmap_ferries={}\nfeed_source={}\nget_off_minutes={}\nsort_by={}\nsaved_watch={}\nstep_free={}\ndark_mode={}\nbike={}\nvehicle={}\nmax_ride_km={}\navoid_hills={}\nbike_profile={}\nsections={}\nscooter_trams_buses={}\n",
             self.cutoff_minutes,
             self.extra_change_minutes,
             self.walk_percent,
@@ -297,7 +300,8 @@ impl Settings {
             self.max_ride_km,
             self.avoid_hills,
             BIKE_PROFILE_KEYS.iter().find(|(p, _)| *p == self.bike_profile).map_or("quieter", |(_, k)| k),
-            self.sections.key()
+            self.sections.key(),
+            self.scooter_trams_buses
         )
     }
 
@@ -339,6 +343,7 @@ impl Settings {
                 }
                 ("max_ride_km", Some(n)) if MAX_RIDE_CHOICES.contains(&n) => s.max_ride_km = n,
                 ("avoid_hills", _) if v == "true" || v == "false" => s.avoid_hills = v == "true",
+                ("scooter_trams_buses", _) if v == "true" || v == "false" => s.scooter_trams_buses = v == "true",
                 ("sections", _) => {
                     if let Some(x) = Sections::ALL.into_iter().find(|x| x.key() == v) {
                         s.sections = x;
@@ -442,6 +447,7 @@ mod tests {
             avoid_hills: true,
             bike_profile: crate::bikes::Profile::LowStress,
             sections: Sections::Bikes,
+            scooter_trams_buses: true,
         };
         assert_eq!(Settings::decode(&s.encode()), s);
         assert!(!s.way_back_at(11 * 3600 + 59 * 60) && s.way_back_at(12 * 3600) && s.way_back_at(23 * 3600));

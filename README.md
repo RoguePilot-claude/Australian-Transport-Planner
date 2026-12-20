@@ -442,7 +442,10 @@ and new planning ones under Trips. Each setting is described below.
 - **Settings > Trips**: **What you ride** (Bike, E-bike, E-scooter), **Longest ride in one
   trip** (no limit, or 5 to 40 km: with a motor each metre climbed counts as about 18 m of
   range; routes over it are listed saying so, and bike and train trips keep the riding in
-  both ends within it), **Hills on bike routes** (any way, or avoid them) and **Riding to
+  both ends within it), **E-scooter on trams and buses** (Melbourne with an e-scooter only;
+  off unless chosen: the official rules say trains only, but people take them on trams and
+  buses, and with it on, Scooter on board uses them, rail replacement buses included),
+  **Hills on bike routes** (any way, or avoid them) and **Riding to
   and from stations** (Low stress, Quieter, Efficient or Fastest).
 - **Rules followed** (December 2026). Riding on footpaths: allowed for adults in Queensland,
   SA, WA, Tasmania and the ACT, not in Victoria, NSW or New Zealand. Bikes on board:

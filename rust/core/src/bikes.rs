@@ -100,10 +100,14 @@ pub fn footpaths_allowed(city: City) -> bool {
 /// E-scooters (factory made, switched off): Melbourne's trains, Brisbane's trains and ferries,
 /// Perth's trains and ferries, Canberra's light rail; not Adelaide's or Hobart's services,
 /// and Auckland's rules weren't checked, so none there.
-pub fn on_board_modes(city: City, vehicle: Vehicle) -> &'static [crate::gtfs::Mode] {
+///
+/// `trams_buses`: an e-scooter in Victoria may go on trams and buses too, by the user's own
+/// choice (Settings > Trips), as people there do though the official rules say trains only.
+pub fn on_board_modes(city: City, vehicle: Vehicle, trams_buses: bool) -> &'static [crate::gtfs::Mode] {
     use crate::gtfs::Mode::*;
     if vehicle == Vehicle::EScooter {
         return match city {
+            City::Melbourne if trams_buses => &[Train, Tram, Bus],
             City::Melbourne => &[Train],
             City::Brisbane | City::Perth => &[Train, Ferry],
             City::Canberra => &[Tram],
@@ -122,8 +126,8 @@ pub fn on_board_modes(city: City, vehicle: Vehicle) -> &'static [crate::gtfs::Mo
 /// Whether a bike may board `mode` at `secs` after midnight on `date` in `city`. Perth has no
 /// bikes on trains going the busy way in the weekday peaks (7 to 9 am towards the city, 4:30
 /// to 6:30 pm away from it); not knowing the way here, the whole peak is left out.
-pub fn on_board_at(city: City, vehicle: Vehicle, mode: crate::gtfs::Mode, date: crate::Date, secs: crate::Seconds) -> bool {
-    if !on_board_modes(city, vehicle).contains(&mode) {
+pub fn on_board_at(city: City, vehicle: Vehicle, trams_buses: bool, mode: crate::gtfs::Mode, date: crate::Date, secs: crate::Seconds) -> bool {
+    if !on_board_modes(city, vehicle, trams_buses).contains(&mode) {
         return false;
     }
     let weekday = date.weekday() < 5;
@@ -137,9 +141,10 @@ pub fn on_board_at(city: City, vehicle: Vehicle, mode: crate::gtfs::Mode, date: 
 }
 
 /// What to know before taking the bike on board in `city`, in a line.
-pub fn on_board_note(city: City, vehicle: Vehicle) -> &'static str {
+pub fn on_board_note(city: City, vehicle: Vehicle, trams_buses: bool) -> &'static str {
     if vehicle == Vehicle::EScooter {
         return match city {
+            City::Melbourne if trams_buses => "Trams and buses too, as you chose: the official rules allow factory-made e-scooters on trains only, switched off.",
             City::Melbourne => "Factory-made e-scooters go on trains switched off, not trams or buses. Converted ones are banned.",
             City::Brisbane => "E-scooters go on trains and CityCat ferries, not buses or the G:link.",
             City::Perth => "E-scooters go on trains and ferries, with the same peak rules as bikes.",
@@ -1180,6 +1185,17 @@ impl<'m, 'a> Search<'m, 'a> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn scooters_go_on_melbourne_trams_and_buses_only_when_chosen() {
+        use crate::gtfs::Mode::*;
+        assert_eq!(on_board_modes(City::Melbourne, Vehicle::EScooter, false), &[Train]);
+        assert_eq!(on_board_modes(City::Melbourne, Vehicle::EScooter, true), &[Train, Tram, Bus]);
+        // Bikes keep to trains, and other cities keep their own rules.
+        assert_eq!(on_board_modes(City::Melbourne, Vehicle::Bike, true), &[Train]);
+        assert_eq!(on_board_modes(City::Brisbane, Vehicle::EScooter, true), &[Train, Ferry]);
+        assert!(on_board_note(City::Melbourne, Vehicle::EScooter, true).contains("as you chose"));
+    }
+
     use super::*;
     use crate::streets::RawEdge;
 
