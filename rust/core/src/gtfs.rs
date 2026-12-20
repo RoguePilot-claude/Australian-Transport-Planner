@@ -716,7 +716,8 @@ impl Feed {
             let mut track = TrackReader::default();
             // One builder per mode, by Mode::code.
             let mut builders: [crate::routelines::Builder; 4] = std::array::from_fn(|m| match Mode::from_code(m as u8) {
-                Mode::Train | Mode::Ferry => crate::routelines::Builder::new().long_straights(),
+                Mode::Train => crate::routelines::Builder::new().long_straights(),
+                Mode::Ferry => crate::routelines::Builder::new().long_straights().prefer_detailed(),
                 _ => crate::routelines::Builder::new(),
             });
             let mut used = [false; 4];

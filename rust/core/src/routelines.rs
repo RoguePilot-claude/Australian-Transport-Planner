@@ -118,7 +118,16 @@ pub struct Builder {
     seen: std::collections::HashSet<(u16, u64)>,
     /// A jump between two shape points longer than this is a gap in the shape, not a road.
     max_jump_m: f64,
+    /// Ferries: a long straight step in a shape is kept back, and dropped at the end if other
+    /// shapes already give a way between its ends that's at most twice as long. Some
+    /// timetables' ferry shapes cut a headland in one straight step where others go round it.
+    prefer_detailed: bool,
+    /// Those steps kept back: route, from (x, y), to (x, y).
+    held: Vec<(u16, (f64, f64), (f64, f64))>,
 }
+
+/// A step longer than this in a ferry shape is checked against the other shapes.
+const LONG_STEP_M: f64 = 250.0;
 
 impl Default for Builder {
     fn default() -> Self {
@@ -137,7 +146,15 @@ impl Builder {
             edges: QuickMap::default(),
             seen: Default::default(),
             max_jump_m: 2000.0,
+            prefer_detailed: false,
+            held: Vec::new(),
         }
+    }
+
+    /// For ferries: see [Builder::prefer_detailed].
+    pub fn prefer_detailed(mut self) -> Builder {
+        self.prefer_detailed = true;
+        self
     }
 
     /// For trains and ferries: country railways and open water run straight for many
@@ -216,7 +233,7 @@ impl Builder {
             .map(|p| geo::xy(LatLon::new(p.0, p.1)))
             .collect();
         let mut prev: Option<u32> = None;
-        for (k, w) in xy.windows(2).enumerate() {
+        for w in xy.windows(2) {
             let ((x0, y0), (x1, y1)) = (w[0], w[1]);
             let len = (x1 - x0).hypot(y1 - y0);
             // A long jump is a gap in the shape, not a road (2 km; 30 km for trains and ferries).
@@ -224,26 +241,97 @@ impl Builder {
                 prev = None;
                 continue;
             }
-            let n = (len / STEP_M).ceil().max(1.0) as usize;
-            let start = if k == 0 || prev.is_none() { 0 } else { 1 };
-            for s in start..=n {
-                let t = s as f64 / n as f64;
-                let node = self.snap(x0 + (x1 - x0) * t, y0 + (y1 - y0) * t);
-                if let Some(p) = prev.filter(|&p| p != node) {
-                    let key = if p < node { (p, node) } else { (node, p) };
-                    let routes = self.edges.entry(key).or_default();
-                    if !routes.contains(&r) {
-                        routes.push(r);
+            if self.prefer_detailed && len > LONG_STEP_M {
+                self.held.push((r, (x0, y0), (x1, y1)));
+                prev = None;
+                continue;
+            }
+            prev = Some(self.add_step(r, (x0, y0), (x1, y1), prev));
+        }
+    }
+
+    /// Walks one step of a shape onto the road points, from `prev` (the point its last step
+    /// ended on, if any). The point it ends on.
+    fn add_step(&mut self, r: u16, (x0, y0): (f64, f64), (x1, y1): (f64, f64), mut prev: Option<u32>) -> u32 {
+        let len = (x1 - x0).hypot(y1 - y0);
+        let n = (len / STEP_M).ceil().max(1.0) as usize;
+        let start = if prev.is_none() { 0 } else { 1 };
+        for s in start..=n {
+            let t = s as f64 / n as f64;
+            let node = self.snap(x0 + (x1 - x0) * t, y0 + (y1 - y0) * t);
+            if let Some(p) = prev.filter(|&p| p != node) {
+                let key = if p < node { (p, node) } else { (node, p) };
+                let routes = self.edges.entry(key).or_default();
+                if !routes.contains(&r) {
+                    routes.push(r);
+                }
+            }
+            prev = Some(node);
+        }
+        prev.unwrap_or(0)
+    }
+
+    /// The road point within [SNAP_M] of (x, y), without making one.
+    fn find(&self, x: f64, y: f64) -> Option<u32> {
+        let (cx, cy) = Builder::cell(x, y);
+        let mut best: Option<(u32, f64)> = None;
+        for dx in -1..=1 {
+            for dy in -1..=1 {
+                let Some(v) = self.grid.get(&(cx + dx, cy + dy)) else { continue };
+                for &i in v {
+                    let (nx, ny) = self.nodes[i as usize];
+                    let d = (nx - x).hypot(ny - y);
+                    if d <= SNAP_M && best.is_none_or(|b| d < b.1) {
+                        best = Some((i, d));
                     }
                 }
-                prev = Some(node);
+            }
+        }
+        best.map(|b| b.0)
+    }
+
+    /// Adds the long steps held back, except those the other shapes already go round.
+    fn settle_held(&mut self) {
+        let held = std::mem::take(&mut self.held);
+        if held.is_empty() {
+            return;
+        }
+        let mut adj: Vec<Vec<(u32, f64)>> = vec![Vec::new(); self.nodes.len()];
+        for &(a, b) in self.edges.keys() {
+            let (pa, pb) = (self.nodes[a as usize], self.nodes[b as usize]);
+            let d = (pa.0 - pb.0).hypot(pa.1 - pb.1);
+            adj[a as usize].push((b, d));
+            adj[b as usize].push((a, d));
+        }
+        for (r, a, b) in held {
+            let len = (b.0 - a.0).hypot(b.1 - a.1);
+            let way = match (self.find(a.0, a.1), self.find(b.0, b.1)) {
+                (Some(from), Some(to)) => within(&adj, from, to, 2.0 * len + 100.0),
+                _ => None,
+            };
+            match way {
+                // The route runs that way round, with the others.
+                Some(path) => {
+                    for w in path.windows(2) {
+                        let key = if w[0] < w[1] { (w[0], w[1]) } else { (w[1], w[0]) };
+                        let routes = self.edges.entry(key).or_default();
+                        if !routes.contains(&r) {
+                            routes.push(r);
+                        }
+                    }
+                }
+                None => {
+                    let from = self.find(a.0, a.1);
+                    self.add_step(r, a, b, from);
+                }
             }
         }
     }
 
     /// Joins the bits of road into lines: a line runs on through a point where exactly two
     /// bits meet and both have the same routes.
-    pub fn finish(self) -> RouteLines {
+    pub fn finish(mut self) -> RouteLines {
+        self.settle_held();
         let mut edges: Vec<((u32, u32), Vec<u16>)> = self
             .edges
             .into_iter()
@@ -311,6 +399,41 @@ impl Builder {
         }
         RouteLines { names: self.names, lines }
     }
+}
+
+/// The shortest way from `from` to `to` along `adj` (its points in order), if there's one of
+/// at most `limit` metres.
+fn within(adj: &[Vec<(u32, f64)>], from: u32, to: u32, limit: f64) -> Option<Vec<u32>> {
+    use std::cmp::Reverse;
+    use std::collections::BinaryHeap;
+    let mut best: HashMap<u32, f64> = HashMap::new();
+    let mut came: HashMap<u32, u32> = HashMap::new();
+    let mut heap = BinaryHeap::new();
+    heap.push(Reverse(((0.0f64 * 1000.0) as u64, from)));
+    best.insert(from, 0.0);
+    while let Some(Reverse((dmm, n))) = heap.pop() {
+        let d = dmm as f64 / 1000.0;
+        if n == to {
+            let mut path = vec![to];
+            while let Some(&p) = came.get(path.last().unwrap()) {
+                path.push(p);
+            }
+            path.reverse();
+            return Some(path);
+        }
+        if d > best.get(&n).copied().unwrap_or(f64::INFINITY) + 1e-6 {
+            continue;
+        }
+        for &(m, w) in &adj[n as usize] {
+            let nd = d + w;
+            if nd <= limit && nd < best.get(&m).copied().unwrap_or(f64::INFINITY) {
+                best.insert(m, nd);
+                came.insert(m, n);
+                heap.push(Reverse(((nd * 1000.0) as u64, m)));
+            }
+        }
+    }
+    None
 }
 
 /// How route lines look on the map.
@@ -977,6 +1100,30 @@ mod tests {
         assert_eq!(shared.points.len(), 2);
         let len = geo::metres(LatLon::new(shared.points[0].0, shared.points[0].1), LatLon::new(shared.points[1].0, shared.points[1].1));
         assert!((len - 600.0).abs() < 30.0, "{len}");
+    }
+
+    #[test]
+    fn a_ferry_shape_cutting_a_headland_follows_the_detailed_one() {
+        // One shape goes round a headland in small steps; another cuts straight across it in
+        // one 600 m step. A third crosses open water in one 600 m step, with nothing else there.
+        let round: Vec<(f64, f64)> = (0..=30).map(|k| {
+            let t = k as f64 / 30.0 * std::f64::consts::PI;
+            at(300.0 - 300.0 * t.cos(), 250.0 * t.sin())
+        }).collect();
+        let mut b = Builder::new().long_straights().prefer_detailed();
+        b.add_shape("F3", &round);
+        b.add_shape("F7", &[at(-100.0, 0.0), at(0.0, 0.0), at(600.0, 0.0), at(700.0, 0.0)]);
+        b.add_shape("F1", &[at(0.0, 2000.0), at(600.0, 2000.0)]);
+        let lines = b.finish();
+        let f7 = lines.names.iter().position(|n| n == "F7").unwrap() as u16;
+        let f1 = lines.names.iter().position(|n| n == "F1").unwrap() as u16;
+        // F7 runs round the headland with F3 (up its arc), with no long straight step across.
+        let seg = |w: &[(f64, f64)]| geo::metres(LatLon::new(w[0].0, w[0].1), LatLon::new(w[1].0, w[1].1));
+        let of = |r: u16| lines.lines.iter().filter(move |l| l.routes.contains(&r));
+        assert!(of(f7).all(|l| l.points.windows(2).all(|w| seg(w) < 400.0)), "{lines:?}");
+        assert!(of(f7).any(|l| l.points.iter().any(|p| p.0 > at(0.0, 150.0).0)), "{lines:?}");
+        // The open-water crossing stays.
+        assert!(lines.lines.iter().any(|l| l.routes == vec![f1]));
     }
 
     #[test]
