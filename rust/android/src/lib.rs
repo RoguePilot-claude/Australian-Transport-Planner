@@ -1948,6 +1948,7 @@ fn wire_map_view(ui: &AppWindow, app: &Shared) {
         let ui = weak.unwrap();
         {
             let mut g = a.lock().unwrap();
+            let was = g.network;
             g.network = match k {
                 0 => Some(Mode::Train),
                 1 => Some(Mode::Tram),
@@ -1956,10 +1957,10 @@ fn wire_map_view(ui: &AppWindow, app: &Shared) {
                 _ => None,
             };
             g.follow = None;
-            if g.network.is_some() {
+            // The map fits the network when it first opens; after that, switching kinds (or
+            // back to the street map) keeps the place and zoom you're looking at.
+            if was.is_none() && g.network.is_some() {
                 fit_network(&mut g);
-            } else {
-                g.fit_pending = shown_map(&g).is_some();
             }
         }
         ui.set_network_pick(k.clamp(-1, 3));

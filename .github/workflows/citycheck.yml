@@ -21,6 +21,10 @@ on:
         description: "Leave after, HH:MM (empty: now in that city)"
         required: false
         default: ""
+      probe:
+        description: "Network map probe: south,west,north,east (lists the map lines through that box)"
+        required: false
+        default: ""
 
 permissions:
   contents: read
@@ -60,6 +64,7 @@ jobs:
           FROM: ${{ inputs.from }}
           TO: ${{ inputs.to }}
           AT: ${{ inputs.time }}
+          NETMAP_PROBE: ${{ inputs.probe }}
         run: |
           case "$CITY" in
             perth) TZN=Australia/Perth ;; adelaide) TZN=Australia/Adelaide ;; brisbane) TZN=Australia/Brisbane ;;

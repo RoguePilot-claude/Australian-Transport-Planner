@@ -204,6 +204,25 @@ fn network_maps(feed: &Feed) {
     use trainplanner_core::map::View;
     use trainplanner_core::routelines::{LineMap, NETWORK_COLOURS};
     let out = std::env::var_os("NETMAP_DIR").map(PathBuf::from);
+    // NETMAP_PROBE="south,west,north,east": every merged line's segment through that box,
+    // with its routes, to find where a line crosses land.
+    let probe: Option<Vec<f64>> = std::env::var("NETMAP_PROBE").ok().map(|v| v.split(',').filter_map(|x| x.trim().parse().ok()).collect());
+    if let Some(b) = probe.filter(|b| b.len() == 4) {
+        for mode in [Mode::Train, Mode::Tram, Mode::Bus, Mode::Ferry] {
+            let rl = feed.lines(mode);
+            for l in &rl.lines {
+                for w in l.points.windows(2) {
+                    let (a, c) = (w[0], w[1]);
+                    let inside = a.0.max(c.0) >= b[0] && a.0.min(c.0) <= b[2] && a.1.max(c.1) >= b[1] && a.1.min(c.1) <= b[3];
+                    if inside {
+                        let m = trainplanner_core::geo::metres(trainplanner_core::map::LatLon::new(a.0, a.1), trainplanner_core::map::LatLon::new(c.0, c.1));
+                        let names: Vec<&str> = l.routes.iter().map(|&r| rl.names[r as usize].as_str()).collect();
+                        println!("probe: {mode:?} {:.5},{:.5} -> {:.5},{:.5} {m:.0} m {names:?}", a.0, a.1, c.0, c.1);
+                    }
+                }
+            }
+        }
+    }
     for (mode, name) in [(Mode::Train, "trains"), (Mode::Tram, "trams"), (Mode::Bus, "buses"), (Mode::Ferry, "ferries")] {
         let m = LineMap::from_feed(feed, mode);
         if m.is_empty() {
