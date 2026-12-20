@@ -2013,6 +2013,8 @@ fn wire_map_view(ui: &AppWindow, app: &Shared) {
             g.place.clone().filter(|_| g.picked.is_none() && !rides(&g.session.settings(), plan_tab(&ui)))
         };
         show_finds(&ui, &a, Vec::new());
+        // What the last spot or stop said ("No bike route was found") goes with it.
+        ui.set_map_note("".into());
         show_stop(&ui, &a);
         show_train(&ui, &a);
         draw_map(&ui, &a);
@@ -3155,7 +3157,8 @@ fn show_pin(ui: &AppWindow, app: &Shared) {
         _ => format!("{} {}", c.date.weekday_name(), c.date),
     };
     drop(g);
-    ui.set_pin_title(format!("{} → {}", c.from, c.to).into());
+    let (from, to) = c.ends();
+    ui.set_pin_title(format!("{from} → {to}").into());
     ui.set_pin_when(when.join(" · ").into());
     ui.set_pin_date(date.into());
     ui.set_pin_row(row);
@@ -3486,7 +3489,14 @@ fn wire_ride(ui: &AppWindow, app: &Shared) {
     ui.on_ride_stop(move || {
         ride::stop();
         let ui = weak.unwrap();
-        a.lock().unwrap().ride_map = None;
+        {
+            let mut g = a.lock().unwrap();
+            g.ride_map = None;
+            g.ride_times = None;
+        }
+        // Back to the whole map: no stops list or note left from before the ride.
+        show_finds(&ui, &a, Vec::new());
+        ui.set_map_note("".into());
         ui.set_nav_open(false);
         nav_changed(&ui, &a);
     });
@@ -3533,6 +3543,10 @@ fn start_ride(ui: &AppWindow, a: &Shared, v: &OptionView) {
                     let with_train = v.legs.iter().any(|l| l.kind != "bike" && l.kind != "walk");
                     g.ride_times = with_train.then(|| (v.legs.iter().filter(|l| l.kind == "bike").map(|l| l.end).collect(), v.arrive_at));
                 }
+                // The map's search lines and notes go: the riding screen has the whole screen,
+                // and the map is whole again once directions end.
+                show_finds(ui, a, Vec::new());
+                ui.set_map_note("".into());
                 ui.set_ride_on(true);
                 ui.set_ride_banner(banner.into());
                 ride::set_muted(ui.get_nav_muted());
@@ -5733,13 +5747,20 @@ fn crowd_words(l: &trainplanner_core::session::LegView) -> String {
 /// dims what's already behind you; `key` names it in `open` (the legs with stops opened).
 fn option_row(v: &OptionView, now: Option<i32>, open: &HashSet<(String, usize)>, key: &str, pinned: bool) -> OptionRow {
     let past = |t: i32| now.is_some_and(|n| t <= n);
+    // Riding all the way sets off whenever you do: once its time has come it leaves now,
+    // never "Left 2 min ago".
+    let any_time = v.has_journey && !v.legs.is_empty() && v.legs.iter().all(|l| l.kind == "bike");
+    let depart_at = match now {
+        Some(n) if any_time => v.depart_at.max(n),
+        _ => v.depart_at,
+    };
     let mut row = OptionRow {
         depart_in: match now {
-            Some(now) if v.has_journey => depart_in(v.depart_at, now).into(),
+            Some(now) if v.has_journey => depart_in(depart_at, now).into(),
             _ => "".into(),
         },
         depart_mins: match now {
-            Some(now) if v.has_journey && (-60..3 * 3600).contains(&(v.depart_at - now)) => ((v.depart_at - now + 59) / 60).max(0),
+            Some(now) if v.has_journey && (-60..3 * 3600).contains(&(depart_at - now)) => ((depart_at - now + 59) / 60).max(0),
             _ => -1,
         },
         platform: v.platform.as_str().into(),

@@ -380,19 +380,33 @@ pub fn pinned_view(session: &mut Session, trip: &CurrentTrip, today: Date, now: 
     };
     let (news, tone) = news(&v);
     // The trains, trams and buses after the one you're on or waiting for.
-    let later: Vec<String> = v
+    // A ride's bike or scooter legs: "ride to ..." in their place among them.
+    let mut later: Vec<String> = Vec::new();
+    let mut ride_after = String::new();
+    for l in v
         .legs
         .iter()
         .skip(current.map_or(v.legs.len(), |i| i + 1))
-        .filter(|l| l.kind != "walk" && l.kind != "bike")
+        .filter(|l| l.kind != "walk")
         .skip(usize::from(current.is_some_and(|i| v.legs[i].kind == "walk")))
-        .map(|l| format!("{} at {}{}", l.from, clock(l.start), platform(&l.platform)))
-        .collect();
+    {
+        if l.kind == "bike" {
+            ride_after = format!("ride to {}", l.to);
+        } else {
+            later.push(format!("{} at {}{}", l.from, clock(l.start), platform(&l.platform)));
+        }
+    }
+    let then = match (later.is_empty(), ride_after.is_empty()) {
+        (true, true) => String::new(),
+        (true, false) => format!("Then {ride_after}"),
+        (false, true) => format!("Then change at {}", later.join(", then ")),
+        (false, false) => format!("Then change at {}, then {ride_after}", later.join(", then ")),
+    };
     let card = PinnedCard {
         badge: status,
         times: format!("{} → {} · {} min · {}", clock(v.depart_at), clock(v.arrive_at), v.minutes, changes(&v)),
         step,
-        then: if later.is_empty() { String::new() } else { format!("Then change at {}", later.join(", then ")) },
+        then,
         label: if news.is_empty() { v.label.clone() } else { format!("{} · {news}", v.label) },
         tone,
         broken: now_on.and_then(|n| trouble(&v, n)).map(|t| t.what).unwrap_or_default(),

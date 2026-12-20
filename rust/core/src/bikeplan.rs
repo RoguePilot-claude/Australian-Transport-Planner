@@ -143,6 +143,12 @@ pub fn plan(inp: &Input) -> Result<Vec<OptionView>, String> {
         }
         return Err("No bike route was found between these places on the street map.".into());
     }
+    // A trip with a train much slower than the best way is no help (a 54 minute trip with
+    // two trains and a walk when riding takes 25): left out. Riding all the way always shows.
+    if let Some(best) = out.iter().map(|v| v.arrive_at).min() {
+        let slack = SLOWER_S.max((best - inp.time) / 4);
+        out.retain(|v| v.legs.iter().all(|l| l.kind == "bike") || v.arrive_at <= best + slack);
+    }
     // Soonest there first (the order "Soonest" shows them in).
     out.sort_by_key(|v| (v.arrive_at, v.depart_at));
     let quickest = out.iter().enumerate().filter(|(_, v)| v.has_journey).min_by_key(|(_, v)| (v.arrive_at - v.depart_at, v.arrive_at)).map(|(i, _)| i);
@@ -155,6 +161,10 @@ pub fn plan(inp: &Input) -> Result<Vec<OptionView>, String> {
     }
     Ok(out)
 }
+
+/// How much later than the best way a trip with a train may get in and still be listed
+/// (or a quarter of the best trip's time, if more).
+const SLOWER_S: Seconds = 10 * 60;
 
 /// Whole minutes, rounded, at least one: the same as each leg's own minutes.
 fn mins(seconds: Seconds) -> Seconds {
@@ -702,7 +712,7 @@ mod tests {
         let trips = vec![TripInfo { gtfs_id: "t".into(), line: 0, headsign: "T".into(), parts: vec![] }];
         let conns = vec![Connection { from: 1, to: 2, departure: 8 * 3600 + 600, arrival: 8 * 3600 + 900, trip: 0, line: 0, platforms: [0, 0] }];
         // A long walk from T to B, so parking at S and walking on is a trip too.
-        let tt = Timetable::new(stations, trips, vec!["Line".into()], conns, &[(2, 3, 900)], None);
+        let tt = Timetable::new(stations, trips, vec!["Line".into()], conns, &[(2, 3, 480)], None);
         (tt, s)
     }
 
@@ -735,6 +745,20 @@ mod tests {
     }
 
     #[test]
+    fn trips_with_a_train_much_slower_than_the_best_are_left_out() {
+        let (tt0, s) = world();
+        // The walk on from T takes 40 minutes: parking at S and walking on gets in long after
+        // taking the bike on board, so it isn't listed; riding all the way still is.
+        let tt = Timetable::new(tt0.stations.clone(), tt0.trips.clone(), vec!["Line".into()], tt0.connections.clone(), &[(2, 3, 2400)], None);
+        let inp = Input { tt: &tt, shapes: None, streets: &s, from: End::station(&tt, 0).unwrap(), to: End::station(&tt, 3).unwrap(), time: 8 * 3600, arrive_by: false, date: Date::from_ymd(2026, 12, 21), city: City::Melbourne, settings: Settings::default() };
+        let views = plan(&inp).unwrap();
+        let labels: Vec<&str> = views.iter().map(|v| v.label.as_str()).collect();
+        assert!(!labels.iter().any(|l| l.starts_with("Ride to S")), "{labels:?}");
+        assert!(labels.iter().any(|l| l.starts_with("Bike on board")), "{labels:?}");
+        assert!(labels.iter().any(|l| l.starts_with("Bike, ")), "{labels:?}");
+    }
+
+    #[test]
     fn a_walk_between_stations_is_no_train() {
         let (tt, s) = world();
         // From T to B there's only the walk: no "Train from T" that walks, and no riding to a
@@ -755,7 +779,7 @@ mod tests {
         conns.push(Connection { from: 1, to: 2, departure: 8 * 3600 + 480, arrival: 8 * 3600 + 780, trip: 1, line: 0, platforms: [0, 0] });
         let mut trips = tt0.trips.clone();
         trips.push(TripInfo { gtfs_id: "t2".into(), line: 0, headsign: "T".into(), parts: vec![] });
-        let tt = Timetable::new(tt0.stations.clone(), trips, vec!["Line".into()], conns, &[(2, 3, 900)], None);
+        let tt = Timetable::new(tt0.stations.clone(), trips, vec!["Line".into()], conns, &[(2, 3, 480)], None);
         let inp = Input { tt: &tt, shapes: None, streets: &s, from: End::station(&tt, 1).unwrap(), to: End::station(&tt, 3).unwrap(), time: 8 * 3600, arrive_by: false, date: Date::from_ymd(2026, 12, 21), city: City::Melbourne, settings: Settings::default() };
         let views = plan(&inp).unwrap();
         let labels: Vec<&str> = views.iter().map(|v| v.label.as_str()).collect();

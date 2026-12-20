@@ -419,7 +419,8 @@ and new planning ones under Trips. Each setting is described below.
   bus, ferry) from it is listed too. No option rides away from the start to catch a train
   back past it. Any of them pins like a trip by public transport, a ride on its own too: the
   Pinned view and the widgets show the ride with the train between. A ride over the longest
-  ride setting isn't listed. With Sections set to bikes only, nothing after a ride is a bus.
+  ride setting isn't listed, nor a trip with a train that gets in more than ten minutes (or a
+  quarter of the trip) after the best way. With Sections set to bikes only, nothing after a ride is a bus.
 - **Navigate** (on the Map tab, under a bike or scooter option, and Navigate here on a map
   spot, planned on its own so the trip on Plan or Ride stays) opens the **riding screen**: the map follows you, turned the way you're going
   (Overview shows the whole route), the next thing to do in big writing with its arrow and

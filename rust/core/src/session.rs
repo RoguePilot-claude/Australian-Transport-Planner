@@ -1285,6 +1285,7 @@ fn ride_view(trip: &crate::current::CurrentTrip, trains: Vec<OptionView>) -> Opt
         ..Default::default()
     };
     let mut v = trains.into_iter().next().unwrap_or_default();
+    let train_arrive = v.arrive_at;
     let before: Vec<LegView> = trip.rides.iter().filter(|r| !r.after).map(leg).collect();
     let after: Vec<LegView> = trip.rides.iter().filter(|r| r.after).map(leg).collect();
     let mut legs = before;
@@ -1297,6 +1298,20 @@ fn ride_view(trip: &crate::current::CurrentTrip, trains: Vec<OptionView>) -> Opt
     v.arrive_at = v.legs.last().map_or(trip.arrive_at, |l| l.end);
     v.arrive = clock(v.arrive_at);
     v.minutes = (((v.arrive_at - v.depart_at) + 30) / 60).max(1).to_string();
+    // "Arrives about 16:34" is the train's: with a ride after it, when the ride gets in.
+    if trip.rides.iter().any(|r| r.after) {
+        if let Some(i) = v.live_summary.find("Arrives about ") {
+            let at = i + "Arrives about ".len();
+            let hm = v.live_summary.get(at..at + 5).unwrap_or("");
+            let parsed = hm.split_once(':').and_then(|(h, m)| Some(h.parse::<Seconds>().ok()? * 3600 + m.parse::<Seconds>().ok()? * 60));
+            if let Some(t) = parsed {
+                // The train's time is on the clock: put it on the trip's day as the plan has it.
+                let t = t + (train_arrive.div_euclid(86_400)) * 86_400;
+                let late = t - train_arrive;
+                v.live_summary.replace_range(at..at + 5, &clock(v.arrive_at + late.max(0)));
+            }
+        }
+    }
     if v.changes.is_empty() {
         v.changes = "0".into();
     }
