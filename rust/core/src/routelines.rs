@@ -536,6 +536,17 @@ pub const NETWORK_COLOURS: [u32; 12] = [
 /// line each.
 pub const NETWORK_MAX_SIDE_BY_SIDE: usize = 5;
 
+/// The network map shows each route in its own colour, side by side, once a map pixel is
+/// under this many metres; further out each road shows once, by how many routes run on it.
+/// Buses: about 4 km across a phone, where a suburb's routes can still be told apart.
+pub fn network_side_by_side_below(mode: Mode) -> f64 {
+    match mode {
+        Mode::Bus => 10.0,
+        Mode::Tram => 40.0,
+        Mode::Train | Mode::Ferry => f64::INFINITY,
+    }
+}
+
 /// Grey for a stretch with more routes than [NETWORK_MAX_SIDE_BY_SIDE].
 pub const NETWORK_MANY: u32 = 0xFF80_8890;
 
@@ -708,6 +719,18 @@ impl LineMap {
         };
         let step = if view.metres_per_pixel() > 30.0 { 3.0 } else { 1.5 };
         let fade = |c: u32| if faded { (c & 0x00FF_FFFF) | 0x5500_0000 } else { c };
+        // Further out than this, a busy network's routes side by side are a tangle: each road
+        // shows once, deeper and wider the more routes run on it, until a closer look.
+        if view.metres_per_pixel() > network_side_by_side_below(self.mode) {
+            return near(&self.busier.grid, self.busier.strokes.len(), view, margin)
+                .into_iter()
+                .map(|i| {
+                    let (pts, color, w) = &self.busier.strokes[i as usize];
+                    LinePath { color: fade(*color), width: *w, path: view.path_within(pts, margin, step) }
+                })
+                .filter(|p| !p.path.is_empty())
+                .collect();
+        }
         let mut groups: Vec<(u32, u32, String)> = Vec::new();
         let mut add = |color: u32, w: f64, path: String| {
             if path.is_empty() {
@@ -1013,6 +1036,12 @@ mod tests {
         // Along the shared road the two routes are a line's width apart, not on top of each other.
         let first_y = |p: &str| p.split_whitespace().nth(2).and_then(|v| v.parse::<f64>().ok()).unwrap();
         assert!((first_y(&p200) - first_y(&p207)).abs() > 2.0, "{p200} / {p207}");
+        // Further out, the buses' roads show once each, in the bus shades by how busy.
+        let mut far = view;
+        far.centre_on(LatLon::new(c.0, c.1), 50.0);
+        let pal = Palette::of(Mode::Bus);
+        let overview = map.network_paths(&far, false);
+        assert!(!overview.is_empty() && overview.iter().all(|p| pal.busier.contains(&p.color)), "{overview:?}");
         // Faded for a tapped stop's routes on top.
         assert!(map.network_paths(&view, true).iter().all(|p| p.color >> 24 < 0xFF));
         // The map fits around every line.

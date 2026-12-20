@@ -216,8 +216,21 @@ fn network_maps(feed: &Feed) {
         let (w, h) = (412.0, 760.0);
         let mut view = View::new(w, h);
         view.fit(b, 12.0);
+        draw_network(&m, &view, &dir.join(format!("network_{name}.svg")));
+        // A closer look, where a busy network's routes show side by side.
+        let close = trainplanner_core::routelines::network_side_by_side_below(mode);
+        if close.is_finite() {
+            view.centre_on(view.centre(), close * 0.9);
+            draw_network(&m, &view, &dir.join(format!("network_{name}_close.svg")));
+        }
+    }
+}
+
+fn draw_network(m: &trainplanner_core::routelines::LineMap, view: &trainplanner_core::map::View, path: &Path) {
+    {
+        let (w, h) = (view.width, view.height);
         let mut svg = format!("<svg xmlns='http://www.w3.org/2000/svg' width='{w}' height='{h}'><rect width='100%' height='100%' fill='#ffffff'/>");
-        for p in m.network_paths(&view, false) {
+        for p in m.network_paths(view, false) {
             let (a, r, g, bl) = (p.color >> 24, (p.color >> 16) & 255, (p.color >> 8) & 255, p.color & 255);
             svg += &format!(
                 "<path d='{}' fill='none' stroke='rgb({r},{g},{bl})' stroke-opacity='{:.2}' stroke-width='{}' stroke-linejoin='round'/>",
@@ -227,7 +240,9 @@ fn network_maps(feed: &Feed) {
             );
         }
         svg += "</svg>";
-        let _ = std::fs::create_dir_all(dir);
-        let _ = std::fs::write(dir.join(format!("network_{name}.svg")), svg);
+        if let Some(dir) = path.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        let _ = std::fs::write(path, svg);
     }
 }
