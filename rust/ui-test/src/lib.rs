@@ -851,6 +851,10 @@ mod talkback {
         let tomorrow = access::find(&nodes, "button", "Tomorrow").expect("Tomorrow");
         assert!(today.selected && !tomorrow.selected);
         assert_eq!(access::speakable("⇅ Swap"), "Swap");
+        assert_eq!(access::offset_words("Tram 75, 4 min, 14:46, -8"), "Tram 75, 4 min, 14:46, 8 min early");
+        assert_eq!(access::offset_words("+3"), "3 min late");
+        assert_eq!(access::offset_words("+0"), "on time");
+        assert_eq!(access::offset_words("Route 3-8, +1"), "Route 3-8, 1 min late");
         assert_eq!(access::speakable("Next train 15 min · arrives 09:25"), "Next train 15 min, arrives 09:25");
 
         // The map: its buttons are read, with names, but not what's drawn on it.

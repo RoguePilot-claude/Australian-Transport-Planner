@@ -435,6 +435,8 @@ struct App {
     /// Nearest was tapped with TalkBack on, for this box (1 From, 2 To): the nearest stops are
     /// listed under it once the position comes.
     near_list: Option<i32>,
+    /// When a line under a trip box was last picked (see [box_focused]).
+    picked_at: Option<Instant>,
     /// The walking map: what it's doing now (empty when idle) or what went wrong, and a count
     /// so only the newest preparation is kept.
     walk_status: String,
@@ -625,6 +627,7 @@ pub fn run(base_dir: PathBuf, external_dir: Option<PathBuf>) -> Result<(), slint
         place_at: None,
         suggest_near: false,
         near_list: None,
+        picked_at: None,
         walk_status: String::new(),
         walk_working: false,
         walk_generation: 0,
@@ -762,6 +765,11 @@ fn talkback_tick(ui: &AppWindow) {
             if t.on != on {
                 log::info!("talkback: {}", if on { "on" } else { "off" });
                 t.sent.clear();
+                // What was sent before is out of date: a double tap still queued for it
+                // (TalkBack being turned on or off) does nothing rather than tap whatever is
+                // at that place in the list now.
+                t.generation += 1;
+                t.elements.clear();
             }
             t.on = on;
             t.window = Some(ui.as_weak());
@@ -976,6 +984,11 @@ fn box_edited(ui: &AppWindow, app: &Shared, which: i32, text: &str) {
 
 /// Tapping into a trip box offers the last few stations planned.
 fn box_focused(ui: &AppWindow, app: &Shared, which: i32) {
+    // Picking a line under the box puts the cursor at the end of the name, which can give the
+    // box the focus (with TalkBack, the double tap was on the line): no list again for that.
+    if app.lock().unwrap().picked_at.is_some_and(|t| t.elapsed() < Duration::from_millis(800)) {
+        return;
+    }
     let list = recent::suggestions(&app.lock().unwrap().recent, &box_text(ui, which));
     set_box_matches(ui, which, list);
     set_box_matches(ui, 3 - which, Vec::new());
@@ -989,6 +1002,7 @@ fn box_picked(ui: &AppWindow, app: &Shared, which: i32, name: SharedString) {
         return;
     }
     talkback_say(&format!("{} is {name}", if which == 2 { "To" } else { "From" }));
+    app.lock().unwrap().picked_at = Some(Instant::now());
     set_box_text(ui, which, name);
     set_box_matches(ui, which, Vec::new());
     show_favourites(ui, app);
@@ -1826,13 +1840,29 @@ fn wire_map_view(ui: &AppWindow, app: &Shared) {
     let a = app.clone();
     ui.on_map_me(move || {
         let ui = weak.unwrap();
-        {
+        let known = {
             let mut g = a.lock().unwrap();
-            let Some(p) = g.me else { return };
-            g.follow = None;
-            g.centre_pending = Some((p, 2.0));
+            match g.me {
+                Some(p) => {
+                    g.follow = None;
+                    g.centre_pending = Some((p, 2.0));
+                    true
+                }
+                None => false,
+            }
+        };
+        if known {
+            draw_map(&ui, &a);
+        } else {
+            {
+                let mut g = a.lock().unwrap();
+                g.follow = None;
+                g.loc_asked = true;
+                g.loc_later = false;
+                save_location(&g);
+            }
+            locate(&ui, &a, true);
         }
-        draw_map(&ui, &a);
     });
     let weak = ui.as_weak();
     let a = app.clone();
@@ -3812,7 +3842,9 @@ fn draw_map(ui: &AppWindow, app: &Shared) {
         g.drawn_trains = trains;
         show_vehicles(ui, &g, &view);
     }
-    ui.set_map_has_me(me.is_some());
+    // Me shows before the first position comes (just after a restart, say): tapping it finds
+    // where you are and centres there.
+    ui.set_map_has_me(true);
     ui.set_map_vb_w(0.0);
     ui.set_map_network(network.into());
     ui.set_map_lines(ModelRc::new(VecModel::from(lines)));

@@ -155,7 +155,7 @@ pub fn walk(root: &impl ElementRoot, width: f32, height: f32) -> (Vec<Node>, Vec
         if matches!(kind, "text" | "image") && hidden.iter().any(|h| h.contains(&print(&e))) {
             continue;
         }
-        let mut label = speakable(&e.accessible_label().unwrap_or_default());
+        let mut label = offset_words(&speakable(&e.accessible_label().unwrap_or_default()));
         let value = e.accessible_value().unwrap_or_default().trim().to_string();
         if kind == "edit" && label.is_empty() {
             // A box with no name of its own says what it's for, from its grey hint.
@@ -190,6 +190,26 @@ pub fn speakable(label: &str) -> String {
         })
         .collect();
     kept.split_whitespace().collect::<Vec<_>>().join(" ").replace(" ,", ",").trim_matches(',').trim().to_string()
+}
+
+/// A live delay printed as a bare number ("+3", "-8", "+0"), in words: TalkBack would say
+/// "minus eight". Each comma-separated part of a label that is one is changed.
+pub fn offset_words(label: &str) -> String {
+    let words = |part: &str| -> Option<String> {
+        let (sign, digits) = part.split_at(part.find(|c: char| c.is_ascii_digit())?);
+        if !matches!(sign, "+" | "-") || digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        let n: u32 = digits.parse().ok()?;
+        Some(match (sign, n) {
+            (_, 0) => "on time".to_string(),
+            ("+", 1) => "1 min late".to_string(),
+            ("+", n) => format!("{n} min late"),
+            (_, 1) => "1 min early".to_string(),
+            (_, n) => format!("{n} min early"),
+        })
+    };
+    label.split(", ").map(|p| words(p.trim()).unwrap_or_else(|| p.to_string())).collect::<Vec<_>>().join(", ")
 }
 
 /// Writing inside a button (or tab, box…) is read as part of it, so it goes, and so does a
