@@ -1,6 +1,5 @@
 package au.trainplanner.rust;
 
-import android.accessibilityservice.AccessibilityServiceInfo;
 import android.app.Activity;
 import android.content.Context;
 import android.graphics.Rect;
@@ -88,11 +87,10 @@ public final class AccessBridge {
         AccessibilityManager am = (AccessibilityManager) context.getSystemService(Context.ACCESSIBILITY_SERVICE);
         boolean on = false;
         if (am != null) {
-            on = am.isTouchExplorationEnabled();
-            if (!on) {
-                List<AccessibilityServiceInfo> spoken = am.getEnabledAccessibilityServiceList(AccessibilityServiceInfo.FEEDBACK_SPOKEN);
-                on = spoken != null && !spoken.isEmpty();
-            }
+            // Touch exploration is on while TalkBack (or another screen reader) is. The app
+            // doesn't list the phone's accessibility services: that's what apps that misuse
+            // them do, and Play Protect counts it against an app.
+            on = am.isEnabled() && am.isTouchExplorationEnabled();
         }
         if (on && !installed && context instanceof Activity) {
             install((Activity) context);
