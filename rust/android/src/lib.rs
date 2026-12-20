@@ -3536,6 +3536,7 @@ fn start_ride(ui: &AppWindow, a: &Shared, v: &OptionView) {
                 ui.set_ride_banner(banner.into());
                 ride::set_muted(ui.get_nav_muted());
                 ui.set_nav_follow(true);
+                ui.set_nav_free(false);
                 ui.set_nav_open(true);
                 location::follow(true);
                 nav_changed(ui, a);
@@ -3555,7 +3556,7 @@ fn nav_changed(ui: &AppWindow, app: &Shared) {
     }
     {
         let mut g = app.lock().unwrap();
-        if !ui.get_nav_open() || !ui.get_nav_follow() {
+        if (!ui.get_nav_open() || !ui.get_nav_follow()) && !ui.get_nav_free() {
             // The whole route, on the ordinary map or the riding screen's overview.
             g.fit_pending = true;
         }
@@ -3614,7 +3615,8 @@ fn nav_tick(ui: &AppWindow, app: &Shared) {
     ui.set_nav_info(info.into());
     // Darker from evening to early morning.
     ui.set_nav_night(!(6 * 3600..20 * 3600 + 1800).contains(&(now % 86400)));
-    if ui.get_nav_follow() {
+    // Following you, unless the map was moved by hand (then left where it was put).
+    if ui.get_nav_follow() && !ui.get_nav_free() {
         if let Some(v) = &sc.view {
             let mut g = app.lock().unwrap();
             // About 1.2 m a pixel, closer at walking pace.

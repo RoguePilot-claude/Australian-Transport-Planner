@@ -425,7 +425,8 @@ and new planning ones under Trips. Each setting is described below.
   (Overview shows the whole route), the next thing to do in big writing with its arrow and
   distance, the street you're on, arrival time, distance left, speed, range left with a
   motor and a longest-ride setting, the train part of a ride and train trip, and "Off the
-  route" while it finds a new way. It darkens in the evening. Big buttons, for gloves:
+  route" while it finds a new way. Drag or pinch its map to look around (it turns north up
+  and stays put); Re-centre goes back to following you. It darkens in the evening. Big buttons, for gloves:
   Mute, Overview, Screen on (keeps the screen from going dark) and End; Back goes to the
   map and Open brings it back, with directions going on. Directions are spoken turn by
   turn as you ride, with the screen off or the phone in a pocket on Android (a location

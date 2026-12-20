@@ -2049,6 +2049,9 @@ export component AppWindow inherits Window {
     in property <bool> nav-night;
     in-out property <bool> nav-muted;
     in-out property <bool> nav-follow: true;
+    // The riding screen's map moved by hand: north up and left where it was put, until
+    // Re-centre.
+    in-out property <bool> nav-free;
     in-out property <bool> nav-screen-on: true;
     callback nav-changed();
     // Which sections show (Settings > Trips, and the first-open question): 0 both Plan and
@@ -4173,7 +4176,7 @@ export component AppWindow inherits Window {
                 height: nav-screen.diag;
                 x: (root.width - self.width) / 2;
                 y: root.height * 0.62 - self.height / 2;
-                transform-rotation: root.nav-follow ? -root.nav-heading * 1deg : 0deg;
+                transform-rotation: root.nav-follow && !root.nav-free ? -root.nav-heading * 1deg : 0deg;
                 network: root.map-network;
                 lines: root.map-lines;
                 routes: root.map-routes;
@@ -4188,19 +4191,21 @@ export component AppWindow inherits Window {
                 me-x: root.map-me-x;
                 me-y: root.map-me-y;
                 me-r: root.map-me-r;
-                me-shown: root.map-me-shown && !root.nav-follow;
+                me-shown: root.map-me-shown && (!root.nav-follow || root.nav-free);
                 vb-x: root.map-vb-x;
                 vb-y: root.map-vb-y;
                 vb-w: root.map-vb-w;
                 vb-h: root.map-vb-h;
                 resized(w, h) => { root.map-resized(w, h); }
+                // Dragged or pinched: it stops following you until Re-centre.
+                pan(x, y) => { root.nav-free = true; root.map-pan(x, y); }
+                zoom(f) => { root.nav-free = true; root.map-zoom(f); }
+                zoom-at(f, x, y) => { root.nav-free = true; root.map-zoom-at(f, x, y); }
             }
             // Darker at night.
             if root.nav-night: Rectangle { background: #00000055; }
-            // The map follows you: it isn't dragged here.
-            TouchArea { }
             // You, in the middle, going up the screen.
-            if root.nav-follow: Path {
+            if root.nav-follow && !root.nav-free: Path {
                 x: root.width / 2 - 18px;
                 y: root.height * 0.62 - 18px;
                 width: 36px;
@@ -4252,6 +4257,20 @@ export component AppWindow inherits Window {
                 }
             }
         }
+        // Back to following you, turned the way you're going, at the riding zoom.
+        if root.nav-free: Rectangle {
+            x: root.width - self.width - 12px;
+            y: root.height - bottom.height - self.height - 34px;
+            width: recentre.preferred-width + 28px;
+            height: 48px;
+            border-radius: 24px;
+            background: #1a73e8;
+            accessible-role: button;
+            accessible-label: "Re-centre: follow me again";
+            accessible-action-default => { root.nav-free = false; root.nav-follow = true; root.nav-changed(); }
+            recentre := Text { text: "Re-centre"; font-size: 16px * Type.scale; font-weight: 700; color: #ffffff; horizontal-alignment: center; vertical-alignment: center; width: parent.width; height: parent.height; }
+            TouchArea { clicked => { root.nav-free = false; root.nav-follow = true; root.nav-changed(); } }
+        }
         // What's left, and the buttons.
         bottom := Rectangle {
             x: 0;
@@ -4278,7 +4297,7 @@ export component AppWindow inherits Window {
                 HorizontalLayout {
                     spacing: 8px;
                     BigButton { text: root.nav-muted ? "Sound on" : "Mute"; dark: root.nav-night; clicked => { root.nav-muted = !root.nav-muted; root.nav-changed(); } }
-                    BigButton { text: root.nav-follow ? "Overview" : "Follow"; dark: root.nav-night; clicked => { root.nav-follow = !root.nav-follow; root.nav-changed(); } }
+                    BigButton { text: root.nav-follow ? "Overview" : "Follow"; dark: root.nav-night; clicked => { root.nav-follow = !root.nav-follow; root.nav-free = false; root.nav-changed(); } }
                     BigButton { text: root.nav-screen-on ? "Screen on" : "Screen off"; spoken: root.nav-screen-on ? "Keep the screen on: on" : "Keep the screen on: off"; dark: root.nav-night; clicked => { root.nav-screen-on = !root.nav-screen-on; root.nav-changed(); } }
                     BigButton { text: "End"; spoken: "End the directions"; danger: true; dark: root.nav-night; clicked => { root.ride-stop(); root.nav-open = false; root.nav-changed(); } }
                 }
