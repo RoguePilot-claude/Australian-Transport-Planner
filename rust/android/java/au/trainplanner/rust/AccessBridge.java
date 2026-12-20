@@ -35,6 +35,7 @@ public final class AccessBridge {
         boolean enabled;
         int parent; // index in the list; -1: the window
         boolean selected;
+        boolean heading;
         boolean quiet; // a title saying the same as the box under it: TalkBack skips it
         int id; // the virtual view id
         final List<Integer> kids = new ArrayList<>();
@@ -166,6 +167,7 @@ public final class AccessBridge {
                 n.parent = Integer.parseInt(f[9]);
                 n.selected = f.length > 10 && "1".equals(f[10]);
                 n.quiet = f.length > 11 && "1".equals(f[11]);
+                n.heading = f.length > 12 && "1".equals(f[12]);
                 list.add(n);
             } catch (NumberFormatException e) {
                 // A line that doesn't read is left out.
@@ -454,6 +456,10 @@ public final class AccessBridge {
             }
             if ("text".equals(n.kind)) {
                 info.setText(n.label);
+                // A section's title: TalkBack's headings navigation stops on it.
+                if (n.heading && android.os.Build.VERSION.SDK_INT >= 28) {
+                    info.setHeading(true);
+                }
             } else if ("edit".equals(n.kind)) {
                 // TalkBack doesn't read a description on a box with something typed in it, so
                 // its name goes in as the hint: "Flinders Street, From, edit box".

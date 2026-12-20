@@ -772,13 +772,14 @@ mod talkback {
         let (nodes, elements) = access::walk(&app, W, H);
         assert_eq!(nodes.len(), elements.len());
         assert!(nodes.len() > 10, "{nodes:#?}");
-        // The tabs at the bottom are read, once each, after the page: the four of them.
+        // The tabs at the bottom are read, once each, before the page: the four of them, so
+        // a long page never stands between TalkBack and the tabs.
         let tabs: Vec<&str> = nodes.iter().filter(|n| n.kind == "tab").map(|n| n.label.as_str()).collect();
         assert_eq!(tabs, ["Explore", "Plan", "Pinned", "Settings, open"], "{nodes:#?}");
         let saved = nodes.iter().position(|n| n.kind == "tab" && n.label == "Pinned").expect("the Pinned tab");
         assert!(!nodes.iter().any(|n| n.kind == "text" && n.label == "Pinned"), "the tab's own writing isn't read twice");
         let city = nodes.iter().position(|n| n.kind == "combo" && n.label == "City").expect("the City box");
-        assert!(city < saved, "top to bottom");
+        assert!(saved < city, "the tabs first");
         assert_eq!(nodes[city].value, "Melbourne");
         // Settings scrolls, so the City box is in a scrolling part.
         let scroll = nodes[city].parent.expect("in the scrolling part");
@@ -790,7 +791,10 @@ mod talkback {
         let text = access::encode(7, &nodes, 2.0);
         assert!(text.starts_with("ATP-A11Y 7\n"));
         assert_eq!(text.lines().count(), nodes.len() + 1);
-        assert!(text.lines().all(|l| l.starts_with("ATP") || l.split('\t').count() == 12));
+        assert!(text.lines().all(|l| l.starts_with("ATP") || l.split('\t').count() == 13));
+        // Settings' group titles are headings, for TalkBack's moving by headings; the rest isn't.
+        assert!(nodes.iter().any(|n| n.heading && n.kind == "text"), "{nodes:#?}");
+        assert!(nodes.iter().all(|n| !n.heading || n.kind == "text"), "{nodes:#?}");
         // The box's title isn't read again on its own ("City", then "City, Melbourne").
         assert!(!nodes.iter().any(|n| n.kind == "text" && n.label == "City" && !n.quiet), "{nodes:#?}");
         // The title is written inside the box's own row, so it goes with the box whether or not
@@ -856,7 +860,9 @@ mod talkback {
         assert_eq!(access::offset_words("+0"), "on time");
         assert_eq!(access::offset_words("Route 3-8, +1"), "Route 3-8, 1 min late");
         // Train, Ride and Both, with the one chosen said; none with public transport only.
-        assert!(access::find(&nodes, "button", "Train, chosen").is_some(), "{nodes:#?}");
+        // The chosen one is selected, not renamed, so TalkBack keeps its place on a tapped chip.
+        assert!(access::find(&nodes, "button", "Train").is_some_and(|n| n.selected), "{nodes:#?}");
+        assert!(access::find(&nodes, "button", "Ride").is_some_and(|n| !n.selected), "{nodes:#?}");
         assert!(access::find(&nodes, "button", "Ride").is_some() && access::find(&nodes, "button", "Both").is_some(), "{nodes:#?}");
         app.set_sections(1);
         tick();

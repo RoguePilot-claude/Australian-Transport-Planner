@@ -13,6 +13,8 @@ use std::ops::ControlFlow;
 /// Set as `accessible-id` on an overlay that covers the screen (a dialog): what's under it
 /// isn't listed while it shows, as TalkBack would read it otherwise.
 pub const MODAL: &str = "modal";
+/// The accessible-id that marks a section's title as a heading.
+pub const HEADING: &str = "heading";
 
 /// Set as `accessible-id` on the map: TalkBack reads its buttons but not what's drawn on it.
 pub const MAP: &str = "map";
@@ -34,6 +36,8 @@ pub struct Node {
     pub enabled: bool,
     /// The one picked of a set (Today, Tomorrow).
     pub selected: bool,
+    /// A section's title (accessible-id "heading"), for TalkBack's moving by headings.
+    pub heading: bool,
     /// A title that says the same as the box under it ("City" over the City box): kept in the
     /// list, so it doesn't come and go as the box scrolls into view, but TalkBack skips it.
     pub quiet: bool,
@@ -140,7 +144,7 @@ pub fn walk(root: &impl ElementRoot, width: f32, height: f32) -> (Vec<Node>, Vec
             if top < r[1] - 2.0 {
                 value.push('b');
             }
-            let node = Node { kind: "scroll", label: String::new(), value, rect: r, checked: None, enabled: true, selected: false, quiet: false, parent };
+            let node = Node { kind: "scroll", label: String::new(), value, rect: r, checked: None, enabled: true, selected: false, heading: false, quiet: false, parent };
             scrolls.push((found.len(), inner));
             found.push((node, Some(e)));
             continue;
@@ -148,7 +152,7 @@ pub fn walk(root: &impl ElementRoot, width: f32, height: f32) -> (Vec<Node>, Vec
         // A text box's clear button (the ×) is a picture with no role or name of its own.
         if ty == "LineEditClearIcon" {
             let label = if last_box.is_empty() { "Clear".to_string() } else { format!("Clear {last_box}") };
-            found.push((Node { kind: "button", label, value: String::new(), rect: r, checked: None, enabled: true, selected: false, quiet: false, parent }, Some(e)));
+            found.push((Node { kind: "button", label, value: String::new(), rect: r, checked: None, enabled: true, selected: false, heading: false, quiet: false, parent }, Some(e)));
             continue;
         }
         let Some(kind) = e.accessible_role().and_then(kind) else { continue };
@@ -173,7 +177,8 @@ pub fn walk(root: &impl ElementRoot, width: f32, height: f32) -> (Vec<Node>, Vec
         let checked = if matches!(kind, "check" | "switch") { e.accessible_checked() } else { None };
         let enabled = e.accessible_enabled().unwrap_or(true);
         let selected = e.accessible_item_selected().unwrap_or(false);
-        found.push((Node { kind, label, value, rect: r, checked, enabled, selected, quiet: false, parent }, Some(e)));
+        let heading = kind == "text" && e.accessible_id().is_some_and(|id| id == HEADING);
+        found.push((Node { kind, label, value, rect: r, checked, enabled, selected, heading, quiet: false, parent }, Some(e)));
     }
     tidy(&mut found);
     order(found)
@@ -289,9 +294,10 @@ fn tidy(found: &mut Vec<(Node, Option<ElementHandle>)>) {
 fn order(found: Vec<(Node, Option<ElementHandle>)>) -> (Vec<Node>, Vec<ElementHandle>) {
     let kids = |p: Option<usize>| {
         // The order app.slint has them in (which reads as a page does, column by column on the
-        // map), with the tabs along the bottom last though they're written before the page.
+        // map), with the tabs first: a long page (Pinned, Settings) would otherwise take a
+        // hundred swipes to reach them.
         let mut k: Vec<usize> = (0..found.len()).filter(|&i| found[i].0.parent == p).collect();
-        k.sort_by_key(|&i| found[i].0.kind == "tab");
+        k.sort_by_key(|&i| found[i].0.kind != "tab");
         k
     };
     fn has_any(found: &[(Node, Option<ElementHandle>)], i: usize) -> bool {
@@ -325,7 +331,7 @@ fn order(found: Vec<(Node, Option<ElementHandle>)>) -> (Vec<Node>, Vec<ElementHa
 /// The list for AccessBridge.java: a first line `ATP-A11Y <generation>`, then a line for each
 /// node with its kind, label, value, x, y, width and height in the phone's pixels (`scale` to
 /// a logical pixel), checked (-1 not a check box, 0, 1), enabled (0, 1), parent (-1 none)
-/// selected (0, 1) and quiet (0, 1), split by tabs.
+/// selected (0, 1), quiet (0, 1) and heading (0, 1), split by tabs.
 pub fn encode(generation: u64, nodes: &[Node], scale: f32) -> String {
     encode_scrolled(generation, nodes, scale, None)
 }
@@ -341,7 +347,7 @@ pub fn encode_scrolled(generation: u64, nodes: &[Node], scale: f32, scrolled: Op
     for n in nodes {
         let px = |v: f32| (v * scale).round() as i32;
         out += &format!(
-            "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\n",
+            "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\n",
             n.kind,
             clean(&n.label),
             clean(&n.value),
@@ -354,6 +360,7 @@ pub fn encode_scrolled(generation: u64, nodes: &[Node], scale: f32, scrolled: Op
             n.parent.map(|p| p as i32).unwrap_or(-1),
             n.selected as i32,
             n.quiet as i32,
+            n.heading as i32,
         );
     }
     out

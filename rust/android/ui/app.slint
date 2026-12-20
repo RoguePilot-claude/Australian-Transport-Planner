@@ -208,7 +208,7 @@ export global Look {
             return t == 0 ? "Trip planner" : t == 4 ? "My trip" : t == 1 ? "Map" : "More";
         }
         if id == 11 {
-            return t == 0 ? "Explore" : t == 4 ? "Live" : t == 1 ? "Map" : "More";
+            return t == 0 ? "Plan" : t == 4 ? "Live" : t == 1 ? "Map" : "More";
         }
         return t == 0 ? "Plan" : t == 4 ? "Pinned" : t == 1 ? "Explore" : "Settings";
     }
@@ -221,7 +221,7 @@ export global Look {
             return t == 0 ? "Trip planner" : t == 4 ? "My trip" : t == 1 ? "Map" : "More";
         }
         if id == 11 {
-            return t == 0 ? "Explore" : t == 4 ? "Live navigation" : t == 1 ? "Map" : "More";
+            return t == 0 ? "Plan a trip" : t == 4 ? "Live navigation" : t == 1 ? "Map" : "More";
         }
         return t == 0 ? "Plan a trip" : t == 4 ? "Pinned trip" : t == 1 ? "Explore" : t == 3 ? "Settings" : "Trains";
     }
@@ -370,10 +370,12 @@ component SettingsGroup inherits VerticalLayout {
     in property <string> text;
     // Room above it, so each group reads as its own.
     padding-top: 12px;
-    Text { text: root.text; font-size: 16px * Type.scale; font-weight: 700; color: Look.ink; wrap: word-wrap; }
+    // Headings for TalkBack: swiping by headings goes group by group (access.rs).
+    Text { text: root.text; accessible-id: "heading"; font-size: 16px * Type.scale; font-weight: 700; color: Look.ink; wrap: word-wrap; }
 }
 
 component SectionTitle inherits Text {
+    accessible-id: "heading";
     font-size: (Look.legacy ? 14px : 12px) * Type.scale;
     // A long one goes onto a second line with big writing, rather than off the screen.
     wrap: word-wrap;
@@ -616,7 +618,11 @@ component Chip inherits Rectangle {
     in property <length> pad: 12px;
     callback clicked();
     accessible-role: button;
-    accessible-label: root.text + (root.active ? ", chosen" : "");
+    // Chosen or not is said as "selected", not in its name, so TalkBack keeps its place on
+    // the chip when it's tapped.
+    accessible-label: root.text;
+    accessible-item-selectable: true;
+    accessible-item-selected: root.active;
     accessible-action-default => { root.clicked(); }
     height: 34px * Type.scale;
     min-width: root.pad == 12px ? 56px : 40px;
@@ -1872,6 +1878,32 @@ component BusNote inherits Rectangle {
     }
 }
 
+// A box's suggestions, one row each; `title` says which box when they're away from it.
+component MatchList inherits VerticalLayout {
+    in property <[string]> matches;
+    in property <string> title;
+    callback picked(string);
+    spacing: 4px;
+    if root.title != "" && root.matches.length > 0: Text { text: root.title; font-size: 13px * Type.scale; color: Look.ink.with-alpha(0.7); }
+    for m in root.matches: Rectangle {
+        height: 44px;
+        border-radius: 6px;
+        background: ta.pressed ? Look.accent.with-alpha(0.2) : Look.surface;
+        Text {
+            x: 12px;
+            text: m;
+            vertical-alignment: center;
+            height: parent.height;
+            color: Look.ink;
+        }
+        ta := TouchArea {
+            accessible-role: button;
+            accessible-label: m;
+            clicked => { root.picked(m); }
+        }
+    }
+}
+
 component StationField inherits VerticalLayout {
     in property <string> label;
     in-out property <string> text;
@@ -1907,29 +1939,22 @@ component StationField inherits VerticalLayout {
         if root.near-button: Btn { text: root.near-text; clicked => { root.near-pick(); } }
         if root.map-button: Btn { text: "Map"; clicked => { root.map-pick(); } }
     }
-    for m in matches: Rectangle {
-        height: 44px;
-        border-radius: 6px;
-        background: ta.pressed ? Look.accent.with-alpha(0.2) : Look.surface;
-        Text {
-            x: 12px;
-            text: m;
-            vertical-alignment: center;
-            height: parent.height;
-            color: Look.ink;
-        }
-        ta := TouchArea {
-            accessible-role: button;
-            accessible-label: m;
-            clicked => {
-                root.picked(m);
-                // The name picked replaces what was typed: the cursor goes to its end, not
-                // where it was in the half-typed word (the offset is kept within the text).
-                field.set-selection-offsets(2147483647, 2147483647);
-            }
+    // Plan's From box shows its list under the To box instead (see MatchList), so an open
+    // list never moves To out from under a finger.
+    in property <bool> list-here: true;
+    // A name picked from a list elsewhere: the cursor goes to its end.
+    public function cursor-to-end() { field.set-selection-offsets(2147483647, 2147483647); }
+    if root.list-here: MatchList {
+        matches: root.matches;
+        picked(m) => {
+            root.picked(m);
+            // The name picked replaces what was typed: the cursor goes to its end, not
+            // where it was in the half-typed word (the offset is kept within the text).
+            root.cursor-to-end();
         }
     }
 }
+
 
 // A saved trip under the Plan tab's boxes: tap it to plan it the way it was saved (by train,
 // a ride, or both), ⇄ for the way back, × to take it off the list.
@@ -2250,6 +2275,9 @@ export component AppWindow inherits Window {
 
     in property <[FavRow]> favourites;
     in property <bool> is-favourite;
+    // A saved trip removed with ×, until Undo or the next change: its title.
+    in property <string> favourite-removed;
+    callback undo-remove-favourite();
     // Home and work, from Settings: the boxes, their suggestions, whether both are saved and
     // a line on what they're used for.
     in-out property <string> home-text;
@@ -2574,6 +2602,7 @@ export component AppWindow inherits Window {
                 }
                 Text {
                     property <string> title: Look.tab-title(root.tab);
+                    accessible-id: "heading";
                     text: Look.caps ? self.title.to-uppercase() : self.title;
                     font-size: 28px * Type.scale;
                     font-weight: 800;
@@ -2756,6 +2785,7 @@ export component AppWindow inherits Window {
                     label: "From";
                     text <=> root.from-text;
                     matches: root.from-matches;
+                    list-here: false;
                     edited(t) => { root.from-edited(t); }
                     focused => { root.from-focused(); }
                     picked(s) => { root.from-picked(s); }
@@ -2767,7 +2797,8 @@ export component AppWindow inherits Window {
                     if root.home-set: Btn { text: "Home"; spoken: "Home trip"; clicked => { root.home-trip(); } }
                     Btn { text: "⇅ Swap"; clicked => { root.swap(); } }
                     Btn {
-                        text: root.is-favourite ? "★ Saved" : "☆ Save trip";
+                        // Saved trips keep how they go: the same ends by train and as a ride are two.
+                        text: root.is-favourite ? "★ Saved" : ["☆ Save trip", "☆ Save ride", "☆ Save ride and train"][root.plan-mode];
                         enabled: root.from-text != "" && root.to-text != "";
                         clicked => { root.toggle-favourite(); }
                     }
@@ -2780,6 +2811,29 @@ export component AppWindow inherits Window {
                     focused => { root.to-focused(); }
                     picked(s) => { root.to-picked(s); }
                     map-pick => { root.pick-on-map(2); }
+                }
+                // From's suggestions, under both boxes: an open list never pushes To down
+                // under a finger on its way there.
+                if root.from-matches.length > 0: MatchList {
+                    title: "Pick From";
+                    matches: root.from-matches;
+                    picked(m) => {
+                        root.from-picked(m);
+                        from-field.cursor-to-end();
+                    }
+                }
+                // A saved trip just removed with ×: one tap puts it back.
+                if root.favourite-removed != "": HorizontalLayout {
+                    spacing: 8px;
+                    Text {
+                        horizontal-stretch: 1;
+                        text: "Removed " + root.favourite-removed + ".";
+                        wrap: word-wrap;
+                        vertical-alignment: center;
+                        font-size: 13px * Type.scale;
+                        color: Look.ink.with-alpha(0.8);
+                    }
+                    Btn { text: "Undo"; spoken: "Undo, put back " + root.favourite-removed; clicked => { root.undo-remove-favourite(); } }
                 }
                 // The saved trips, under the boxes: one tap plans one the way it was saved.
                 if root.results.length == 0 && root.favourites.length > 0: VerticalLayout {
@@ -3059,6 +3113,19 @@ export component AppWindow inherits Window {
                         }
                     }
                 }
+                // With a plan on screen the saved trips stay reachable, below it.
+                if root.results.length > 0 && root.favourites.length > 0: VerticalLayout {
+                    spacing: 6px;
+                    SectionTitle { text: "Saved trips"; }
+                    for f[i] in root.favourites: SavedTrip {
+                        title: f.title;
+                        tag: f.tag;
+                        enabled: root.ready && root.busy == "";
+                        plan => { root.plan-favourite(i, false); }
+                        back => { root.plan-favourite(i, true); }
+                        remove => { root.remove-favourite(i); }
+                    }
+                }
 
                 Rectangle { height: 40px; }
             }
@@ -3201,7 +3268,7 @@ export component AppWindow inherits Window {
                 spacing: 6px;
                 if !root.map-pinned: VerticalLayout {
                     alignment: center;
-                    Btn { text: "‹"; enabled: root.selected > 0; clicked => { root.select(root.selected - 1); } }
+                    Btn { text: "‹"; spoken: "Previous option"; enabled: root.selected > 0; clicked => { root.select(root.selected - 1); } }
                 }
                 VerticalLayout {
                     horizontal-stretch: 1;
@@ -3211,7 +3278,7 @@ export component AppWindow inherits Window {
                 }
                 if !root.map-pinned: VerticalLayout {
                     alignment: center;
-                    Btn { text: "›"; enabled: root.selected < root.results.length - 1; clicked => { root.select(root.selected + 1); } }
+                    Btn { text: "›"; spoken: "Next option"; enabled: root.selected < root.results.length - 1; clicked => { root.select(root.selected + 1); } }
                 }
             }
             // Spoken directions: start them for the route shown, then the next thing to do.
@@ -3469,7 +3536,7 @@ export component AppWindow inherits Window {
                 spacing: 8px;
                 alignment: start;
 
-                if root.layout == 0 || root.layout == 2: Text { text: root.layout == 2 ? Look.tab-title(3) : "Settings"; font-size: 24px * Type.scale; font-weight: 600; color: Look.ink; }
+                if root.layout == 0 || root.layout == 2: Text { accessible-id: "heading"; text: root.layout == 2 ? Look.tab-title(3) : "Settings"; font-size: 24px * Type.scale; font-weight: 600; color: Look.ink; }
                 Text {
                     text: "Tap a setting to see all its choices. Changes apply the next time you plan.";
                     font-size: 12px * Type.scale;
@@ -3869,9 +3936,9 @@ export component AppWindow inherits Window {
                 padding: 16px;
                 spacing: 12px;
                 alignment: start;
-                if root.layout == 0 || root.layout == 2: Text { text: Look.tab-title(4); font-size: 22px * Type.scale; font-weight: 600; color: Look.ink; }
+                if root.layout == 0 || root.layout == 2: Text { accessible-id: "heading"; text: Look.tab-title(4); font-size: 22px * Type.scale; font-weight: 600; color: Look.ink; }
                 if !root.has-pin: Text {
-                    text: root.pin-note != "" ? root.pin-note : "No trip pinned. Plan a trip on Plan (by train, a ride or both), open an option and tap Pin trip.";
+                    text: root.pin-note != "" ? root.pin-note : "No trip pinned. Plan a trip " + (root.layout == 3 ? "from the home screen" : "on " + Look.tab-name(0)) + " (by train, a ride or both), open an option and tap Pin trip.";
                     wrap: word-wrap;
                     color: Look.ink.with-alpha(0.8);
                 }
@@ -4039,7 +4106,7 @@ export component AppWindow inherits Window {
                     TouchArea { accessible-role: button; accessible-label: "Plan this trip"; clicked => { root.plan-favourite(0, false); } }
                 }
                 if root.favourites.length == 0: Text {
-                    text: "Save a trip on Plan (☆ Save trip), by train, a ride or both, and it shows here.";
+                    text: "Plan a trip and tap ☆ Save trip (by train, a ride or both), and it shows here.";
                     wrap: word-wrap;
                     font-size: 13px * Type.scale;
                     color: Look.ink.with-alpha(0.8);

@@ -324,6 +324,10 @@ struct App {
     plan_date: Option<Day>,
     planned_at: Option<Instant>,
     favourites: Vec<Favourite>,
+    /// The saved trip last removed with ×, and where it was, for Undo.
+    removed_favourite: Option<(usize, Favourite)>,
+    /// The riding screen was started from the Pinned card, so Unpin ends its directions too.
+    ride_from_pin: bool,
     live_key: String,
     live: Option<LiveFeed>,
     live_busy: bool,
@@ -407,6 +411,8 @@ struct App {
     navigate_pending: bool,
     /// The route being ridden with directions, shown on the map while they're on.
     ride_map: Option<JourneyMap>,
+    /// The ride being navigated: its title and line under it, for the map while it shows.
+    ride_entry: Option<(String, String)>,
     /// For a ride with a train: when each ride of it was planned to end, and when the whole
     /// trip gets in, for the riding screen's arrival time.
     ride_times: Option<(Vec<i32>, i32)>,
@@ -583,6 +589,8 @@ pub fn run(base_dir: PathBuf, external_dir: Option<PathBuf>) -> Result<(), slint
         plan_date: None,
         planned_at: None,
         favourites: favs,
+        removed_favourite: None,
+        ride_from_pin: false,
         live_key,
         live: None,
         live_busy: false,
@@ -618,6 +626,7 @@ pub fn run(base_dir: PathBuf, external_dir: Option<PathBuf>) -> Result<(), slint
         plan_ride: false,
         navigate_pending: false,
         ride_map: None,
+        ride_entry: None,
         ride_times: None,
         here_pending: None,
         me: None,
@@ -725,6 +734,10 @@ pub fn run(base_dir: PathBuf, external_dir: Option<PathBuf>) -> Result<(), slint
             let s = app.lock().unwrap().session.settings();
             show_exact_alarms(ui, s.get_off_minutes);
             apply_dark_mode(ui, s.dark_mode);
+        }
+        // Location allowed since Navigate asked: its note has done its job.
+        if ui.get_map_note() == ALLOW_LOCATION_NOTE && location::permission() == location::Permission::Granted {
+            ui.set_map_note("".into());
         }
         open_pinned_if_asked(ui, app);
         location_tick(ui, app);
@@ -1118,9 +1131,12 @@ fn wire_home_work(ui: &AppWindow, app: &Shared) {
         let _ = std::fs::write(dir.join(HOME_FILE), hw.encode());
         // The widget shows home and work from now on; Settings can pick a saved trip again.
         let _ = std::fs::write(dir.join(WIDGET_TRIP_FILE), home::WIDGET_HOME);
-        let (f, t) = hw.way_at(&settings, local_now().1);
-        ui.set_from_text(f.into());
-        ui.set_to_text(t.into());
+        // Plan's boxes get the trip only when they're empty: a trip already typed there stays.
+        if ui.get_from_text().trim().is_empty() && ui.get_to_text().trim().is_empty() {
+            let (f, t) = hw.way_at(&settings, local_now().1);
+            ui.set_from_text(f.into());
+            ui.set_to_text(t.into());
+        }
         show_home_work(&ui, &hw, "");
         show_favourites(&ui, &a);
         widget::refresh();
@@ -1295,7 +1311,9 @@ fn wire_plans(ui: &AppWindow, app: &Shared) {
                 favourites::add(&g.favourites, fav)
             };
             save_favourites(&g);
+            g.removed_favourite = None;
         }
+        ui.set_favourite_removed("".into());
         show_favourites(&ui, &a);
     });
     let weak = ui.as_weak();
@@ -1307,9 +1325,28 @@ fn wire_plans(ui: &AppWindow, app: &Shared) {
             if i < 0 || i as usize >= g.favourites.len() {
                 return;
             }
-            g.favourites.remove(i as usize);
+            let f = g.favourites.remove(i as usize);
+            ui.set_favourite_removed(f.title().into());
+            g.removed_favourite = Some((i as usize, f));
             save_favourites(&g);
         }
+        show_favourites(&ui, &a);
+    });
+    let weak = ui.as_weak();
+    let a = app.clone();
+    ui.on_undo_remove_favourite(move || {
+        let ui = weak.unwrap();
+        {
+            let mut g = a.lock().unwrap();
+            if let Some((i, f)) = g.removed_favourite.take() {
+                if !favourites::contains(&g.favourites, &f) {
+                    let at = i.min(g.favourites.len());
+                    g.favourites.insert(at, f);
+                    save_favourites(&g);
+                }
+            }
+        }
+        ui.set_favourite_removed("".into());
         show_favourites(&ui, &a);
     });
     let weak = ui.as_weak();
@@ -1318,6 +1355,8 @@ fn wire_plans(ui: &AppWindow, app: &Shared) {
         let ui = weak.unwrap();
         let Some(f) = a.lock().unwrap().favourites.get(i as usize).cloned() else { return };
         let f = if reverse { f.reversed() } else { f };
+        a.lock().unwrap().removed_favourite = None;
+        ui.set_favourite_removed("".into());
         // Planned the way it was saved: by train, a ride, or both, from and to its stops or spots.
         set_plan_mode(&ui, &a, f.mode);
         ui.set_from_text(f.from.clone().into());
@@ -1740,6 +1779,12 @@ fn wire_options(ui: &AppWindow, app: &Shared) {
     ui.on_unpin(move || {
         let ui = weak.unwrap();
         log::info!("unpin");
+        // Directions for the pinned ride end with the pin: nothing keeps talking about a
+        // trip that's gone. A ride started from the map for somewhere else keeps going.
+        let ride_was_pinned = std::mem::take(&mut a.lock().unwrap().ride_from_pin);
+        if ride_was_pinned && ui.get_ride_on() {
+            ui.invoke_ride_stop();
+        }
         let was_on_map = {
             let mut g = a.lock().unwrap();
             let selected_was_pinned = g.views.get(g.selected).is_some_and(|v| is_pinned(&g, v));
@@ -2272,6 +2317,7 @@ fn navigate_here(ui: &AppWindow, app: &Shared) {
             };
             ui.set_map_note("".into());
             ui.set_tab(1);
+            a.lock().unwrap().ride_from_pin = false;
             start_ride(&ui, &a, &v);
         });
     });
@@ -2343,10 +2389,15 @@ fn wire_map_picks(ui: &AppWindow, app: &Shared) {
     ui.on_stop_closed(move || {
         let ui = weak.unwrap();
         {
+            // Close shuts the panel for good: a spot or address under the stop goes too, and
+            // so does the list of stops near it, so the spot's panel doesn't come back.
             let mut g = a.lock().unwrap();
             g.picked = None;
             g.pair = None;
+            g.place = None;
         }
+        show_finds(&ui, &a, Vec::new());
+        ui.set_map_note("".into());
         show_stop(&ui, &a);
         draw_map(&ui, &a);
     });
@@ -2980,6 +3031,13 @@ fn rebuild_pin(ui: &AppWindow, app: &Shared) {
                         }
                     }
                 }
+                // Its rides too: found again from the timetable it has only the trains, and
+                // without them the Pinned card loses its riding screen mid-ride.
+                if let (Some(f), Some(old)) = (found.as_mut(), g.pinned.as_ref()) {
+                    if f.rides.is_empty() && !old.rides.is_empty() {
+                        f.rides = old.rides.clone();
+                    }
+                }
                 // Keep what was found before if the timetable no longer has it (say, a cancelled train).
                 if found.is_some() || g.pinned.is_none() {
                     g.pinned = found;
@@ -3253,6 +3311,34 @@ fn run_plan_then(ui: &AppWindow, app: &Shared, request: (String, String, i32, Da
     });
 }
 
+/// How many of a ride plan's options ride all the way and how many take a train too, leaving
+/// out a kind there's none of: "3 bike routes", "2 bike routes and 1 bike and train trip".
+fn ride_counts(bike_only: usize, with_train: usize) -> String {
+    let s = |n: usize| if n == 1 { "" } else { "s" };
+    let rides = format!("{bike_only} bike route{}", s(bike_only));
+    let trains = format!("{with_train} bike and train trip{}", s(with_train));
+    match (bike_only, with_train) {
+        (_, 0) => rides,
+        (0, _) => trains,
+        _ => format!("{rides} and {trains}"),
+    }
+}
+
+/// What TalkBack says when a plan is ready, since it lands away from where its focus is:
+/// how many options and the first one's times.
+fn plan_words(rows: &[OptionView]) -> String {
+    let shown: Vec<&OptionView> = rows.iter().filter(|r| r.has_journey && r.first_of_train).collect();
+    let Some(first) = shown.first() else { return "No trips were found.".to_string() };
+    let n = shown.len();
+    format!(
+        "{n} option{}. First: {}, leave {}, arrive {}.",
+        if n == 1 { "" } else { "s" },
+        access::speakable(&first.label),
+        clock(first.depart_at),
+        first.arrive
+    )
+}
+
 /// Puts a finished plan on screen.
 fn show_plan(
     ui: &AppWindow,
@@ -3282,11 +3368,8 @@ fn show_plan(
                 let bike_only = rows.iter().filter(|r| r.legs.iter().all(|l| l.kind == "bike")).count();
                 ui.set_result_note(
                     format!(
-                        "{} bike route{} and {} bike and train trip{}, planned in {} ms{}",
-                        bike_only,
-                        if bike_only == 1 { "" } else { "s" },
-                        rows.len() - bike_only,
-                        if rows.len() - bike_only == 1 { "" } else { "s" },
+                        "{}, planned in {} ms{}",
+                        ride_counts(bike_only, rows.len() - bike_only),
                         started.elapsed().as_millis(),
                         if arrive_by { ". Bike and train trips are planned leaving at a time, not arriving by one." } else { "" }
                     )
@@ -3309,6 +3392,9 @@ fn show_plan(
                 )
                 .into(),
             );
+            }
+            if !quiet {
+                talkback_say(&plan_words(&rows));
             }
             let keep = {
                 let mut g = app.lock().unwrap();
@@ -3390,6 +3476,7 @@ fn show_plan(
             if quiet {
                 return;
             }
+            talkback_say(&e);
             ui.set_error(e.into());
             ui.set_results(ModelRc::new(VecModel::from(Vec::<OptionRow>::new())));
             ui.set_result_note("".into());
@@ -3413,8 +3500,14 @@ fn show_selected_map(ui: &AppWindow, app: &Shared) {
             }),
             _ => None,
         };
+        // Riding with directions: the map draws that ride, so its title says that ride, not a
+        // plan made since (such as the way back).
+        let riding = match (&g.ride_map, &g.ride_entry) {
+            (Some(m), Some((t, sub))) if ride::on() => Some(MapEntry { title: t.clone(), subtitle: sub.clone(), map: Some(m.clone()) }),
+            _ => None,
+        };
         let selected = if g.route_hidden { None } else { g.maps.get(g.selected) };
-        match pinned.as_ref().or(selected) {
+        match riding.as_ref().or(pinned.as_ref()).or(selected) {
             Some(e) => match &e.map {
                 Some(m) => (e.title.clone(), e.subtitle.clone(), legend_rows(m, g.session.settings().vehicle.noun()), m.is_empty()),
                 None => (e.title.clone(), e.subtitle.clone(), Vec::new(), true),
@@ -3438,6 +3531,9 @@ fn show_selected_map(ui: &AppWindow, app: &Shared) {
     draw_map(ui, app);
 }
 
+/// What Navigate says on the map while location isn't allowed; it goes once it is.
+const ALLOW_LOCATION_NOTE: &str = "Allow location, then tap Navigate again.";
+
 /// Navigate on the map: the riding screen and spoken directions for the bike or scooter
 /// option shown, and ending them (ride.rs).
 fn wire_ride(ui: &AppWindow, app: &Shared) {
@@ -3445,11 +3541,12 @@ fn wire_ride(ui: &AppWindow, app: &Shared) {
     let a = app.clone();
     ui.on_ride_start(move || {
         let ui = weak.unwrap();
-        let v = {
+        let (v, pinned) = {
             let g = a.lock().unwrap();
-            if g.map_pinned { g.pinned.clone() } else { g.views.get(g.selected).cloned() }
+            if g.map_pinned { (g.pinned.clone(), true) } else { (g.views.get(g.selected).cloned(), false) }
         };
         if let Some(v) = v {
+            a.lock().unwrap().ride_from_pin = pinned;
             start_ride(&ui, &a, &v);
         }
     });
@@ -3476,6 +3573,7 @@ fn wire_ride(ui: &AppWindow, app: &Shared) {
         ui.set_map_route_hidden(false);
         show_selected_map(&ui, &a);
         ui.set_tab(1);
+        a.lock().unwrap().ride_from_pin = true;
         start_ride(&ui, &a, &v);
     });
     let weak = ui.as_weak();
@@ -3485,13 +3583,16 @@ fn wire_ride(ui: &AppWindow, app: &Shared) {
         let ui = weak.unwrap();
         {
             let mut g = a.lock().unwrap();
+            g.ride_from_pin = false;
             g.ride_map = None;
+            g.ride_entry = None;
             g.ride_times = None;
         }
         // Back to the whole map: no stops list or note left from before the ride.
         show_finds(&ui, &a, Vec::new());
         ui.set_map_note("".into());
         ui.set_nav_open(false);
+        show_selected_map(&ui, &a);
         nav_changed(&ui, &a);
     });
     let weak = ui.as_weak();
@@ -3526,7 +3627,7 @@ fn start_ride(ui: &AppWindow, a: &Shared, v: &OptionView) {
         };
         if location::permission() != location::Permission::Granted {
             location::start();
-            ui.set_map_note("Allow location, then tap Navigate again.".into());
+            ui.set_map_note(ALLOW_LOCATION_NOTE.into());
             return;
         }
         match ride::start(streets, rides, max_ride, train) {
@@ -3534,6 +3635,7 @@ fn start_ride(ui: &AppWindow, a: &Shared, v: &OptionView) {
                 {
                     let mut g = a.lock().unwrap();
                     g.ride_map = v.map.clone();
+                    g.ride_entry = Some((v.label.clone(), format!("Riding now: arrive {}", v.arrive)));
                     let with_train = v.legs.iter().any(|l| l.kind != "bike" && l.kind != "walk");
                     g.ride_times = with_train.then(|| (v.legs.iter().filter(|l| l.kind == "bike").map(|l| l.end).collect(), v.arrive_at));
                 }
@@ -3763,6 +3865,19 @@ mod dot_tests {
         assert_eq!(modes([false; 4], None), Vec::<i32>::new());
         // A tapped stop shows whatever its kind.
         assert_eq!(modes([false; 4], Some(0)), vec![0]);
+    }
+}
+
+#[cfg(test)]
+mod ride_count_tests {
+    use super::ride_counts;
+
+    #[test]
+    fn a_kind_there_is_none_of_is_left_out() {
+        assert_eq!(ride_counts(3, 0), "3 bike routes");
+        assert_eq!(ride_counts(1, 0), "1 bike route");
+        assert_eq!(ride_counts(0, 2), "2 bike and train trips");
+        assert_eq!(ride_counts(2, 1), "2 bike routes and 1 bike and train trip");
     }
 }
 
