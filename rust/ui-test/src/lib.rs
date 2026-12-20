@@ -37,21 +37,15 @@ mod keyboard {
 
     const SCREENS: &[Screen] = &[
         Screen {
-            name: "Trip",
+            name: "Plan",
             open: |a| a.set_tab(0),
             boxes: &[STATION, STATION, TIME],
             over: false,
         },
         Screen {
-            name: "Map",
+            name: "Explore",
             open: |a| a.set_tab(1),
             boxes: &["Search stops or places"],
-            over: false,
-        },
-        Screen {
-            name: "Saved",
-            open: |a| a.set_tab(2),
-            boxes: &[TIME],
             over: false,
         },
         Screen {
@@ -66,7 +60,7 @@ mod keyboard {
         Screen {
             name: "First open (home and work)",
             open: |a| {
-                a.set_tab(2);
+                a.set_tab(4);
                 a.set_ask_home(true);
             },
             boxes: &[STATION, STATION],
@@ -119,6 +113,7 @@ mod keyboard {
         app.set_favourites(
             Rc::new(VecModel::from(vec![FavRow {
                 title: "Westall to Upfield".into(),
+                tag: "Ride".into(),
             }]))
             .into(),
         );
@@ -290,14 +285,14 @@ mod keyboard {
             );
             // The keyboard was let go of with the tab, and Back works again within the timer's turn.
             wait(1000);
-            app.set_tab(2);
+            app.set_tab(4);
             wait(1000);
             back(&app);
             wait(100);
             assert_eq!(
                 app.get_tab(),
                 home,
-                "look {look}: Back from Saved after typing"
+                "look {look}: Back from Pinned after typing"
             );
         }
     }
@@ -583,13 +578,15 @@ mod labels {
         let app = AppWindow::new().unwrap();
         app.window().set_size(slint::LogicalSize::new(420., 4000.));
         app.set_ready(true);
-        app.set_favourites(Rc::new(VecModel::from(vec![FavRow { title: "Westall to Upfield".into() }])).into());
+        app.set_favourites(Rc::new(VecModel::from(vec![FavRow { title: "Westall to Upfield".into(), tag: "Ride".into() }])).into());
+        app.set_pin_can_ride(true);
+        app.set_map_has_bikes(true);
         app.show().unwrap();
         let mut problems = Vec::new();
         let mut buttons = 0;
         for look in 0..12 {
             app.set_look(look);
-            for tab in [0, 1, 2, 3, 4, 5] {
+            for tab in [0, 1, 3, 4, 5] {
                 app.set_tab(tab);
                 i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(50));
                 slint::platform::update_timers_and_animations();
@@ -653,7 +650,7 @@ mod big_text {
         let mut problems = Vec::new();
         for look in super::keyboard::looks() {
             app.set_look(look);
-            for (tab, planned) in [(0, false), (0, true), (2, false), (3, false), (4, false), (5, false)] {
+            for (tab, planned) in [(0, false), (0, true), (3, false), (4, false), (5, false)] {
                 app.set_tab(tab);
                 let rows = if planned { vec![row.clone()] } else { vec![] };
                 app.set_results(Rc::new(VecModel::from(rows)).into());
@@ -775,9 +772,11 @@ mod talkback {
         let (nodes, elements) = access::walk(&app, W, H);
         assert_eq!(nodes.len(), elements.len());
         assert!(nodes.len() > 10, "{nodes:#?}");
-        // The tabs at the bottom are read, once each, after the page.
-        let saved = nodes.iter().position(|n| n.kind == "tab" && n.label == "Saved").expect("the Saved tab");
-        assert!(!nodes.iter().any(|n| n.kind == "text" && n.label == "Saved"), "the tab's own writing isn't read twice");
+        // The tabs at the bottom are read, once each, after the page: the four of them.
+        let tabs: Vec<&str> = nodes.iter().filter(|n| n.kind == "tab").map(|n| n.label.as_str()).collect();
+        assert_eq!(tabs, ["Explore", "Plan", "Pinned", "Settings, open"], "{nodes:#?}");
+        let saved = nodes.iter().position(|n| n.kind == "tab" && n.label == "Pinned").expect("the Pinned tab");
+        assert!(!nodes.iter().any(|n| n.kind == "text" && n.label == "Pinned"), "the tab's own writing isn't read twice");
         let city = nodes.iter().position(|n| n.kind == "combo" && n.label == "City").expect("the City box");
         assert!(city < saved, "top to bottom");
         assert_eq!(nodes[city].value, "Melbourne");
@@ -794,8 +793,9 @@ mod talkback {
         assert!(text.lines().all(|l| l.starts_with("ATP") || l.split('\t').count() == 12));
         // The box's title isn't read again on its own ("City", then "City, Melbourne").
         assert!(!nodes.iter().any(|n| n.kind == "text" && n.label == "City" && !n.quiet), "{nodes:#?}");
-        // It stays in the list, skipped, so it doesn't come and go as the box scrolls into view.
-        assert!(nodes.iter().any(|n| n.kind == "text" && n.label == "City" && n.quiet), "{nodes:#?}");
+        // The title is written inside the box's own row, so it goes with the box whether or not
+        // it's scrolled into view, rather than coming and going.
+        assert!(!nodes.iter().any(|n| n.kind == "text" && n.label == "City"), "{nodes:#?}");
         // Settings goes on below the screen and not above it.
         assert_eq!(nodes[scroll].value, "f");
 
@@ -817,12 +817,12 @@ mod talkback {
         tick();
         assert_eq!(access::walk(&app, W, H).0[scroll].value, "f", "back at the top");
 
-        // A double tap on the Saved tab opens it.
+        // A double tap on the Pinned tab opens it.
         let (nodes, elements) = access::walk(&app, W, H);
-        let saved = nodes.iter().position(|n| n.kind == "tab" && n.label == "Saved").unwrap();
-        access::act(app.window(), &elements[saved], Action::Click);
+        let pinned = nodes.iter().position(|n| n.kind == "tab" && n.label == "Pinned").unwrap();
+        access::act(app.window(), &elements[pinned], Action::Click);
         tick();
-        assert_eq!(app.get_tab(), 2);
+        assert_eq!(app.get_tab(), 4);
     }
 
     #[test]
@@ -855,6 +855,21 @@ mod talkback {
         assert_eq!(access::offset_words("+3"), "3 min late");
         assert_eq!(access::offset_words("+0"), "on time");
         assert_eq!(access::offset_words("Route 3-8, +1"), "Route 3-8, 1 min late");
+        // Train, Ride and Both, with the one chosen said; none with public transport only.
+        assert!(access::find(&nodes, "button", "Train, chosen").is_some(), "{nodes:#?}");
+        assert!(access::find(&nodes, "button", "Ride").is_some() && access::find(&nodes, "button", "Both").is_some(), "{nodes:#?}");
+        app.set_sections(1);
+        tick();
+        assert!(access::find(&access::walk(&app, W, H).0, "button", "Ride").is_none());
+        app.set_sections(0);
+        // A saved trip under the boxes, by name, with what it plans with, its way back and Remove.
+        app.set_favourites(std::rc::Rc::new(slint::VecModel::from(vec![FavRow { title: "Westall → Upfield".into(), tag: "Ride".into() }])).into());
+        tick();
+        let (saved, _) = access::walk(&app, W, H);
+        assert!(saved.iter().any(|n| n.kind == "button" && n.label.starts_with("Plan Westall") && n.label.ends_with("Ride")), "{saved:#?}");
+        assert!(saved.iter().any(|n| n.kind == "button" && n.label.starts_with("Way back, Westall")), "{saved:#?}");
+        assert!(saved.iter().any(|n| n.kind == "button" && n.label.starts_with("Remove Westall")), "{saved:#?}");
+        app.set_favourites(std::rc::Rc::new(slint::VecModel::<FavRow>::default()).into());
         assert_eq!(access::speakable("Next train 15 min · arrives 09:25"), "Next train 15 min, arrives 09:25");
 
         // The map: its buttons are read, with names, but not what's drawn on it.
@@ -884,10 +899,10 @@ mod talkback {
         assert!(!nodes.iter().any(|n| n.label == "4 min"), "the row's parts aren't read again");
     }
 
-    /// Plan and Ride share a page but not its place: Ride scrolled to its end doesn't leave
-    /// Plan showing nothing, and changing which sections show starts them at the top.
+    /// Plan plans trains, rides or both on one page: another kind of plan, or another set of
+    /// sections, starts it at the top rather than leaving it scrolled past its end.
     #[test]
-    fn plan_and_ride_keep_their_own_place() {
+    fn plan_starts_at_the_top_for_another_kind_of_plan() {
         i_slint_backend_testing::init_no_event_loop();
         let app = AppWindow::new().unwrap();
         app.window().set_size(slint::LogicalSize::new(W, H));
@@ -898,18 +913,17 @@ mod talkback {
             let (nodes, elements) = access::walk(app, W, H);
             nodes.iter().position(|n| n.kind == "scroll").map(|i| (nodes[i].value.clone(), elements[i].clone()))
         };
-        for (from, to) in [(6, 0)] {
-            app.set_tab(from);
+        app.set_tab(0);
+        tick();
+        if let Some((_, e)) = scroll_of(&app) {
+            access::act(app.window(), &e, Action::End);
             tick();
-            if let Some((_, e)) = scroll_of(&app) {
-                access::act(app.window(), &e, Action::End);
-                tick();
-            }
-            app.set_tab(to);
-            tick();
-            let back = scroll_of(&app).map(|(v, _)| v).unwrap_or_default();
-            assert!(!back.contains('b'), "tab {to} after tab {from} scrolled to its end: {back:?}");
         }
+        app.set_plan_mode(1);
+        tick();
+        let back = scroll_of(&app).map(|(v, _)| v).unwrap_or_default();
+        assert!(!back.contains('b'), "Plan after Ride was chosen: {back:?}");
+        app.set_plan_mode(0);
         app.set_tab(0);
         tick();
         if let Some((_, e)) = scroll_of(&app) {

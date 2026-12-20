@@ -231,7 +231,8 @@ pub fn saved_alerts_text(base: &Path) -> String {
     if home_work.is_set() {
         trips.push(home_work.trip());
     }
-    for f in favourites::decode(&read(FAVOURITES_FILE)) {
+    // Trips by public transport between stops: the ones whose next train can be watched.
+    for f in favourites::decode(&read(FAVOURITES_FILE)).into_iter().filter(|f| f.by_train()) {
         if !trips.iter().any(|t| t.from == f.from && t.to == f.to) {
             trips.push(f);
         }

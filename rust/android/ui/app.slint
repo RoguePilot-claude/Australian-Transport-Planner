@@ -138,6 +138,8 @@ export struct NearbyStop {
 
 export struct FavRow {
     title: string,
+    // What it plans with, when not trains: "Ride" or "Ride and train".
+    tag: string,
 }
 
 // One of the next trains on the home screen (layout 3), as the widget lists them.
@@ -193,40 +195,35 @@ export global Look {
     // the rest under it (Map First, and Auckland style as AT Mobile opens on its map),
     // 3 one home screen.
     out property <int> layout: id == 6 ? 0 : id == 2 || id == 9 ? 2 : id == 5 ? 3 : 1;
-    // The order of the tabs at the bottom, by tab (0 Plan, 4 Now, 1 Map, 2 Saved, 3
-    // Settings): Queensland style puts the map second and My trips third, as Translink does.
-    out property <[int]> nav-order: id == 11 ? [0, 1, 2, 4, 3] : [0, 4, 1, 2, 3];
+    // The four tabs, in order, by tab (1 Explore, the map; 0 Plan, with the saved trips; 4
+    // Pinned; 3 Settings). Queensland style puts planning first and the map second, as
+    // Translink does.
+    out property <[int]> nav-order: id == 11 ? [0, 1, 4, 3] : [1, 0, 4, 3];
     // What each tab is called on its button or chip, in the words of the app a look follows.
     public pure function tab-name(t: int) -> string {
-        if t == 6 {
-            return "Ride";
-        }
         if id == 9 {
-            return t == 0 ? "Journey" : t == 4 ? "Go" : t == 1 ? "Map" : t == 2 ? "Saved" : "Menu";
+            return t == 0 ? "Journey" : t == 4 ? "Go" : t == 1 ? "Map" : "Menu";
         }
         if id == 10 {
-            return t == 0 ? "Trip planner" : t == 4 ? "My trip" : t == 1 ? "Map" : t == 2 ? "Favourites" : "More";
+            return t == 0 ? "Trip planner" : t == 4 ? "My trip" : t == 1 ? "Map" : "More";
         }
         if id == 11 {
-            return t == 0 ? "Explore" : t == 4 ? "Live" : t == 1 ? "Map" : t == 2 ? "My trips" : "More";
+            return t == 0 ? "Explore" : t == 4 ? "Live" : t == 1 ? "Map" : "More";
         }
-        return t == 0 ? "Plan" : t == 4 ? "Now" : t == 1 ? "Map" : t == 2 ? "Saved" : "Settings";
+        return t == 0 ? "Plan" : t == 4 ? "Pinned" : t == 1 ? "Explore" : "Settings";
     }
     // A tab's title over its page.
     public pure function tab-title(t: int) -> string {
-        if t == 6 {
-            return "Ride";
-        }
         if id == 9 {
-            return t == 0 ? "Journey planner" : t == 4 ? "Go" : t == 1 ? "Live map" : t == 2 ? "Saved journeys" : "Menu";
+            return t == 0 ? "Journey planner" : t == 4 ? "Go" : t == 1 ? "Live map" : "Menu";
         }
         if id == 10 {
-            return t == 0 ? "Trip planner" : t == 4 ? "My trip" : t == 1 ? "Map" : t == 2 ? "Favourites" : "More";
+            return t == 0 ? "Trip planner" : t == 4 ? "My trip" : t == 1 ? "Map" : "More";
         }
         if id == 11 {
-            return t == 0 ? "Explore" : t == 4 ? "Live navigation" : t == 1 ? "Map" : t == 2 ? "My trips" : "More";
+            return t == 0 ? "Explore" : t == 4 ? "Live navigation" : t == 1 ? "Map" : "More";
         }
-        return t == 0 ? "Plan a trip" : t == 4 ? "Right now" : t == 2 ? "Saved trips" : t == 3 ? "Settings" : "Trains";
+        return t == 0 ? "Plan a trip" : t == 4 ? "Pinned trip" : t == 1 ? "Explore" : t == 3 ? "Settings" : "Trains";
     }
     // The tabs at the bottom float over the page, in a rounded bar.
     out property <bool> float-nav: id == 3 || id == 7;
@@ -372,8 +369,8 @@ component Btn inherits HorizontalLayout {
 component SettingsGroup inherits VerticalLayout {
     in property <string> text;
     // Room above it, so each group reads as its own.
-    padding-top: 10px;
-    Text { text: root.text; font-size: 18px * Type.scale; font-weight: 600; color: Look.ink; wrap: word-wrap; }
+    padding-top: 12px;
+    Text { text: root.text; font-size: 16px * Type.scale; font-weight: 700; color: Look.ink; wrap: word-wrap; }
 }
 
 component SectionTitle inherits Text {
@@ -389,6 +386,8 @@ component SectionTitle inherits Text {
 global Icons {
     out property <string> plan: "M 7 3 L 17 3 Q 19 3 19 5 L 19 15 Q 19 17 17 17 L 7 17 Q 5 17 5 15 L 5 5 Q 5 3 7 3 Z M 5 10 L 19 10 M 9 21 L 10.5 17 M 15 21 L 13.5 17";
     out property <string> now: "M 12 3 A 9 9 0 1 1 11.99 3 Z M 12 7 L 12 12 L 15.5 14";
+    // A drawing pin, for the Pinned tab.
+    out property <string> pin: "M 9 3 L 15 3 L 14 9 L 17.5 12.5 L 6.5 12.5 L 10 9 Z M 12 12.5 L 12 21";
     // The riding screen's arrow, by Turn::code (8 arriving, 9 getting off to walk).
     public pure function turn(t: int) -> string {
         if t == 0 { return "M 12 21 L 12 4 M 6 10 L 12 4 L 18 10"; }
@@ -410,13 +409,12 @@ global Icons {
     out property <string> more: "M 4 6 L 20 6 M 4 12 L 20 12 M 4 18 L 20 18";
     // A compass needle, for Queensland style's Explore.
     out property <string> explore: "M 12 3 A 9 9 0 1 1 11.99 3 Z M 15.5 8.5 L 13.4 13.4 L 8.5 15.5 L 10.6 10.6 Z";
-    // The icon for a tab (0 Plan, 4 Now, 1 Map, 2 Saved, 3 Settings) in the look chosen.
+    // The icon for a tab (1 Explore, 0 Plan, 4 Pinned, 3 Settings) in the look chosen: the
+    // city styles' Map keeps the map pin, and Queensland style's Explore (its planner) the compass.
     public pure function for-tab(t: int) -> string {
         if t == 0 { return Look.queensland ? explore : plan; }
-        if t == 4 { return now; }
-        if t == 6 { return ride; }
-        if t == 1 { return map; }
-        if t == 2 { return saved; }
+        if t == 4 { return Look.id >= 9 ? now : pin; }
+        if t == 1 { return Look.id >= 9 ? map : explore; }
         return Look.id >= 9 ? more : settings;
     }
 }
@@ -1042,56 +1040,54 @@ component SettingChoice inherits Rectangle {
             root.chosen(Chooser.picked);
         }
     }
-    VerticalLayout {
-        padding: 12px;
-        spacing: 6px;
-        SectionTitle { text: root.title; }
-        Rectangle {
-            min-height: 48px;
-            border-radius: 8px;
-            border-width: 1px;
-            border-color: Look.border;
-            background: box.pressed ? Look.ink.with-alpha(0.06) : transparent;
-            accessible-role: combobox;
-            accessible-label: root.title;
-            accessible-value: root.choices[root.index];
-            accessible-action-default => { box.open(); }
-            HorizontalLayout {
-                padding-left: 12px;
-                padding-right: 12px;
-                padding-top: 8px;
-                padding-bottom: 8px;
-                spacing: 8px;
+    // One compact row: the setting's name over its choice, the whole row to tap.
+    Rectangle {
+        min-height: 52px;
+        border-radius: Look.radius;
+        background: box.pressed ? Look.ink.with-alpha(0.06) : transparent;
+        accessible-role: combobox;
+        accessible-label: root.title;
+        accessible-value: root.choices[root.index];
+        accessible-action-default => { box.open(); }
+        HorizontalLayout {
+            padding-left: 12px;
+            padding-right: 12px;
+            padding-top: 8px;
+            padding-bottom: 8px;
+            spacing: 8px;
+            VerticalLayout {
+                horizontal-stretch: 1;
+                alignment: center;
+                spacing: 2px;
+                SectionTitle { text: root.title; }
                 Text {
                     text: root.choices[root.index];
-                    horizontal-stretch: 1;
                     wrap: word-wrap;
-                    vertical-alignment: center;
                     font-size: 14px * Type.scale;
                     color: Look.ink;
                 }
-                // Drawn, as the phone's fonts may have no arrow.
-                VerticalLayout {
-                    alignment: center;
-                    Path {
-                        width: 10px;
-                        height: 6px;
-                        viewbox-width: 10;
-                        viewbox-height: 6;
-                        commands: "M 0 0 L 10 0 L 5 6 Z";
-                        fill: Look.ink.with-alpha(0.6);
-                    }
+            }
+            // Drawn, as the phone's fonts may have no arrow.
+            VerticalLayout {
+                alignment: center;
+                Path {
+                    width: 10px;
+                    height: 6px;
+                    viewbox-width: 10;
+                    viewbox-height: 6;
+                    commands: "M 0 0 L 10 0 L 5 6 Z";
+                    fill: Look.ink.with-alpha(0.6);
                 }
             }
-            box := TouchArea {
-                clicked => { self.open(); }
-                function open() {
-                    Chooser.owner = root.title;
-                    Chooser.title = root.title;
-                    Chooser.choices = root.choices;
-                    Chooser.index = root.index;
-                    Chooser.open = true;
-                }
+        }
+        box := TouchArea {
+            clicked => { self.open(); }
+            function open() {
+                Chooser.owner = root.title;
+                Chooser.title = root.title;
+                Chooser.choices = root.choices;
+                Chooser.index = root.index;
+                Chooser.open = true;
             }
         }
     }
@@ -1222,13 +1218,16 @@ component JourneyMap inherits Rectangle {
     // Bus, tram and train routes' lines in light reds, greens and blues (see routelines.rs).
     in property <[MapLine]> routes;
     // Which kinds show, and the buttons at the map's left that switch them (0 trains, 1
-    // trams, 2 buses, 3 ferries). Only the kinds the city's timetable has get a button.
+    // trams, 2 buses, 3 ferries, 4 bike paths). Only the kinds the city's timetable has get a
+    // button, and Bikes only when the street map has its bike layer.
     in property <bool> show-trains: true;
     in property <bool> show-trams: true;
     in property <bool> show-buses: true;
     in property <bool> show-ferries: true;
+    in property <bool> show-bikes: false;
     in property <bool> has-trams: true;
     in property <bool> has-ferries: false;
+    in property <bool> has-bikes: false;
     callback toggle(int);
     in property <[MapLine]> lines;
     in property <[MapMarker]> markers;
@@ -1520,6 +1519,7 @@ component JourneyMap inherits Rectangle {
         if root.has-trams: ModeToggle { text: "Trams"; tone: #5e9c18; on: root.show-trams; clicked => { root.toggle(1); } }
         ModeToggle { text: "Buses"; tone: #e67300; on: root.show-buses; clicked => { root.toggle(2); } }
         if root.has-ferries: ModeToggle { text: "Ferries"; tone: #00897b; on: root.show-ferries; clicked => { root.toggle(3); } }
+        if root.has-bikes: ModeToggle { text: "Bikes"; tone: #2e7d32; on: root.show-bikes; clicked => { root.toggle(4); } }
     }
     // As wide as its widest button, so big writing (the phone's font size) still fits.
     if !root.bare: VerticalLayout {
@@ -1931,6 +1931,47 @@ component StationField inherits VerticalLayout {
     }
 }
 
+// A saved trip under the Plan tab's boxes: tap it to plan it the way it was saved (by train,
+// a ride, or both), ⇄ for the way back, × to take it off the list.
+component SavedTrip inherits Rectangle {
+    in property <string> title;
+    in property <string> tag;
+    in property <bool> enabled: true;
+    callback plan();
+    callback back();
+    callback remove();
+    border-radius: Look.radius;
+    background: Look.surface;
+    border-width: Look.legacy || Look.system ? 0px : 1px;
+    border-color: Look.border;
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 6px;
+        spacing: 6px;
+        Rectangle {
+            horizontal-stretch: 1;
+            min-height: 48px;
+            background: ta.pressed ? Look.ink.with-alpha(0.06) : transparent;
+            VerticalLayout {
+                alignment: center;
+                padding-top: 6px;
+                padding-bottom: 6px;
+                Text { text: root.title; wrap: word-wrap; font-size: 14px * Type.scale; font-weight: 600; color: Look.ink; }
+                if root.tag != "": Text { text: root.tag; font-size: 11px * Type.scale; font-weight: 600; color: Tone.bike; }
+            }
+            ta := TouchArea {
+                accessible-role: button;
+                accessible-label: "Plan " + root.title + (root.tag != "" ? ", " + root.tag : "");
+                accessible-enabled: root.enabled;
+                enabled: root.enabled;
+                clicked => { root.plan(); }
+            }
+        }
+        VerticalLayout { alignment: center; Btn { text: "⇄"; spoken: "Way back, " + root.title; enabled: root.enabled; clicked => { root.back(); } } }
+        VerticalLayout { alignment: center; Btn { text: "×"; spoken: "Remove " + root.title; clicked => { root.remove(); } } }
+    }
+}
+
 // A newer build of the app is out: what it is, "Download" (or "Install" once downloaded)
 // and "Not now", the download's progress, and what Android needs next.
 component AppUpdateNotice inherits Rectangle {
@@ -2054,23 +2095,26 @@ export component AppWindow inherits Window {
     in-out property <bool> nav-free;
     in-out property <bool> nav-screen-on: true;
     callback nav-changed();
-    // Which sections show (Settings > Trips, and the first-open question): 0 both Plan and
-    // Ride, 1 public transport only, 2 bikes only.
+    // How you get around (Settings > Planning, and the first-open question): 0 trains and
+    // rides, 1 public transport only, 2 bikes and scooters only. It decides which of Train,
+    // Ride and Both the Plan tab offers.
     in property <int> sections;
-    // Another set of sections: the pages start again at their tops.
+    // Another set of sections: the Plan tab starts again at its top.
     changed sections => {
         root.trip-scroll = 0;
-        root.plan-scroll = 0;
-        root.ride-scroll = 0;
     }
     in-out property <int> sections-index;
-    out property <[string]> sections-choices: ["Plan and Ride", "Public transport only (no Ride tab)", "Bikes and scooters only (Ride, with trains where they help)"];
-    // The planning tab last open: Plan (0) or Ride (6), where map picks and plans go.
-    in-out property <int> plan-tab: 0;
-    // The tabs along the bottom, in order, for the sections shown.
-    property <[int]> nav-tabs: root.sections == 1 ? Look.nav-order
-        : root.sections == 2 ? [6, 1, 2, 3]
-        : Look.id == 11 ? [0, 6, 1, 2, 4, 3] : [0, 6, 4, 1, 2, 3];
+    out property <[string]> sections-choices: ["Trains and rides", "Public transport only", "Bikes and scooters only (with trains where they help)"];
+    // What the Plan tab plans: 0 Train, 1 Ride (riding all the way), 2 Both (rides with trains
+    // where they help); and which of them the sections offer.
+    in-out property <int> plan-mode;
+    out property <[int]> plan-modes: root.sections == 1 ? [0] : root.sections == 2 ? [1, 2] : [0, 1, 2];
+    // Another kind of plan: its list starts at the top.
+    changed plan-mode => {
+        root.trip-scroll = 0;
+    }
+    // The four tabs, in order: Explore, Plan, Pinned and Settings.
+    property <[int]> nav-tabs: Look.nav-order;
     // The open spot on the map (a tapped spot or an address found) rather than a stop:
     // its card offers Navigate here.
     in property <bool> stop-spot;
@@ -2093,6 +2137,9 @@ export component AppWindow inherits Window {
     in property <bool> map-show-trams: true;
     in property <bool> map-show-buses: true;
     in property <bool> map-show-ferries: true;
+    // The Bikes layer (bike paths), and whether the street map has one to show.
+    in property <bool> map-show-bikes: false;
+    in property <bool> map-has-bikes: false;
     // Whether the city's timetable has trams and ferries, for the map's buttons.
     in property <bool> map-has-trams: true;
     in property <bool> map-has-ferries: false;
@@ -2196,8 +2243,9 @@ export component AppWindow inherits Window {
     callback app-update-later();
     callback app-update-check();
     in-out property <int> way-back-index;
-    // 0 = Trip (plan and options), 1 = Map, 2 = Saved trips, 3 = Settings, 4 = Current trip,
-    // 5 = the home screen (layout 3).
+    // 1 = Explore (the map), 0 = Plan (trains, rides or both, and the saved trips), 4 = Pinned
+    // (the trip you're on), 3 = Settings; 5 = the home screen (layout 3). The Saved (2) and
+    // Ride (6) tabs of builds before the four tabs are now part of Plan.
     in-out property <int> tab;
 
     in property <[FavRow]> favourites;
@@ -2296,6 +2344,10 @@ export component AppWindow inherits Window {
     callback pin(int);
     callback unpin();
     callback pin-map();
+    // The Pinned tab's Navigate: the pinned trip's riding screen (it has a ride to guide), or
+    // the riding screen already going.
+    in property <bool> pin-can-ride;
+    callback pin-navigate();
     // Show or hide the stops on leg l of option i (-1: the pinned trip).
     callback legs-toggled(int, int);
     callback to-focused();
@@ -2405,7 +2457,7 @@ export component AppWindow inherits Window {
     property <length> content-top: root.top-inset + root.head-height;
     property <length> content-height: root.height - root.content-top - root.nav-height;
     // Where the phone's back button and the header's Back go: the home screen in layout 3.
-    property <int> home-tab: root.layout == 3 ? 5 : root.sections == 2 ? 6 : 0;
+    property <int> home-tab: root.layout == 3 ? 5 : 0;
     property <bool> popup-open;
     // Whether any text box has the keyboard. Slint keeps TextInputInterface up to date for
     // every TextInput (each LineEdit has one), so a new box needs nothing added here: the
@@ -2416,23 +2468,12 @@ export component AppWindow inherits Window {
     property <bool> pin-problems-open;
     // A route is on the Map tab: an option from the plan, or the pinned trip.
     property <bool> route-shown: (root.results.length > 0 && !root.map-route-hidden) || root.map-pinned;
-    // How far the Trip tab is scrolled, kept while other tabs are open. Plan and Ride share the
-    // page, so each keeps its own place: Ride's long list scrolled down left Plan blank.
+    // How far the Plan tab is scrolled, kept while other tabs are open (say after pinning a
+    // trip). A new kind of plan or set of sections starts it at the top again.
     property <length> trip-scroll: 0;
-    property <length> plan-scroll: 0;
-    property <length> ride-scroll: 0;
-    property <int> last-tab: 0;
 
     changed tab => {
         keys.focus();
-        if root.last-tab == 0 { root.plan-scroll = root.trip-scroll; }
-        if root.last-tab == 6 { root.ride-scroll = root.trip-scroll; }
-        if root.tab == 0 { root.trip-scroll = root.plan-scroll; }
-        if root.tab == 6 { root.trip-scroll = root.ride-scroll; }
-        root.last-tab = root.tab;
-        if root.tab == 0 || root.tab == 6 {
-            root.plan-tab = root.tab;
-        }
         root.tab-shown(root.tab);
     }
 
@@ -2467,7 +2508,7 @@ export component AppWindow inherits Window {
             return true;
         }
         // From the trains planned back to the trip's form, From and To kept.
-        if (root.tab == 0 || root.tab == 6) && root.results.length > 0 {
+        if root.tab == 0 && root.results.length > 0 {
             root.trip-scroll = 0;
             root.clear-plan();
             return true;
@@ -2503,13 +2544,8 @@ export component AppWindow inherits Window {
         if root.layout == 0: HorizontalLayout {
             y: root.top-inset;
             height: root.tabs-height;
-            property <length> room: root.width / (root.sections == 0 ? 6 : root.sections == 1 ? 5 : 4);
-            if root.sections != 2: TabButton { room: parent.room; text: "Trip"; active: root.tab == 0; clicked => { root.tab = 0; } }
-            if root.sections != 1: TabButton { room: parent.room; text: "Ride"; active: root.tab == 6; clicked => { root.tab = 6; } }
-            TabButton { room: parent.room; text: "Map"; active: root.tab == 1; clicked => { root.tab = 1; } }
-            if root.sections != 2: TabButton { room: parent.room; text: "Current"; active: root.tab == 4; clicked => { root.tab = 4; } }
-            TabButton { room: parent.room; text: "Saved"; active: root.tab == 2; clicked => { root.tab = 2; } }
-            TabButton { room: parent.room; text: "Settings"; active: root.tab == 3; clicked => { root.tab = 3; } }
+            property <length> room: root.width / root.nav-tabs.length;
+            for t in root.nav-tabs: TabButton { room: parent.room; text: Look.tab-name(t); active: root.tab == t; clicked => { root.tab = t; } }
         }
         if root.layout == 0 || root.layout == 3: Rectangle {
             y: root.content-top - 1px;
@@ -2594,18 +2630,17 @@ export component AppWindow inherits Window {
                     }
                 }
             }
+            // Plan and Pinned under the map, the map itself full screen (and back), Settings.
             HorizontalLayout {
                 y: 14px;
                 height: 34px * Type.scale;
-                padding-left: root.sections == 0 ? 8px : 12px;
-                padding-right: root.sections == 0 ? 8px : 12px;
-                spacing: root.sections == 0 ? 4px : 6px;
-                if root.sections != 2: Chip { pad: root.sections == 0 ? 8px : 12px; text: Look.tab-name(0); active: root.tab == 0; clicked => { root.tab = 0; } }
-                if root.sections != 1: Chip { pad: root.sections == 0 ? 8px : 12px; text: Look.tab-name(6); active: root.tab == 6; clicked => { root.tab = 6; } }
-                if root.sections != 2: Chip { pad: root.sections == 0 ? 8px : 12px; text: Look.tab-name(4); active: root.tab == 4; clicked => { root.tab = 4; } }
-                Chip { pad: root.sections == 0 ? 8px : 12px; text: Look.tab-name(2); active: root.tab == 2; clicked => { root.tab = 2; } }
-                Chip { pad: root.sections == 0 ? 8px : 12px; text: Look.tab-name(1) + (root.tab == 1 ? " ↓" : " ↑"); active: root.tab == 1; clicked => { root.tab = root.tab == 1 ? root.plan-tab : 1; } }
-                Chip { pad: root.sections == 0 ? 8px : 12px; text: Look.tab-name(3); active: root.tab == 3; clicked => { root.tab = 3; } }
+                padding-left: 12px;
+                padding-right: 12px;
+                spacing: 6px;
+                Chip { text: Look.tab-name(0); active: root.tab == 0; clicked => { root.tab = 0; } }
+                Chip { text: Look.tab-name(4); active: root.tab == 4; clicked => { root.tab = 4; } }
+                Chip { text: Look.tab-name(1) + (root.tab == 1 ? " ↓" : " ↑"); active: root.tab == 1; clicked => { root.tab = root.tab == 1 ? 0 : 1; } }
+                Chip { text: Look.tab-name(3); active: root.tab == 3; clicked => { root.tab = 3; } }
             }
         }
         // Layout 3: the home screen's name and Settings, or Back to it.
@@ -2619,7 +2654,7 @@ export component AppWindow inherits Window {
             Text {
                 horizontal-stretch: 1;
                 vertical-alignment: center;
-                text: root.tab == 5 ? "Trains" : root.tab == 0 ? "Plan a trip" : root.tab == 6 ? "Ride" : root.tab == 1 ? "Map" : root.tab == 2 ? "Saved trips" : root.tab == 3 ? "Settings" : "Your trip";
+                text: root.tab == 5 ? "Trains" : root.tab == 0 ? "Plan a trip" : root.tab == 1 ? "Explore" : root.tab == 3 ? "Settings" : "Pinned trip";
                 font-size: (root.tab == 5 ? 22px : 17px) * Type.scale;
                 font-weight: 700;
                 color: Look.ink;
@@ -2627,10 +2662,11 @@ export component AppWindow inherits Window {
             if root.tab == 5: Btn { text: "Settings"; clicked => { root.tab = 3; } }
         }
 
-        if root.tab == 0 || root.tab == 6: ScrollView {
+        // Plan: Train, Ride or Both, From and To, the saved trips, when, and the plan.
+        if root.tab == 0: ScrollView {
             y: root.content-top;
             height: root.content-height;
-            // Back on the Trip tab where you left it, say after pinning a trip.
+            // Back on the Plan tab where you left it, say after pinning a trip.
             content-y <=> root.trip-scroll;
             VerticalLayout {
                 padding: 16px;
@@ -2692,12 +2728,30 @@ export component AppWindow inherits Window {
                     color: Look.ink.with-alpha(0.75);
                 }
 
-                if root.tab == 6: Text {
-                    text: "Bike and scooter routes, with a train where it helps. Type a stop or an address, use Where I am, or tap a spot on the map.";
+                // Train, Ride or Both: what the sections in Settings offer.
+                if root.plan-modes.length > 1: HorizontalLayout {
+                    spacing: 6px;
+                    alignment: start;
+                    for m in root.plan-modes: Chip {
+                        text: ["Train", "Ride", "Both"][m];
+                        active: m == root.plan-mode;
+                        clicked => {
+                            if m != root.plan-mode {
+                                root.plan-mode = m;
+                                root.setting-choose(39, m);
+                            }
+                        }
+                    }
+                }
+                if root.plan-mode != 0: Text {
+                    text: root.plan-mode == 1
+                        ? "Riding all the way. From and To can be a stop, an address, Here, or a spot tapped on the map."
+                        : "Rides with a train where it helps: ride to a station and park, or take it on board.";
                     wrap: word-wrap;
-                    font-size: 13px * Type.scale;
+                    font-size: 12px * Type.scale;
                     color: Look.ink.with-alpha(0.75);
                 }
+                // Tapping a box offers Here, Home and Work, then recent stops and places.
                 from-field := StationField {
                     label: "From";
                     text <=> root.from-text;
@@ -2706,20 +2760,11 @@ export component AppWindow inherits Window {
                     focused => { root.from-focused(); }
                     picked(s) => { root.from-picked(s); }
                     map-pick => { root.pick-on-map(1); }
-                    near-button: true;
-                    near-text: root.tab == 6 ? "Where I am" : "Nearest";
-                    near-pick => {
-                        if root.tab == 6 {
-                            root.here-pick(1);
-                        } else {
-                            root.nearest-stop(1);
-                        }
-                    }
                 }
                 HorizontalLayout {
                     alignment: start;
                     spacing: 8px;
-                    if root.home-set: Btn { text: "Home"; clicked => { root.home-trip(); } }
+                    if root.home-set: Btn { text: "Home"; spoken: "Home trip"; clicked => { root.home-trip(); } }
                     Btn { text: "⇅ Swap"; clicked => { root.swap(); } }
                     Btn {
                         text: root.is-favourite ? "★ Saved" : "☆ Save trip";
@@ -2735,14 +2780,18 @@ export component AppWindow inherits Window {
                     focused => { root.to-focused(); }
                     picked(s) => { root.to-picked(s); }
                     map-pick => { root.pick-on-map(2); }
-                    near-button: true;
-                    near-text: root.tab == 6 ? "Where I am" : "Nearest";
-                    near-pick => {
-                        if root.tab == 6 {
-                            root.here-pick(2);
-                        } else {
-                            root.nearest-stop(2);
-                        }
+                }
+                // The saved trips, under the boxes: one tap plans one the way it was saved.
+                if root.results.length == 0 && root.favourites.length > 0: VerticalLayout {
+                    spacing: 6px;
+                    SectionTitle { text: "Saved trips"; }
+                    for f[i] in root.favourites: SavedTrip {
+                        title: f.title;
+                        tag: f.tag;
+                        enabled: root.ready && root.busy == "";
+                        plan => { root.plan-favourite(i, false); }
+                        back => { root.plan-favourite(i, true); }
+                        remove => { root.remove-favourite(i); }
                     }
                 }
 
@@ -2812,13 +2861,13 @@ export component AppWindow inherits Window {
                 if root.results.length > 0: HorizontalLayout {
                     spacing: 8px;
                     Btn {
-                        text: root.tab == 6 || root.bike ? "‹ 15 min earlier" : "‹ Earlier trains";
+                        text: root.plan-mode != 0 || root.bike ? "‹ 15 min earlier" : "‹ Earlier trains";
                         horizontal-stretch: 1;
                         enabled: root.ready && root.busy == "";
                         clicked => { root.earlier(); }
                     }
                     Btn {
-                        text: root.tab == 6 || root.bike ? "15 min later ›" : "Later trains ›";
+                        text: root.plan-mode != 0 || root.bike ? "15 min later ›" : "Later trains ›";
                         horizontal-stretch: 1;
                         enabled: root.ready && root.busy == "";
                         clicked => { root.later(); }
@@ -2826,7 +2875,7 @@ export component AppWindow inherits Window {
                 }
                 if root.result-note != "": Text { text: root.result-note; wrap: word-wrap; font-size: 13px * Type.scale; color: Look.ink.with-alpha(0.75); }
                 // Before a plan: what leaves the stops around you next.
-                if root.results.length == 0 && root.tab == 0: Nearby {
+                if root.results.length == 0 && root.plan-mode == 0: Nearby {
                     stops: root.nearby;
                     note: root.nearby-note;
                     can-ask: root.nearby-can-ask;
@@ -3133,7 +3182,7 @@ export component AppWindow inherits Window {
                     horizontal-stretch: 1;
                     vertical-alignment: center;
                     text: root.map-note != "" ? root.map-note
-                        : root.plan-tab == 6 ? (root.pick-target == 1 ? "Tap a stop or any spot to ride from it." : "Tap a stop or any spot to ride to it.")
+                        : root.plan-mode != 0 ? (root.pick-target == 1 ? "Tap a stop or any spot to ride from it." : "Tap a stop or any spot to ride to it.")
                         : root.pick-target == 1 ? "Tap a stop to plan from it." : "Tap a stop to plan to it.";
                     wrap: word-wrap;
                     font-size: 13px * Type.scale;
@@ -3144,7 +3193,7 @@ export component AppWindow inherits Window {
                     clicked => {
                         root.pick-target = 0;
                         root.stop-closed();
-                        root.tab = root.plan-tab;
+                        root.tab = 0;
                     }
                 }
             }
@@ -3237,8 +3286,10 @@ export component AppWindow inherits Window {
                 show-trams: root.map-show-trams;
                 show-buses: root.map-show-buses;
                 show-ferries: root.map-show-ferries;
+                show-bikes: root.map-show-bikes;
                 has-trams: root.map-has-trams;
                 has-ferries: root.map-has-ferries;
+                has-bikes: root.map-has-bikes;
                 toggle(i) => { root.map-toggle(i); }
                 markers: root.map-markers;
                 tiles: root.map-tiles;
@@ -3405,23 +3456,29 @@ export component AppWindow inherits Window {
 
         // Saved trips: tap Plan with just a time.
         // Settings: the city, live info and API keys, then the look, then the rest.
+        // Settings, in groups: where you are and live info, how trips are planned, riding,
+        // home and work, alerts, the map, the look, then the timetable, walking map and app
+        // updates together. New settings go in the group they belong to: alerts (get-off,
+        // saved trips, car parks) under Alerts, crowding and sorting under Planning.
         if root.tab == 3: ScrollView {
             y: root.content-top;
             height: root.content-height;
             VerticalLayout {
                 padding: 16px;
-                spacing: 14px;
+                padding-top: 10px;
+                spacing: 8px;
                 alignment: start;
 
                 if root.layout == 0 || root.layout == 2: Text { text: root.layout == 2 ? Look.tab-title(3) : "Settings"; font-size: 24px * Type.scale; font-weight: 600; color: Look.ink; }
+                Text {
+                    text: "Tap a setting to see all its choices. Changes apply the next time you plan.";
+                    font-size: 12px * Type.scale;
+                    wrap: word-wrap;
+                    color: Look.ink.with-alpha(0.7);
+                }
 
-                // Settings in groups, each under a heading: the city and its live info first
-                // (Rogue's ask), then planning, alerts, the map, the look, and the timetable and
-                // app updates. New settings go in the group they belong to: alerts (get-off,
-                // saved trips, car parks) under Alerts, crowding and sorting under Trips.
                 // Where you plan, and where live info comes from.
                 SettingsGroup { text: "City and live info"; }
-                // The city to plan in. Each keeps its own timetable, trips and API key.
                 SettingChoice {
                     title: "City";
                     choices: root.city-choices;
@@ -3434,7 +3491,6 @@ export component AppWindow inherits Window {
                     wrap: word-wrap;
                     color: Look.ink.with-alpha(0.75);
                 }
-
                 // Live delays: the built-in ATP server, or the person's own API key from the
                 // city's transport agency when they add one.
                 Card {
@@ -3507,7 +3563,6 @@ export component AppWindow inherits Window {
                         }
                     }
                 }
-
                 SettingChoice {
                     title: "Update live info by itself";
                     choices: ["On, every 2 min for an hour", "Off, only on Plan or Refresh"];
@@ -3515,13 +3570,25 @@ export component AppWindow inherits Window {
                     chosen(i) => { root.setting-choose(3, i); }
                 }
 
-                // How trips are planned, and home and work.
-                SettingsGroup { text: "Trips"; }
+                // How trips are planned: what the Plan tab offers, then the trains' choices.
+                SettingsGroup { text: "Planning"; }
+                SettingChoice {
+                    title: "How you get around";
+                    choices: root.sections-choices;
+                    index <=> root.sections-index;
+                    chosen(i) => { root.setting-choose(37, i); }
+                }
                 SettingChoice {
                     title: "Plan with";
                     choices: root.modes-choices;
                     index <=> root.modes-index;
                     chosen(i) => { root.setting-choose(5, i); }
+                }
+                SettingChoice {
+                    title: "Step-free trips";
+                    choices: ["Any way", "Step-free: avoid steps, and stops and services marked not step-free"];
+                    index <=> root.step-free-index;
+                    chosen(i) => { root.setting-choose(30, i); }
                 }
                 SettingChoice {
                     title: "Show change options up to";
@@ -3541,60 +3608,49 @@ export component AppWindow inherits Window {
                     index <=> root.walk-index;
                     chosen(i) => { root.setting-choose(2, i); }
                 }
-                SettingChoice {
-                    title: "Step-free trips";
-                    choices: ["Any way", "Step-free: avoid steps, and stops and services marked not step-free"];
-                    index <=> root.step-free-index;
-                    chosen(i) => { root.setting-choose(30, i); }
+
+                // Riding: only when the Plan tab offers rides.
+                if root.sections != 1: SettingsGroup { text: "Riding"; }
+                if root.sections != 1: VerticalLayout {
+                    spacing: 8px;
+                    SettingChoice {
+                        title: "What you ride";
+                        choices: ["Bike", "E-bike", "E-scooter (follows the state's scooter rules)"];
+                        index <=> root.vehicle-index;
+                        chosen(i) => { root.setting-choose(33, i); }
+                    }
+                    if root.scooter-trams-buses-shown: SettingChoice {
+                        title: "E-scooter on trams and buses";
+                        choices: ["No: trains only, as the official rules say", "Yes: trams and buses too"];
+                        index <=> root.scooter-trams-buses-index;
+                        chosen(i) => { root.setting-choose(38, i); }
+                    }
+                    SettingChoice {
+                        title: "Longest ride in one trip";
+                        choices: root.max-ride-choices;
+                        index <=> root.max-ride-index;
+                        chosen(i) => { root.setting-choose(36, i); }
+                    }
+                    SettingChoice {
+                        title: "Hills on bike routes";
+                        choices: ["Any way", "Avoid hills where another way isn't much longer"];
+                        index <=> root.avoid-hills-index;
+                        chosen(i) => { root.setting-choose(34, i); }
+                    }
+                    SettingChoice {
+                        title: "Riding to and from stations";
+                        choices: ["Low stress: off busy roads wherever another way exists", "Quieter: bike paths and quiet streets first", "Fastest", "Efficient: few turns, crossings, lights and hills"];
+                        index <=> root.bike-profile-index;
+                        chosen(i) => { root.setting-choose(35, i); }
+                    }
                 }
-                SettingChoice {
-                    title: "Sections";
-                    choices: root.sections-choices;
-                    index <=> root.sections-index;
-                    chosen(i) => { root.setting-choose(37, i); }
-                }
-                if root.sections != 1: SettingChoice {
-                    title: "What you ride";
-                    choices: ["Bike", "E-bike", "E-scooter (follows the state's scooter rules)"];
-                    index <=> root.vehicle-index;
-                    chosen(i) => { root.setting-choose(33, i); }
-                }
-                if root.sections != 1 && root.scooter-trams-buses-shown: SettingChoice {
-                    title: "E-scooter on trams and buses";
-                    choices: ["No: trains only, as the official rules say", "Yes: trams and buses too"];
-                    index <=> root.scooter-trams-buses-index;
-                    chosen(i) => { root.setting-choose(38, i); }
-                }
-                if root.sections != 1: SettingChoice {
-                    title: "Longest ride in one trip";
-                    choices: root.max-ride-choices;
-                    index <=> root.max-ride-index;
-                    chosen(i) => { root.setting-choose(36, i); }
-                }
-                if root.sections != 1: SettingChoice {
-                    title: "Hills on bike routes";
-                    choices: ["Any way", "Avoid hills where another way isn't much longer"];
-                    index <=> root.avoid-hills-index;
-                    chosen(i) => { root.setting-choose(34, i); }
-                }
-                if root.sections != 1: SettingChoice {
-                    title: "Riding to and from stations";
-                    choices: ["Low stress: off busy roads wherever another way exists", "Quieter: bike paths and quiet streets first", "Fastest", "Efficient: few turns, crossings, lights and hills"];
-                    index <=> root.bike-profile-index;
-                    chosen(i) => { root.setting-choose(35, i); }
-                }
-                Text {
-                    text: "Tap a setting to see all its choices. Changes apply the next time you plan.";
-                    font-size: 12px * Type.scale;
-                    wrap: word-wrap;
-                    color: Look.ink.with-alpha(0.7);
-                }
+
                 // Home and work: the trip the widget, the home screen and the Home button use.
+                SettingsGroup { text: "Home and work"; }
                 Card {
                     VerticalLayout {
                         padding: 12px;
                         spacing: 8px;
-                        SectionTitle { text: "Home and work"; }
                         StationField {
                             label: "Home";
                             text <=> root.home-text;
@@ -3622,7 +3678,6 @@ export component AppWindow inherits Window {
                         Text { text: root.home-note; font-size: 12px * Type.scale; wrap: word-wrap; color: Look.ink.with-alpha(0.75); }
                     }
                 }
-
                 SettingChoice {
                     title: "Home button and widget go the way back from";
                     choices: ["Never", "11:00", "12:00", "13:00", "14:00", "15:00"];
@@ -3663,6 +3718,7 @@ export component AppWindow inherits Window {
                     index <=> root.car-park-index;
                     chosen(i) => { root.setting-choose(8, i); }
                 }
+
                 // The street map and the lines drawn on it.
                 SettingsGroup { text: "Map"; }
                 SettingChoice {
@@ -3683,22 +3739,7 @@ export component AppWindow inherits Window {
                     wrap: word-wrap;
                     color: Look.ink.with-alpha(0.75);
                 }
-                // The walking map: walks timed and drawn along the streets.
-                Text { text: "Walking map"; font-size: 14px * Type.scale; font-weight: 600; color: Look.ink; }
-                Text {
-                    text: root.walk-map-note;
-                    font-size: 12px * Type.scale;
-                    wrap: word-wrap;
-                    color: Look.ink.with-alpha(0.75);
-                }
-                HorizontalLayout {
-                    alignment: start;
-                    Btn {
-                        text: "Download walking map";
-                        enabled: !root.walk-map-busy;
-                        clicked => { root.walk-map-download(); }
-                    }
-                }
+
                 // How the app looks, and its icon on the home screen.
                 SettingsGroup { text: "Look and icon"; }
                 SettingChoice {
@@ -3721,8 +3762,8 @@ export component AppWindow inherits Window {
                     chosen(i) => { root.app-icon-chosen(i); }
                 }
 
-                // The saved timetable, and new builds of the app.
-                SettingsGroup { text: "Timetable and app updates"; }
+                // What ATP downloads: the timetable, the walking map, and new builds of the app.
+                SettingsGroup { text: "Timetable, walking map and app updates"; }
                 // The timetable: what's saved, getting a new one, and updating by itself.
                 Card {
                     VerticalLayout {
@@ -3756,6 +3797,28 @@ export component AppWindow inherits Window {
                     choices: root.ios ? ["Weekly, when you open ATP on Wi-Fi", "Only when I tap Update now"] : ["Weekly, by itself on Wi-Fi", "Only when I tap Update now"];
                     index <=> root.auto-update-index;
                     chosen(i) => { root.setting-choose(6, i); }
+                }
+                // The walking map: walks timed and drawn along the streets, and the bike layer.
+                Card {
+                    VerticalLayout {
+                        padding: 12px;
+                        spacing: 8px;
+                        SectionTitle { text: "Walking map"; }
+                        Text {
+                            text: root.walk-map-note;
+                            font-size: 12px * Type.scale;
+                            wrap: word-wrap;
+                            color: Look.ink.with-alpha(0.75);
+                        }
+                        HorizontalLayout {
+                            alignment: start;
+                            Btn {
+                                text: "Download walking map";
+                                enabled: !root.walk-map-busy;
+                                clicked => { root.walk-map-download(); }
+                            }
+                        }
+                    }
                 }
                 // The app itself: which build this is, and looking for a newer one on GitHub.
                 Card {
@@ -3793,10 +3856,12 @@ export component AppWindow inherits Window {
                     index <=> root.app-update-check-index;
                     chosen(i) => { root.setting-choose(10, i); }
                 }
+                Rectangle { height: 24px; }
             }
         }
 
-        // The Current tab: the pinned trip, stop by stop, to follow while on it.
+        // Pinned: the trip you're on, by train, a ride or both, stop by stop, with its map and
+        // (for a ride) the riding screen a tap away.
         if root.tab == 4: ScrollView {
             y: root.content-top;
             height: root.content-height;
@@ -3804,9 +3869,9 @@ export component AppWindow inherits Window {
                 padding: 16px;
                 spacing: 12px;
                 alignment: start;
-                if root.layout == 0 || root.layout == 2: Text { text: root.layout == 0 ? "Current trip" : Look.auckland ? Look.tab-title(4) : "Your trip"; font-size: 22px * Type.scale; font-weight: 600; color: Look.ink; }
+                if root.layout == 0 || root.layout == 2: Text { text: Look.tab-title(4); font-size: 22px * Type.scale; font-weight: 600; color: Look.ink; }
                 if !root.has-pin: Text {
-                    text: root.pin-note != "" ? root.pin-note : "No trip pinned. Plan a trip, open an option and tap Pin trip.";
+                    text: root.pin-note != "" ? root.pin-note : "No trip pinned. Plan a trip on Plan (by train, a ride or both), open an option and tap Pin trip.";
                     wrap: word-wrap;
                     color: Look.ink.with-alpha(0.8);
                 }
@@ -3814,6 +3879,10 @@ export component AppWindow inherits Window {
                 if !root.has-pin && root.pin-note != "": HorizontalLayout {
                     alignment: start;
                     Btn { text: "Unpin"; clicked => { root.unpin(); } }
+                }
+                if !root.has-pin && root.pin-note == "": HorizontalLayout {
+                    alignment: start;
+                    Btn { text: "Plan a trip"; primary: true; clicked => { root.tab = 0; } }
                 }
                 if root.has-pin && root.pin-broken != "": BrokenTrip {
                     what: root.pin-broken;
@@ -3835,11 +3904,22 @@ export component AppWindow inherits Window {
                         if root.pin-next != "": Text { text: root.pin-next; wrap: word-wrap; font-size: 15px * Type.scale; font-weight: 600; color: Tone.train; }
                         Text { text: root.pin-row.label; wrap: word-wrap; font-size: 12px * Type.scale; color: Look.ink.with-alpha(0.7); }
                         if root.pin-note != "": Text { text: root.pin-note; wrap: word-wrap; font-size: 12px * Type.scale; color: Tone.warn; }
+                        // The trip's map and riding screen first, big enough to hit on the move.
+                        HorizontalLayout {
+                            spacing: 8px;
+                            padding-top: 4px;
+                            Btn { horizontal-stretch: 1; text: "Map"; spoken: "Map of the pinned trip"; primary: !root.pin-can-ride; clicked => { root.pin-map(); } }
+                            if root.pin-can-ride: Btn {
+                                horizontal-stretch: 1;
+                                text: root.ride-on ? "Riding screen" : "Navigate";
+                                spoken: root.ride-on ? "Open the riding screen" : "Navigate: the riding screen with spoken directions";
+                                primary: true;
+                                clicked => { root.pin-navigate(); }
+                            }
+                        }
                         HorizontalLayout {
                             spacing: 8px;
                             alignment: start;
-                            padding-top: 4px;
-                            Btn { text: "Map"; clicked => { root.pin-map(); } }
                             Btn { text: "Way back"; enabled: root.ready && root.busy == ""; clicked => { root.pin-way-back(); } }
                             Btn { text: "Unpin"; clicked => { root.unpin(); } }
                         }
@@ -3912,15 +3992,14 @@ export component AppWindow inherits Window {
                         padding-right: 8px;
                         spacing: 8px;
                         Text { horizontal-stretch: 1; vertical-alignment: center; text: "Where to?"; font-size: 15px * Type.scale; color: Look.ink.with-alpha(0.75); }
-                        if root.sections == 0: VerticalLayout { alignment: center; Btn { text: "Ride"; clicked => { root.tab = 6; } } }
-                        VerticalLayout { alignment: center; Btn { text: "Map"; clicked => { root.tab = 1; } } }
+                        VerticalLayout { alignment: center; Btn { text: "Explore"; spoken: "Explore the map"; clicked => { root.tab = 1; } } }
                     }
                     TouchArea {
                         accessible-role: button;
-                        accessible-label: root.sections == 2 ? "Where to? Plan a ride" : "Where to? Plan a trip";
-                        width: parent.width - (root.sections == 0 ? 160px : 80px);
+                        accessible-label: "Where to? Plan a trip";
+                        width: parent.width - 110px;
                         x: 0;
-                        clicked => { root.tab = root.sections == 2 ? 6 : 0; }
+                        clicked => { root.tab = 0; }
                     }
                 }
                 if root.favourites.length > 0: Text { text: "Saved"; font-size: 13px * Type.scale; font-weight: 600; color: Look.ink.with-alpha(0.8); }
@@ -3931,9 +4010,14 @@ export component AppWindow inherits Window {
                         padding: 8px;
                         padding-left: 14px;
                         spacing: 8px;
-                        Text { horizontal-stretch: 1; vertical-alignment: center; text: f.title; overflow: elide; font-size: 14px * Type.scale; font-weight: 600; color: Look.ink; }
-                        Btn { text: "Plan"; primary: true; enabled: root.ready && root.busy == ""; clicked => { root.plan-favourite(i, false); } }
-                        Btn { text: "Back"; enabled: root.ready && root.busy == ""; clicked => { root.plan-favourite(i, true); } }
+                        VerticalLayout {
+                            horizontal-stretch: 1;
+                            alignment: center;
+                            Text { text: f.title; overflow: elide; font-size: 14px * Type.scale; font-weight: 600; color: Look.ink; }
+                            if f.tag != "": Text { text: f.tag; font-size: 11px * Type.scale; font-weight: 600; color: Tone.bike; }
+                        }
+                        Btn { text: "Plan"; spoken: "Plan " + f.title; primary: true; enabled: root.ready && root.busy == ""; clicked => { root.plan-favourite(i, false); } }
+                        Btn { text: "Back"; spoken: "Way back, " + f.title; enabled: root.ready && root.busy == ""; clicked => { root.plan-favourite(i, true); } }
                     }
                 }
                 if root.home-trains.length > 0: Text { text: "Next from " + root.home-title; wrap: word-wrap; font-size: 13px * Type.scale; font-weight: 600; color: Look.ink.with-alpha(0.8); }
@@ -3955,7 +4039,7 @@ export component AppWindow inherits Window {
                     TouchArea { accessible-role: button; accessible-label: "Plan this trip"; clicked => { root.plan-favourite(0, false); } }
                 }
                 if root.favourites.length == 0: Text {
-                    text: "Save a trip after planning it (☆ Save trip) and it shows here with its next trains.";
+                    text: "Save a trip on Plan (☆ Save trip), by train, a ride or both, and it shows here.";
                     wrap: word-wrap;
                     font-size: 13px * Type.scale;
                     color: Look.ink.with-alpha(0.8);
@@ -3967,69 +4051,6 @@ export component AppWindow inherits Window {
                     ask => { root.nearby-ask(); }
                 }
                 LineStatus { lines: root.line-status; note: root.line-status-note; }
-                Rectangle { height: 40px; }
-            }
-        }
-
-        if root.tab == 2: ScrollView {
-            y: root.content-top;
-            height: root.content-height;
-            VerticalLayout {
-                padding: 16px;
-                spacing: 12px;
-                alignment: start;
-                if root.layout == 0 || root.layout == 2: Text { text: root.layout == 2 ? Look.tab-title(2) : "Saved trips"; font-size: 22px * Type.scale; font-weight: 600; color: Look.ink; }
-                if root.favourites.length == 0: Text {
-                    text: "Nothing saved yet. Pick From and To where you plan a trip, then tap ☆ Save trip.";
-                    wrap: word-wrap;
-                    color: Look.ink.with-alpha(0.8);
-                }
-                if root.favourites.length > 0: VerticalLayout {
-                    spacing: 4px;
-                    Text { text: "Leave after"; font-size: 13px * Type.scale; color: Look.ink.with-alpha(0.7); }
-                    HorizontalLayout {
-                        spacing: 8px;
-                        Rectangle {
-                            horizontal-stretch: 1;
-                            fav-time := LineEdit {
-                                width: 100%;
-                                text <=> root.time-text;
-                                accessible-label: root.arrive-by ? "Arrive by time" : "Leave after time";
-                                placeholder-text: "HH:MM";
-                                input-type: InputType.number;
-                                read-only: true;
-                            }
-                            TouchArea { clicked => { fav-time.clear-focus(); root.pick-time(); } }
-                        }
-                        Btn { text: "Now"; clicked => { root.now(); } }
-                    }
-                    HorizontalLayout {
-                        spacing: 8px;
-                        alignment: start;
-                        Btn { text: "Today"; primary: root.day-offset == 0; selected: root.day-offset == 0; clicked => { root.set-day(0); } }
-                        Btn { text: "Tomorrow"; primary: root.day-offset == 1; selected: root.day-offset == 1; clicked => { root.set-day(1); } }
-                        Btn {
-                            text: "Pick a date";
-                            primary: root.day-offset != 0 && root.day-offset != 1;
-                            clicked => { root.pick-date(); }
-                        }
-                    }
-                    Text { text: root.date-label; font-size: 13px * Type.scale; color: Look.ink.with-alpha(0.7); }
-                }
-                for f[i] in root.favourites: Card {
-                    VerticalLayout {
-                        padding: 12px;
-                        spacing: 8px;
-                        Text { text: f.title; font-size: 16px * Type.scale; font-weight: 600; wrap: word-wrap; color: Look.ink; }
-                        HorizontalLayout {
-                            spacing: 8px;
-                            alignment: start;
-                            Btn { text: "Plan"; primary: true; enabled: root.ready && root.busy == ""; clicked => { root.plan-favourite(i, false); } }
-                            Btn { text: "Way back"; enabled: root.ready && root.busy == ""; clicked => { root.plan-favourite(i, true); } }
-                            Btn { text: "Remove"; clicked => { root.remove-favourite(i); } }
-                        }
-                    }
-                }
                 Rectangle { height: 40px; }
             }
         }
@@ -4184,6 +4205,7 @@ export component AppWindow inherits Window {
                 show-trams: root.map-show-trams;
                 show-buses: root.map-show-buses;
                 show-ferries: root.map-show-ferries;
+                show-bikes: root.map-show-bikes;
                 markers: root.map-markers;
                 tiles: root.map-tiles;
                 dots: root.map-dots;

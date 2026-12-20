@@ -171,7 +171,7 @@ mod tests {
         let d = Date::from_ymd(2026, 12, 14);
         let mut s = Session::default();
         s.set_feed(std::sync::Arc::new(crate::session::tests::feed()));
-        let trips = [Favourite { from: "Westall".into(), to: "Upfield".into(), from_id: String::new(), to_id: String::new() }];
+        let trips = [Favourite::new("Westall", "Upfield")];
         let mut feed = LiveFeed::default();
         let quiet = saved_news(&mut s, &trips, false, d, 7 * 3600 + 50 * 60, &feed);
         assert_eq!((quiet.key.as_str(), quiet.refresh_in), ("", WATCH_EVERY), "{quiet:?}");
