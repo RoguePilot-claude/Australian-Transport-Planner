@@ -424,7 +424,8 @@ fn within(adj: &[Vec<(u32, f64)>], from: u32, to: u32, limit: f64) -> Option<Vec
         if d > best.get(&n).copied().unwrap_or(f64::INFINITY) + 1e-6 {
             continue;
         }
-        for &(m, w) in &adj[n as usize] {
+        // Points made after `adj` was (by steps added since) have no ways yet.
+        for &(m, w) in adj.get(n as usize).map(Vec::as_slice).unwrap_or(&[]) {
             let nd = d + w;
             if nd <= limit && nd < best.get(&m).copied().unwrap_or(f64::INFINITY) {
                 best.insert(m, nd);
@@ -1124,6 +1125,12 @@ mod tests {
         assert!(of(f7).any(|l| l.points.iter().any(|p| p.0 > at(0.0, 150.0).0)), "{lines:?}");
         // The open-water crossing stays.
         assert!(lines.lines.iter().any(|l| l.routes == vec![f1]));
+        // Long steps that only meet each other: points made while settling them are new.
+        let mut b = Builder::new().long_straights().prefer_detailed();
+        b.add_shape("A", &[at(0.0, 0.0), at(600.0, 0.0)]);
+        b.add_shape("B", &[at(300.0, 0.0), at(300.0, 600.0)]);
+        b.add_shape("C", &[at(300.0, 600.0), at(300.0, 0.0), at(900.0, 0.0)]);
+        assert_eq!(b.finish().names.len(), 3);
     }
 
     #[test]
