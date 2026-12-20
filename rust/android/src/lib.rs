@@ -1002,7 +1002,7 @@ fn box_focused(ui: &AppWindow, app: &Shared, which: i32) {
     let list = {
         let g = app.lock().unwrap();
         let hw = HomeWork::decode(&std::fs::read_to_string(g.data_dir.join(HOME_FILE)).unwrap_or_default());
-        let home_work = hw.is_set().then(|| (hw.home.as_str(), hw.work.as_str()));
+        let home_work = hw.is_set().then_some((hw.home.as_str(), hw.work.as_str()));
         recent::offers(home_work, &g.recent, &g.recent_places, &box_text(ui, which))
     };
     set_box_matches(ui, which, list);
@@ -4010,7 +4010,7 @@ const BIKE_LAYER_MAX_MPP: f64 = trainplanner_core::stops::BUS_STOPS_BELOW_M_PER_
 /// The street grid's cells (about 220 m) the layer looks through at most.
 const BIKE_LAYER_MAX_CELLS: usize = 2500;
 /// The Bikes layer's colour: a green that reads over the street map's tiles.
-const BIKE_LAYER_COLOR: u32 = 0xC0_2E_7D_32;
+const BIKE_LAYER_COLOR: u32 = 0xC02E_7D32;
 
 /// The Bikes layer: the bike paths in view as one line, under the train, tram and bus lines.
 fn bike_layer(streets: Option<&trainplanner_core::streets::Streets>, view: &View) -> Vec<MapLine> {

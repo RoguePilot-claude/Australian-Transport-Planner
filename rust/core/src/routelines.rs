@@ -81,6 +81,9 @@ impl RouteLines {
 #[derive(Default, Clone, Copy)]
 struct Quick(u64);
 
+/// A ferry shape's long straight step kept back: route, from (x, y), to (x, y).
+type HeldStep = (u16, (f64, f64), (f64, f64));
+
 impl std::hash::Hasher for Quick {
     fn finish(&self) -> u64 {
         self.0
@@ -123,7 +126,7 @@ pub struct Builder {
     /// timetables' ferry shapes cut a headland in one straight step where others go round it.
     prefer_detailed: bool,
     /// Those steps kept back: route, from (x, y), to (x, y).
-    held: Vec<(u16, (f64, f64), (f64, f64))>,
+    held: Vec<HeldStep>,
 }
 
 /// A step longer than this in a ferry shape is checked against the other shapes.

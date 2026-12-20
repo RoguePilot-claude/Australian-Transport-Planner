@@ -217,10 +217,10 @@ mod tests {
         assert!(back[1].by_train() && !back[0].by_train());
         // A train-only trip between stops is the same two or four columns as ever.
         let t = Favourite::of(&home, &StopRef::new("Upfield", "vic:rail:UFD"));
-        assert_eq!(encode(&[t.clone()]), "Westall\tUpfield\tvic:rail:WTL\tvic:rail:UFD");
+        assert_eq!(encode(std::slice::from_ref(&t)), "Westall\tUpfield\tvic:rail:WTL\tvic:rail:UFD");
         // Both, between stops, and the way back keeps its mode and spots.
         let both = t.clone().with_mode(PlanMode::Both);
-        assert_eq!(decode(&encode(&[both.clone()])), vec![both.clone()]);
+        assert_eq!(decode(&encode(std::slice::from_ref(&both))), vec![both.clone()]);
         assert_eq!(ride.reversed().from_at, Some(spot));
         assert_eq!(ride.reversed().mode, PlanMode::Ride);
         assert_eq!(ride.reversed().reversed(), ride);
