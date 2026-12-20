@@ -31,7 +31,8 @@ pub struct TimetableInfo {
 
 impl TimetableInfo {
     pub fn of(feed: &Feed, saved: i64) -> Option<TimetableInfo> {
-        let (first, last) = feed.date_range()?;
+        let (first, _) = feed.date_range()?;
+        let last = feed.service_until()?;
         let (trains, trams, buses, ferries) = feed.mode_counts();
         let modes = [trains, trams, buses, ferries].iter().enumerate().filter(|(_, &n)| n > 0).fold(0u8, |m, (i, _)| m | 1 << i);
         Some(TimetableInfo { saved, first, last, format: FORMAT, has_trams_and_buses: trams + buses + ferries > 0, modes })

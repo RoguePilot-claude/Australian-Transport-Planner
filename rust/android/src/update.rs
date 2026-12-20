@@ -57,7 +57,14 @@ pub fn read_info(dir: &Path) -> Option<TimetableInfo> {
 /// before the app kept notes, one worked out from the feed, dated by the file and marked as
 /// an older format so it updates.
 pub fn info_for(dir: &Path, feed: &Feed) -> Option<TimetableInfo> {
-    if let Some(i) = read_info(dir) {
+    if let Some(mut i) = read_info(dir) {
+        // Older notes took the last day anything was listed, which can be
+        // months past the timetable's real end (a few Sydney services ran to October):
+        // correct the note from the feed, so the widgets read the same.
+        if let Some(last) = feed.service_until().filter(|&l| l != i.last) {
+            i.last = last;
+            let _ = std::fs::write(dir.join(INFO_FILE), i.encode());
+        }
         return Some(i);
     }
     let saved = std::fs::metadata(dir.join(CACHE_FILE))

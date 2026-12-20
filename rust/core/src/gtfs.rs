@@ -771,11 +771,54 @@ impl Feed {
         self.stop_times.count()
     }
 
-    /// The first and last day any service runs, from calendar.txt.
+    /// The first and last day any service is listed for, from calendar.txt and the days
+    /// calendar_dates.txt adds (a feed may list its days there only).
     pub fn date_range(&self) -> Option<(Date, Date)> {
-        let start = self.calendars.iter().map(|c| c.start).min()?;
-        let end = self.calendars.iter().map(|c| c.end).max()?;
+        let added = self.calendar_dates.iter().filter(|c| c.added).map(|c| c.date);
+        let start = self.calendars.iter().map(|c| c.start).chain(added.clone()).min()?;
+        let end = self.calendars.iter().map(|c| c.end).chain(added).max()?;
         Some((start, end))
+    }
+
+    /// The last day the timetable still has most of its service: the last day with at
+    /// least a quarter of the trips of its busiest day. A calendar row can run on long
+    /// after the rest (Transport for NSW's bundles list a few services to the next
+    /// October), so the last day anything is listed says little about when the timetable
+    /// runs out.
+    pub fn service_until(&self) -> Option<Date> {
+        let (first, last) = self.date_range()?;
+        let last = last.min(first.add_days(400));
+        let mut per_service = vec![0u32; self.services.len()];
+        for t in &self.trips {
+            if let Some(n) = per_service.get_mut(t.service as usize) {
+                *n += 1;
+            }
+        }
+        let mut changes: HashMap<Date, Vec<(u32, bool)>> = HashMap::new();
+        for c in &self.calendar_dates {
+            changes.entry(c.date).or_default().push((c.service, c.added));
+        }
+        let mut on = vec![false; self.services.len()];
+        let mut daily = Vec::new();
+        let mut d = first;
+        while d <= last {
+            on.iter_mut().for_each(|x| *x = false);
+            let bit = 1u8 << d.weekday();
+            for c in self.calendars.iter().filter(|c| c.days & bit != 0 && c.start <= d && d <= c.end) {
+                on[c.service as usize] = true;
+            }
+            for &(s, added) in changes.get(&d).map(Vec::as_slice).unwrap_or(&[]) {
+                on[s as usize] = added;
+            }
+            daily.push(on.iter().zip(&per_service).filter(|(o, _)| **o).map(|(_, n)| *n as u64).sum::<u64>());
+            d = d.add_days(1);
+        }
+        let busiest = daily.iter().copied().max().unwrap_or(0);
+        if busiest == 0 {
+            return Some(last);
+        }
+        let i = daily.iter().rposition(|&n| n * 4 >= busiest)?;
+        Some(first.add_days(i as i32))
     }
 
     /// Station (parent) of a stop, or the stop itself.
@@ -1061,6 +1104,27 @@ mod tests {
             ("stop_times.txt", times.as_bytes()),
             ("calendar.txt", cal.as_bytes()),
         ])
+    }
+
+    #[test]
+    fn service_until_skips_a_few_services_listed_far_ahead() {
+        let d = |m: u32, day: u32, y: i32| Date::from_ymd(y, m, day);
+        let mut f = Feed { services: vec!["main".into(), "stray".into(), "extra".into()], ..Default::default() };
+        for i in 0..40 {
+            f.trips.push(Trip { id: format!("m{i}"), route: 0, service: 0, headsign: String::new() });
+        }
+        f.trips.push(Trip { id: "s".into(), route: 0, service: 1, headsign: String::new() });
+        f.trips.push(Trip { id: "x".into(), route: 0, service: 2, headsign: String::new() });
+        // The timetable to the end of January; one school service listed to next October.
+        f.calendars.push(Calendar { service: 0, days: 0x7f, start: d(12, 1, 2026), end: d(1, 31, 2027) });
+        f.calendars.push(Calendar { service: 1, days: 0x1f, start: d(12, 1, 2026), end: d(10, 15, 2027) });
+        // A day added only in calendar_dates still counts toward the range.
+        f.calendar_dates.push(CalendarDate { service: 2, date: d(11, 20, 2027), added: true });
+        assert_eq!(f.date_range(), Some((d(12, 1, 2026), d(11, 20, 2027))));
+        assert_eq!(f.service_until(), Some(d(1, 31, 2027)));
+        // Taking the main service off its last days moves the end back.
+        f.calendar_dates.push(CalendarDate { service: 0, date: d(1, 31, 2027), added: false });
+        assert_eq!(f.service_until(), Some(d(1, 30, 2027)));
     }
 
     #[test]
