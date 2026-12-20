@@ -177,6 +177,12 @@ impl WidgetView {
 /// The live news on option `v` in a few words ("on time", "3 min late", "cancelled"), and
 /// its tone.
 fn news(v: &OptionView) -> (String, Tone) {
+    // Alerts on a trip running on time (or with no live news of its trains): said, in the
+    // alert's tone, as the trip's own news is fine.
+    if matches!(v.live_level, LiveLevel::None | LiveLevel::OnTime) && !v.alerts.is_empty() {
+        let said: Vec<String> = v.live_summary.split(". ").map(first_sentence).filter(|p| !p.is_empty()).collect();
+        return (said.join(", "), Tone::Late);
+    }
     match v.live_level {
         LiveLevel::None => (String::new(), Tone::Plain),
         _ if v.live_summary.contains("cancelled") => ("cancelled".into(), Tone::Bad),

@@ -502,7 +502,9 @@ pub fn journey_live_on(j: &Journey, tt: &Timetable, feed: &LiveFeed, times_are_l
     };
     let level = if cancelled || missed {
         LiveLevel::Problem
-    } else if late >= 60 || !alerts.is_empty() {
+    } else if late >= 60 {
+        // Alerts alone don't make a trip late: they're listed as alerts, and a card saying
+        // "Running late" over "Running on time" inside reads as a mistake.
         LiveLevel::Late
     } else if known {
         LiveLevel::OnTime
@@ -1245,7 +1247,8 @@ pub(crate) mod tests {
             ["Buses replace Upfield trains from 9:30", "Cranbourne line: reduced service"]
         );
         assert_eq!(l.summary, "Planned works on this trip. 1 service alert");
-        assert_eq!(l.level, LiveLevel::Late);
+        // Nothing known about the trains themselves: not "late", whatever the alerts.
+        assert_eq!(l.level, LiveLevel::None);
     }
 
     #[test]

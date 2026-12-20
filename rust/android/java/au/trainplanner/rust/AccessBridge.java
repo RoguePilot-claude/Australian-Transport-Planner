@@ -189,10 +189,34 @@ public final class AccessBridge {
             @Override
             public void run() {
                 assignIds(list);
+                Snapshot before = shown;
                 Snapshot now = new Snapshot(list, gen);
                 shown = now;
                 if (focused != View.NO_ID && now.get(focused) == null) {
+                    // What TalkBack was on has gone (a suggestion picked under To, say): move
+                    // to the nearest thing before it that's still there (the To box), rather
+                    // than leave TalkBack to start again at the top.
+                    int was = before.index(focused);
                     focused = View.NO_ID;
+                    // The same thing with new words ("in 4 min" that said "in 5 min"): it's
+                    // new at the same place, of the same kind.
+                    boolean placed = false;
+                    if (was >= 0 && was < list.size()) {
+                        Node same = list.get(was), old = before.nodes.get(was);
+                        if (same.kind.equals(old.kind) && before.get(same.id) == null
+                                && same.label.replaceAll("[0-9]", "").equals(old.label.replaceAll("[0-9]", ""))) {
+                            focused = same.id;
+                            placed = true;
+                        }
+                    }
+                    for (int i = was - 1; !placed && i >= 0; i--) {
+                        int id = before.nodes.get(i).id;
+                        Node kept = now.get(id);
+                        if (kept != null && !kept.quiet && !"scroll".equals(kept.kind)) {
+                            focus(id);
+                            placed = true;
+                        }
+                    }
                 }
                 contentChanged();
                 if (scrolled >= 0 && scrolled < list.size()) {
