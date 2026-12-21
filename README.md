@@ -62,6 +62,11 @@ Actions tab with **Run workflow**, or push a tag such as `v0.2.0` (a tag with a 
 **TrainPlanner-Rust-arm64.apk** and open it. It installs as "ATP" (short for Australian Transport Planner; builds before the cities came
 in were called MTP and update in place).
 
+From build 131 ATP is a new app (id `au.roguesoftware.atp`, a new signing key): Play Protect
+kept flagging the old one (`au.trainplanner.rust`) after the part it objected to was taken out.
+Build 131 can't update the old app, so uninstall the old ATP and install the new one; its
+settings and saved trips don't carry over.
+
 **Run workflow** on `main` publishes a pre-release called "Test build N", tagged `build-N`
 (N is the workflow's run number), which is how every build so far has been released. Changes
 go to `main` once `cargo test` passes and a test build follows; a change to the README or
@@ -164,8 +169,8 @@ never saved on the phone. The result is cached and loads in a second or two on l
   **Update the timetable**.
 - **Update now** on the Settings tab downloads it straight away. Use Wi-Fi.
 - **Import zip** on the Settings tab takes the newest `.zip` in
-  `Android/data/au.trainplanner.rust/files/` on the phone (for example
-  `adb push gtfs.zip /sdcard/Android/data/au.trainplanner.rust/files/`), because the app has
+  `Android/data/au.roguesoftware.atp/files/` on the phone (for example
+  `adb push gtfs.zip /sdcard/Android/data/au.roguesoftware.atp/files/`), because the app has
   no Android file picker.
 
 The Plan tab shows nothing about the timetable unless something is wrong: no timetable yet,

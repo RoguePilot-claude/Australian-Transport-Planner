@@ -24,6 +24,11 @@ fi
 LIBCXX="$ANDROID_NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/$TRIPLE/libc++_shared.so"
 mkdir -p "runtime_libs/$ABI"
 cp "$LIBCXX" "runtime_libs/$ABI/"
+# The app's id on the phone. The Java code stays in package au.trainplanner.rust (Rust calls
+# its classes by that name), and aapt2 gives the app this id. It was au.trainplanner.rust up
+# to build 130; Play Protect kept flagging that id and key after the cause was gone, so from
+# build 131 ATP is a new app with a new id and a new release key (Cargo.toml matches).
+APP_ID=au.roguesoftware.atp
 if [ -z "${CARGO_APK_RELEASE_KEYSTORE:-}" ]; then
   export CARGO_APK_RELEASE_KEYSTORE="$HOME/.android/debug.keystore" CARGO_APK_RELEASE_KEYSTORE_PASSWORD=android
 fi
@@ -80,13 +85,13 @@ ALIAS
 done
 DEFAULT_ICON=$(grep -v '^[[:space:]]*#' icons/icons.txt | grep '|' | head -1 | cut -d'|' -f1 | tr -d '[:space:]')
 [ -n "$DEFAULT_ICON" ] && [ -s "$ALIASES" ] || { echo "icons/icons.txt lists no icons" >&2; exit 1; }
-sed -e "s/@VERSION_CODE@/${VERSION_CODE:-1}/" -e "s/@VERSION_NAME@/${VERSION_NAME:-0.1.0}/" \
+sed -e "s/@APP_ID@/$APP_ID/g" -e "s/@VERSION_CODE@/${VERSION_CODE:-1}/" -e "s/@VERSION_NAME@/${VERSION_NAME:-0.1.0}/" \
   -e "s/@DEFAULT_ICON@/$DEFAULT_ICON/g" -e "/@ICON_ALIASES@/{
 r $ALIASES
 d
 }" AndroidManifest.xml.in > "$W/AndroidManifest.xml"
 "$BT/aapt2" compile --dir res -o "$W/res.zip"
-"$BT/aapt2" link -I "$PLATFORM" --manifest "$W/AndroidManifest.xml" --java "$W/gen" -o "$W/base.apk" "$W/res.zip"
+"$BT/aapt2" link --rename-manifest-package "$APP_ID" -I "$PLATFORM" --manifest "$W/AndroidManifest.xml" --java "$W/gen" -o "$W/base.apk" "$W/res.zip"
 # TalkBack's bridge (java-talkback/) is left out unless ATP_TALKBACK=1: Play Protect flags
 # builds with it, so java/ has a stand-in that does nothing (see java/.../AccessBridge.java).
 JAVA_SRC=$(find java "$W/gen" -name '*.java')

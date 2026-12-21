@@ -97,7 +97,7 @@ jobs:
           # the other steps have run.
           keyboard=0
           OUT=shots/keyboard bash rust/android/emulator/run.sh rust/android/emulator/keyboard.txt || keyboard=1
-          adb uninstall au.trainplanner.rust > /dev/null || true
+          adb uninstall au.roguesoftware.atp > /dev/null || true
           OUT=shots bash rust/android/emulator/run.sh rust/android/emulator/steps.txt
           if [ "$keyboard" = 1 ]; then echo "::error::A text box lost the keyboard: see keyboard/keyboard.txt on the emulator-shots branch"; exit 1; fi
 

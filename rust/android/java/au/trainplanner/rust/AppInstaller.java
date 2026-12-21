@@ -43,7 +43,7 @@ public final class AppInstaller {
                 return "allow";
             }
             Intent view = new Intent(Intent.ACTION_VIEW);
-            view.setDataAndType(UpdateFiles.uriFor(file.getName()), "application/vnd.android.package-archive");
+            view.setDataAndType(UpdateFiles.uriFor(context, file.getName()), "application/vnd.android.package-archive");
             view.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
             context.startActivity(view);
             return "started";

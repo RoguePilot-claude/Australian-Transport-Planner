@@ -41,7 +41,7 @@ objc2-core-foundation = { version = "0.3", features = ["std", "CFCGTypes"] }
 slint-build = "1.19.1"
 
 [package.metadata.android]
-package = "au.trainplanner.rust"
+package = "au.roguesoftware.atp"
 apk_name = "AustralianTransportPlanner"
 build_targets = ["aarch64-linux-android", "x86_64-linux-android"]
 # Slint draws with Skia (C++), which needs the NDK's libc++_shared.so in the APK.

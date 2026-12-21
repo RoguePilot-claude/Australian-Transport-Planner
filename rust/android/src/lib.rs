@@ -9,7 +9,7 @@
 //! download each part of their network on its own. Either way the result is read and saved
 //! as a cache that loads in a second or two on later starts. A background job fetches a new one
 //! about weekly on Wi-Fi; Settings has "Update now" and "Import zip", which takes the newest
-//! .zip in the app's external files folder (Android/data/au.trainplanner.rust/files). The
+//! .zip in the app's external files folder (Android/data/au.roguesoftware.atp/files). The
 //! Trip tab only shows a warning when the timetable is missing or out of date.
 //!
 //! Live delays come from the city's GTFS Realtime feeds, which need the user's own free API

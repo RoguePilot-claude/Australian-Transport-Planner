@@ -6,7 +6,8 @@
      receivers NextTrainWidget, TripWidget and BoardWidget are the home-screen widgets, small,
      medium and large (java/au/trainplanner/rust/, drawn by TripWidgetBase.java), PinAlerts
      sends notifications about the pinned trip, OpenPinned opens the app on it, and the
-     service updates the timetable about weekly (TimetableJob.java). -->
+     service updates the timetable about weekly (TimetableJob.java). The package below is the
+     Java code's; the app's id on the phone is build-apk.sh's APP_ID (@APP_ID@ here). -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="au.trainplanner.rust"
     android:versionCode="@VERSION_CODE@"
@@ -126,7 +127,7 @@
         <!-- Hands a downloaded build to Android's installer (UpdateFiles.java). -->
         <provider
             android:name=".UpdateFiles"
-            android:authorities="au.trainplanner.rust.updates"
+            android:authorities="@APP_ID@.updates"
             android:exported="false"
             android:grantUriPermissions="true" />
     </application>

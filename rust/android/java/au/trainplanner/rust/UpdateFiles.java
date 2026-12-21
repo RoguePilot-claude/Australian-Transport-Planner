@@ -18,15 +18,16 @@ import java.io.FileNotFoundException;
  * androidx's FileProvider, which this app's build doesn't include.
  */
 public class UpdateFiles extends ContentProvider {
-    static final String AUTHORITY = "au.trainplanner.rust.updates";
     private static final String APK = "application/vnd.android.package-archive";
 
     static File dir(Context context) {
         return new File(context.getFilesDir(), "updates");
     }
 
-    static Uri uriFor(String name) {
-        return new Uri.Builder().scheme("content").authority(AUTHORITY).appendPath(name).build();
+    /** The manifest names this provider "<app id>.updates" (build-apk.sh fills in the id). */
+    static Uri uriFor(Context context, String name) {
+        return new Uri.Builder().scheme("content").authority(context.getPackageName() + ".updates")
+                .appendPath(name).build();
     }
 
     /** The file a uri names, only a plain .apk name directly in files/updates/. */

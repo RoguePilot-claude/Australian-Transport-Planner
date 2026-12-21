@@ -25,7 +25,7 @@
 # Comments start with #.
 set -u
 OUT=${OUT:-shots}
-PKG=au.trainplanner.rust
+PKG=au.roguesoftware.atp
 mkdir -p "$OUT"
 adb install -r -g "$APK"
 DENSITY=$(adb shell wm density | tr -d '\r' | awk '{print $NF}' | tail -1)
