@@ -667,6 +667,11 @@ looks), and text and buttons meet the WCAG AA contrast level in every look, ligh
 (another test checks that). Slint, which draws the app, passes those names to Android's
 screen reader; that part hasn't been tried with TalkBack on a phone yet.
 
+For now the Android builds leave out the part that hands the app's screens to TalkBack
+(Google Play Protect flags builds that have it), so TalkBack can't read the app's own
+screens. That part is kept in `rust/android/java-talkback/` for a public release:
+`ATP_TALKBACK=1 rust/android/build-apk.sh` builds with it.
+
 ## 4. Build it yourself
 
 Desktop check (needs [rustup](https://rustup.rs)):

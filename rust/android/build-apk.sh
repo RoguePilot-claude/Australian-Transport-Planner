@@ -2,6 +2,7 @@
 # Builds the Rust Android app.
 #   ./build-apk.sh            phone (arm64) release APK
 #   ./build-apk.sh x86_64     emulator APK
+#   ATP_TALKBACK=1 ./build-apk.sh   with TalkBack's bridge (java-talkback/), off by default
 # Needs: rustup targets, cargo-apk, ANDROID_HOME (SDK with build-tools and a platform), an NDK
 # under $ANDROID_HOME/ndk, a JDK (javac) and zip/unzip.
 # Release builds are signed with ~/.android/debug.keystore (made by Android Studio or keytool)
@@ -86,7 +87,13 @@ d
 }" AndroidManifest.xml.in > "$W/AndroidManifest.xml"
 "$BT/aapt2" compile --dir res -o "$W/res.zip"
 "$BT/aapt2" link -I "$PLATFORM" --manifest "$W/AndroidManifest.xml" --java "$W/gen" -o "$W/base.apk" "$W/res.zip"
-javac -nowarn --release 11 -encoding UTF-8 -cp "$PLATFORM" -d "$W/classes" $(find java "$W/gen" -name '*.java')
+# TalkBack's bridge (java-talkback/) is left out unless ATP_TALKBACK=1: Play Protect flags
+# builds with it, so java/ has a stand-in that does nothing (see java/.../AccessBridge.java).
+JAVA_SRC=$(find java "$W/gen" -name '*.java')
+if [ "${ATP_TALKBACK:-0}" = 1 ]; then
+  JAVA_SRC="$(printf '%s\n' $JAVA_SRC | grep -v '/AccessBridge\.java$') $(find java-talkback -name '*.java')"
+fi
+javac -nowarn --release 11 -encoding UTF-8 -cp "$PLATFORM" -d "$W/classes" $JAVA_SRC
 "$BT/d8" --release --min-api 26 --lib "$PLATFORM" --output "$W/dex" $(find "$W/classes" -name '*.class')
 (cd "$W/native" && unzip -q "$APK" 'lib/*')
 cp "$W/base.apk" "$W/unaligned.apk"
