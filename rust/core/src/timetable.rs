@@ -71,6 +71,24 @@ pub struct Connection {
     pub line: u16,
     /// Platform at each end, as indexes into [Timetable::platform_names]; 0 when not known.
     pub platforms: [u16; 2],
+    /// [NO_BOARD] where you can't get on at `from`, [NO_ALIGHT] where you can't get off at
+    /// `to` (the feed's pickup_type and drop_off_type).
+    pub bans: u8,
+}
+
+/// The train only sets down here: nobody gets on.
+pub const NO_BOARD: u8 = 1;
+/// The train only picks up here: nobody gets off.
+pub const NO_ALIGHT: u8 = 2;
+
+impl Connection {
+    pub fn can_board(&self) -> bool {
+        self.bans & NO_BOARD == 0
+    }
+
+    pub fn can_alight(&self) -> bool {
+        self.bans & NO_ALIGHT == 0
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -493,10 +511,10 @@ impl Timetable {
             let mut dep = None;
             for &ci in &self.trip_connections[t as usize] {
                 let c = &self.connections[ci as usize];
-                if dep.is_none() && c.from == from && c.departure > after {
+                if dep.is_none() && c.from == from && c.departure > after && c.can_board() {
                     dep = Some(c.departure);
                 }
-                if let (Some(d), true) = (dep, c.to == to) {
+                if let (Some(d), true) = (dep, c.to == to && c.can_alight()) {
                     if best.is_none_or(|b| (d, c.arrival) < b) {
                         best = Some((d, c.arrival));
                     }
@@ -1017,7 +1035,7 @@ pub fn build_full(feed: &Feed, date: Date, links: &[WalkingLink], modes: &[Mode]
             // (from stop time, to stop time, line)
             let mut hops = Vec::new();
             let mut parts = Vec::new();
-            let mut prev_last: Option<crate::gtfs::StopTime> = None;
+            let mut prev_last: Option<(crate::gtfs::StopTime, u8)> = None;
             for &part in &chain {
                 let times = feed.stop_times.get(part as usize);
                 if times.is_empty() {
@@ -1025,17 +1043,19 @@ pub fn build_full(feed: &Feed, date: Date, links: &[WalkingLink], modes: &[Mode]
                 }
                 let line = route_line[feed.trips[part as usize].route as usize];
                 parts.push((times[0].departure + offset, feed.trips[part as usize].headsign.clone()));
-                if let Some(p) = prev_last {
+                // No getting on at the stop a hop leaves, or off at the one it reaches.
+                let ban = |i: usize| feed.stop_bans(part, i);
+                if let Some((p, banned)) = prev_last {
                     if feed.station_of(p.stop) != feed.station_of(times[0].stop) {
-                        hops.push((p, times[0], line));
+                        hops.push((p, times[0], line, (banned & NO_BOARD) | (ban(0) & NO_ALIGHT)));
                     }
                 }
-                for w in times.windows(2) {
-                    hops.push((w[0], w[1], line));
+                for (i, w) in times.windows(2).enumerate() {
+                    hops.push((w[0], w[1], line, (ban(i) & NO_BOARD) | (ban(i + 1) & NO_ALIGHT)));
                 }
-                prev_last = Some(*times.last().unwrap());
+                prev_last = Some((*times.last().unwrap(), ban(times.len() - 1)));
             }
-            hops.retain(|(a, b, _)| a.departure + offset >= 0 && b.arrival >= a.departure);
+            hops.retain(|(a, b, _, _)| a.departure + offset >= 0 && b.arrival >= a.departure);
             if hops.is_empty() {
                 continue;
             }
@@ -1058,7 +1078,7 @@ pub fn build_full(feed: &Feed, date: Date, links: &[WalkingLink], modes: &[Mode]
                 headsign: head_trip.headsign.clone(),
                 parts: if parts.len() > 1 { parts } else { Vec::new() },
             });
-            for (a, b, line) in hops {
+            for (a, b, line, bans) in hops {
                 connections.push(Connection {
                     from: index_of(a.stop, &mut stations),
                     to: index_of(b.stop, &mut stations),
@@ -1068,6 +1088,7 @@ pub fn build_full(feed: &Feed, date: Date, links: &[WalkingLink], modes: &[Mode]
                     line,
                     // Platform numbers are for trains: tram and bus stop codes aren't platforms.
                     platforms: if is_train { [platform_of(a.stop), platform_of(b.stop)] } else { [0, 0] },
+                    bans,
                 });
             }
         }
@@ -1305,6 +1326,32 @@ T1,A,08:00:00,08:00:00,1\nT1,C,08:05:00,08:05:00,2\nT2,B,08:10:00,08:10:00,1\nT2
     /// A step-free build drops trips marked not step-free, never gets on or off at a stop
     /// marked not step-free (but rides through it, and may end there), and keeps what the
     /// timetable says for the notes.
+    #[test]
+    fn set_down_and_pick_up_only_stops_are_kept_to() {
+        let stop = |id: &str| crate::gtfs::Stop { id: id.into(), name: id.into(), parent: None, location_type: 1, lat: f64::NAN, lon: f64::NAN, platform: String::new() };
+        let st = |stop: u32, t: i32| crate::gtfs::StopTime { stop, arrival: t, departure: t };
+        let mut feed = Feed {
+            stops: vec![stop("A"), stop("B"), stop("C")],
+            routes: vec![crate::gtfs::Route { id: "R".into(), short_name: "R".into(), long_name: "R".into(), color: None, mode: Mode::Train }],
+            trips: vec![crate::gtfs::Trip { id: "t".into(), route: 0, service: 0, headsign: "C".into() }],
+            stop_times: vec![vec![st(0, 8 * 3600), st(1, 8 * 3600 + 600), st(2, 8 * 3600 + 1200)]].into(),
+            services: vec!["S".into()],
+            calendars: vec![crate::gtfs::Calendar { service: 0, days: 0x7f, start: Date::from_ymd(2026, 12, 1), end: Date::from_ymd(2026, 12, 31) }],
+            ..Default::default()
+        };
+        let date = Date::from_ymd(2026, 12, 14);
+        let found = |feed: &Feed, a: &str, b: &str| {
+            let tt = build_full(feed, date, &[], &Mode::ALL, BuildOptions { walks: None, step_free: false }).timetable;
+            let (a, b) = (tt.station_by_name(a).unwrap(), tt.station_by_name(b).unwrap());
+            crate::router::Router::new(&tt).earliest_arrival(a, b, 7 * 3600, None).is_some()
+        };
+        assert!(found(&feed, "A", "B") && found(&feed, "B", "C"));
+        feed.bans = vec![(0, 1, NO_BOARD)];
+        assert!(found(&feed, "A", "B") && !found(&feed, "B", "C") && found(&feed, "A", "C"));
+        feed.bans = vec![(0, 1, NO_ALIGHT)];
+        assert!(!found(&feed, "A", "B") && found(&feed, "B", "C") && found(&feed, "A", "C"));
+    }
+
     #[test]
     fn step_free_plans_avoid_marked_stops_and_trips() {
         use crate::router::Router;

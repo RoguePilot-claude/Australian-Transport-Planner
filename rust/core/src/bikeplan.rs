@@ -710,7 +710,7 @@ mod tests {
         };
         let stations = vec![st("A", 0.0), st("S", 1.0), st("T", 9.0), st("B", 10.0)];
         let trips = vec![TripInfo { gtfs_id: "t".into(), line: 0, headsign: "T".into(), parts: vec![] }];
-        let conns = vec![Connection { from: 1, to: 2, departure: 8 * 3600 + 600, arrival: 8 * 3600 + 900, trip: 0, line: 0, platforms: [0, 0] }];
+        let conns = vec![Connection { from: 1, to: 2, departure: 8 * 3600 + 600, arrival: 8 * 3600 + 900, trip: 0, line: 0, platforms: [0, 0], bans: 0 }];
         // A long walk from T to B, so parking at S and walking on is a trip too.
         let tt = Timetable::new(stations, trips, vec!["Line".into()], conns, &[(2, 3, 480)], None);
         (tt, s)
@@ -775,8 +775,8 @@ mod tests {
         let (tt0, s) = world();
         // A second train starts at A, west of S (away from B), and runs back through S.
         let mut conns = tt0.connections.clone();
-        conns.push(Connection { from: 0, to: 1, departure: 8 * 3600 + 300, arrival: 8 * 3600 + 480, trip: 1, line: 0, platforms: [0, 0] });
-        conns.push(Connection { from: 1, to: 2, departure: 8 * 3600 + 480, arrival: 8 * 3600 + 780, trip: 1, line: 0, platforms: [0, 0] });
+        conns.push(Connection { from: 0, to: 1, departure: 8 * 3600 + 300, arrival: 8 * 3600 + 480, trip: 1, line: 0, platforms: [0, 0], bans: 0 });
+        conns.push(Connection { from: 1, to: 2, departure: 8 * 3600 + 480, arrival: 8 * 3600 + 780, trip: 1, line: 0, platforms: [0, 0], bans: 0 });
         let mut trips = tt0.trips.clone();
         trips.push(TripInfo { gtfs_id: "t2".into(), line: 0, headsign: "T".into(), parts: vec![] });
         let tt = Timetable::new(tt0.stations.clone(), trips, vec!["Line".into()], conns, &[(2, 3, 480)], None);

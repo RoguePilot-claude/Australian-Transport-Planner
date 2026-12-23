@@ -361,6 +361,11 @@ pub struct Feed {
     pub stop_access: Vec<u8>,
     #[serde(skip)]
     pub trip_access: Vec<u8>,
+    /// Where a trip only sets down or only picks up: (trip, which of its stop times, the
+    /// [crate::timetable::NO_BOARD] and [crate::timetable::NO_ALIGHT] bits), in order.
+    /// Kept after the step-free access; older caches have none.
+    #[serde(skip)]
+    pub bans: Vec<(u32, u32, u8)>,
 }
 
 #[derive(Debug)]
@@ -565,6 +570,12 @@ impl Feed {
         self.trip_access.resize(trips0 as usize, 0);
         self.trip_access.extend(other.trip_access);
         self.trip_access.resize(self.trips.len(), 0);
+        self.bans.extend(other.bans.into_iter().map(|(t, i, b)| (t + trips0, i, b)));
+    }
+
+    /// The bans at stop time `i` of `trip`.
+    pub fn stop_bans(&self, trip: u32, i: usize) -> u8 {
+        self.bans.binary_search_by_key(&(trip, i as u32), |b| (b.0, b.1)).map_or(0, |at| self.bans[at].2)
     }
 
     /// A stop's wheelchair_boarding: 0 not known, 1 step-free, 2 not.
@@ -686,20 +697,37 @@ impl Feed {
         })?;
         feed.services = services;
 
-        let mut times: Vec<Vec<(u32, StopTime)>> = vec![Vec::new(); feed.trips.len()];
+        // Each row with its sequence, times (absent at an untimed stop) and bans.
+        let mut times: Vec<Vec<StopRow>> = vec![Vec::new(); feed.trips.len()];
         read_csv(zip, "stop_times.txt", true, |h, r| {
             let (Some(&t), Some(&stop)) = (trip_ix.get(h.get(r, "trip_id")), stop_ix.get(h.get(r, "stop_id"))) else { return };
             let arr = parse_gtfs_time(h.get(r, "arrival_time"));
             let dep = parse_gtfs_time(h.get(r, "departure_time"));
-            // Rows with no times are untimed stops; skipped.
-            let (Some(arrival), Some(departure)) = (arr.or(dep), dep.or(arr)) else { return };
             let seq: u32 = h.get(r, "stop_sequence").parse().unwrap_or(0);
-            times[t as usize].push((seq, StopTime { stop, arrival, departure }));
+            let mut bans = 0;
+            if h.get(r, "pickup_type") == "1" {
+                bans |= crate::timetable::NO_BOARD;
+            }
+            if h.get(r, "drop_off_type") == "1" {
+                bans |= crate::timetable::NO_ALIGHT;
+            }
+            times[t as usize].push(StopRow { seq, stop, times: arr.or(dep).zip(dep.or(arr)), bans });
         })?;
-        feed.stop_times = StopTimes::from_lists(times.into_iter().map(|mut v| {
-            v.sort_by_key(|(s, _)| *s);
-            v.into_iter().map(|(_, st)| st).collect()
+        let mut bans = Vec::new();
+        feed.stop_times = StopTimes::from_lists(times.into_iter().enumerate().map(|(t, mut v)| {
+            v.sort_by_key(|row| row.seq);
+            let list = timed_stops(&v);
+            let last = list.len().saturating_sub(1);
+            for (i, &(_, b)) in list.iter().enumerate() {
+                // Getting off where a trip starts, or on where it ends, means nothing.
+                let b = b & if i == 0 { !crate::timetable::NO_ALIGHT } else { !0 } & if i == last { !crate::timetable::NO_BOARD } else { !0 };
+                if b != 0 {
+                    bans.push((t as u32, i as u32, b));
+                }
+            }
+            list.into_iter().map(|(st, _)| st).collect()
         }));
+        feed.bans = bans;
 
         read_csv(zip, "transfers.txt", false, |h, r| {
             let (Some(&from_stop), Some(&to_stop)) = (stop_ix.get(h.get(r, "from_stop_id")), stop_ix.get(h.get(r, "to_stop_id"))) else { return };
@@ -854,6 +882,8 @@ impl Feed {
             // Then step-free access; older caches end before it and read as not known.
             bincode::serialize_into(&mut w, &self.stop_access)?;
             bincode::serialize_into(&mut w, &self.trip_access)?;
+            // Then set-down and pick-up only stops; older caches end before them.
+            bincode::serialize_into(&mut w, &self.bans)?;
             w.flush()?;
         }
         Ok(())
@@ -890,6 +920,7 @@ impl Feed {
         feed.ferry_lines = bincode::deserialize_from(&mut r).unwrap_or_default();
         feed.stop_access = bincode::deserialize_from(&mut r).unwrap_or_default();
         feed.trip_access = bincode::deserialize_from(&mut r).unwrap_or_default();
+        feed.bans = bincode::deserialize_from(&mut r).unwrap_or_default();
         if feed.stop_access.len() != feed.stops.len() {
             feed.stop_access = Vec::new();
         }
@@ -910,6 +941,41 @@ impl Feed {
         }
         Ok(feed)
     }
+}
+
+/// A stop_times row as read.
+#[derive(Clone)]
+struct StopRow {
+    seq: u32,
+    stop: u32,
+    /// Arrival and departure; None where the feed leaves them blank.
+    times: Option<(i32, i32)>,
+    bans: u8,
+}
+
+/// A trip's rows, in order, as stop times with their bans. A blank time between two given
+/// ones is shared out evenly between them, as GTFS asks; one with no time before or after it
+/// is left out.
+fn timed_stops(rows: &[StopRow]) -> Vec<(StopTime, u8)> {
+    let mut out: Vec<(StopTime, u8)> = Vec::with_capacity(rows.len());
+    let mut blank: Vec<&StopRow> = Vec::new();
+    for row in rows {
+        let Some((arrival, departure)) = row.times else {
+            if !out.is_empty() {
+                blank.push(row);
+            }
+            continue;
+        };
+        if let Some(&(prev, _)) = out.last() {
+            let (from, span, n) = (i64::from(prev.departure), i64::from((arrival - prev.departure).max(0)), blank.len() as i64 + 1);
+            for (k, b) in blank.drain(..).enumerate() {
+                let at = (from + span * (k as i64 + 1) / n) as i32;
+                out.push((StopTime { stop: b.stop, arrival: at, departure: at }, b.bans));
+            }
+        }
+        out.push((StopTime { stop: row.stop, arrival, departure }, row.bans));
+    }
+    out
 }
 
 /// File name of a part copied out of the download.
@@ -1241,6 +1307,26 @@ mod tests {
         File::open(&path).unwrap().read_exact(&mut magic).unwrap();
         assert_eq!(&magic, CACHE_MAGIC);
         assert_eq!(Feed::load_cache(&path).unwrap().stop_times, back.stop_times);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn untimed_stops_are_timed_and_set_down_only_stops_are_marked() {
+        let files: &[(&str, &[u8])] = &[
+            ("stops.txt", b"stop_id,stop_name\nA,Alpha\nB,Bravo\nC,Charlie\n"),
+            ("routes.txt", b"route_id,route_short_name,route_long_name,route_type\nR,R,R Line,2\n"),
+            ("trips.txt", b"route_id,service_id,trip_id\nR,S,T\n"),
+            ("stop_times.txt", b"trip_id,stop_id,arrival_time,departure_time,stop_sequence,pickup_type,drop_off_type\nT,A,08:00:00,08:00:00,1,0,1\nT,B,,,2,1,0\nT,C,08:20:00,08:20:00,3,1,0\n"),
+        ];
+        let feed = Feed::read_zip(Cursor::new(zip_of(files))).unwrap();
+        assert_eq!(feed.stop_times.get(0).iter().map(|s| s.arrival).collect::<Vec<_>>(), vec![28_800, 29_400, 30_000]);
+        // Only the middle stop's ban means anything.
+        assert_eq!(feed.bans, vec![(0, 1, crate::timetable::NO_BOARD)]);
+        let dir = std::env::temp_dir().join(format!("atp-bans-cache-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("feed.cache");
+        feed.save_cache(&path).unwrap();
+        assert_eq!(Feed::load_cache(&path).unwrap().bans, feed.bans);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

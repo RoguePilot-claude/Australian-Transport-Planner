@@ -287,7 +287,13 @@ pub fn with_live(tt: &Timetable, feed: &LiveFeed) -> Option<Timetable> {
             let hop = Connection { departure: dep, arrival: arr, ..c };
             // Skipped stops: nobody gets on or off there, so the hops either side become one.
             let hop = match through.take() {
-                Some(p) => Connection { from: p.from, departure: p.departure, platforms: [p.platforms[0], hop.platforms[1]], ..hop },
+                Some(p) => Connection {
+                    from: p.from,
+                    departure: p.departure,
+                    platforms: [p.platforms[0], hop.platforms[1]],
+                    bans: (p.bans & crate::timetable::NO_BOARD) | (hop.bans & crate::timetable::NO_ALIGHT),
+                    ..hop
+                },
                 None if skipped[part].contains(&c.from) => continue,
                 None => hop,
             };
@@ -1111,8 +1117,8 @@ pub(crate) mod tests {
             TripInfo { gtfs_id: "ufd1".into(), line: 1, headsign: "Upfield".into(), parts: vec![] },
         ];
         let conns = vec![
-            Connection { from: 0, to: 1, departure: hm(8, 0), arrival: hm(8, 30), trip: 0, line: 0, platforms: [0, 0] },
-            Connection { from: 2, to: 3, departure: hm(8, 40), arrival: hm(9, 10), trip: 1, line: 1, platforms: [0, 0] },
+            Connection { from: 0, to: 1, departure: hm(8, 0), arrival: hm(8, 30), trip: 0, line: 0, platforms: [0, 0], bans: 0 },
+            Connection { from: 2, to: 3, departure: hm(8, 40), arrival: hm(9, 10), trip: 1, line: 1, platforms: [0, 0], bans: 0 },
         ];
         let mut tt = Timetable::new(stations, trips, lines, conns, &[(1, 2, 240)], None);
         tt.stop_station =
@@ -1315,7 +1321,7 @@ pub(crate) mod tests {
         trips.push(TripInfo { gtfs_id: "ufd2".into(), line: 1, headsign: "Upfield".into(), parts: vec![] });
         let mut conns = base.connections.clone();
         conns[0].platforms = [1, 2];
-        conns.push(Connection { from: 2, to: 3, departure: hm(8, 50), arrival: hm(9, 20), trip: 2, line: 1, platforms: [0, 0] });
+        conns.push(Connection { from: 2, to: 3, departure: hm(8, 50), arrival: hm(9, 20), trip: 2, line: 1, platforms: [0, 0], bans: 0 });
         let mut tt = Timetable::new(base.stations.clone(), trips, base.lines.clone(), conns, &[(1, 2, 240)], None);
         tt.stop_station = base.stop_station.clone();
         tt.platform_names = vec![String::new(), "1".into(), "3".into()];
@@ -1490,8 +1496,8 @@ pub(crate) mod tests {
         let stations = vec![Station::new("WTL", "Westall"), Station::new("THL", "Town Hall"), Station::new("UFD", "Upfield")];
         let trips = vec![TripInfo { gtfs_id: "a+b".into(), line: 0, headsign: "Upfield".into(), parts: vec![(hm(8, 0), "Town Hall".into()), (hm(8, 30), "Upfield".into())] }];
         let conns = vec![
-            Connection { from: 0, to: 1, departure: hm(8, 0), arrival: hm(8, 30), trip: 0, line: 0, platforms: [0, 0] },
-            Connection { from: 1, to: 2, departure: hm(8, 30), arrival: hm(9, 0), trip: 0, line: 0, platforms: [0, 0] },
+            Connection { from: 0, to: 1, departure: hm(8, 0), arrival: hm(8, 30), trip: 0, line: 0, platforms: [0, 0], bans: 0 },
+            Connection { from: 1, to: 2, departure: hm(8, 30), arrival: hm(9, 0), trip: 0, line: 0, platforms: [0, 0], bans: 0 },
         ];
         let tt = Timetable::new(stations, trips, vec!["Cranbourne".into()], conns, &[], None);
         let j = Journey { legs: vec![Leg::Ride { from: 0, to: 1, start: hm(8, 0), end: hm(8, 30), trip: 0, stops: 1 }] };
@@ -1549,8 +1555,8 @@ pub(crate) mod tests {
             TripInfo { gtfs_id: "x@prev".into(), line: 0, headsign: "Beta".into(), parts: vec![] },
         ];
         let conns = vec![
-            Connection { from: 0, to: 1, departure: hm(23, 50), arrival: hm(24, 20), trip: 0, line: 0, platforms: [0, 0] },
-            Connection { from: 0, to: 1, departure: hm(-1, 50), arrival: hm(0, 20), trip: 1, line: 0, platforms: [0, 0] },
+            Connection { from: 0, to: 1, departure: hm(23, 50), arrival: hm(24, 20), trip: 0, line: 0, platforms: [0, 0], bans: 0 },
+            Connection { from: 0, to: 1, departure: hm(-1, 50), arrival: hm(0, 20), trip: 1, line: 0, platforms: [0, 0], bans: 0 },
         ];
         let mut tt = Timetable::new(stations, trips, vec!["Upfield".into()], conns, &[], None);
         tt.stop_station = [("A", 0), ("B", 1)].iter().map(|&(k, v)| (k.to_string(), v)).collect();
@@ -1597,8 +1603,8 @@ pub(crate) mod tests {
         let stations = vec![Station::new("WTL", "Westall"), Station::new("THL", "Town Hall"), Station::new("FSS", "Flinders Street")];
         let trips = vec![TripInfo { gtfs_id: "a".into(), line: 0, headsign: "Flinders Street".into(), parts: vec![] }];
         let conns = vec![
-            Connection { from: 0, to: 1, departure: hm(8, 0), arrival: hm(8, 10), trip: 0, line: 0, platforms: [1, 2] },
-            Connection { from: 1, to: 2, departure: hm(8, 10), arrival: hm(8, 20), trip: 0, line: 0, platforms: [3, 4] },
+            Connection { from: 0, to: 1, departure: hm(8, 0), arrival: hm(8, 10), trip: 0, line: 0, platforms: [1, 2], bans: 0 },
+            Connection { from: 1, to: 2, departure: hm(8, 10), arrival: hm(8, 20), trip: 0, line: 0, platforms: [3, 4], bans: 0 },
         ];
         let mut tt = Timetable::new(stations, trips, vec!["Cranbourne".into()], conns, &[], None);
         tt.stop_station = [("WTL", 0), ("THL", 1), ("FSS", 2)].iter().map(|&(k, v)| (k.to_string(), v)).collect();
@@ -1627,9 +1633,9 @@ pub(crate) mod tests {
         let stations = vec![Station::new("A", "A"), Station::new("B", "B"), Station::new("C", "C"), Station::new("D", "D")];
         let trips = vec![TripInfo { gtfs_id: "q".into(), line: 0, headsign: "D".into(), parts: vec![] }];
         let conns = vec![
-            Connection { from: 0, to: 1, departure: hm(16, 0), arrival: hm(16, 5), trip: 0, line: 0, platforms: [0, 0] },
-            Connection { from: 1, to: 2, departure: hm(16, 5), arrival: hm(16, 10), trip: 0, line: 0, platforms: [0, 0] },
-            Connection { from: 2, to: 3, departure: hm(16, 10), arrival: hm(16, 15), trip: 0, line: 0, platforms: [0, 0] },
+            Connection { from: 0, to: 1, departure: hm(16, 0), arrival: hm(16, 5), trip: 0, line: 0, platforms: [0, 0], bans: 0 },
+            Connection { from: 1, to: 2, departure: hm(16, 5), arrival: hm(16, 10), trip: 0, line: 0, platforms: [0, 0], bans: 0 },
+            Connection { from: 2, to: 3, departure: hm(16, 10), arrival: hm(16, 15), trip: 0, line: 0, platforms: [0, 0], bans: 0 },
         ];
         let mut tt = Timetable::new(stations, trips, vec!["Ipswich".into()], conns, &[], None);
         tt.stop_station = [("A", 0), ("B", 1), ("C", 2), ("D", 3)].iter().map(|&(k, v)| (k.to_string(), v)).collect();

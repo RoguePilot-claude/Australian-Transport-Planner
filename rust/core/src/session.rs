@@ -1547,6 +1547,30 @@ pub(crate) mod tests {
     use super::*;
 
     #[test]
+    fn a_step_free_plan_never_changes_at_a_station_marked_not_step_free() {
+        let stop = |id: &str| Stop { id: id.into(), name: id.into(), parent: None, location_type: 1, lat: f64::NAN, lon: f64::NAN, platform: String::new() };
+        let route = |id: &str| Route { id: id.into(), short_name: id.into(), long_name: id.into(), color: None, mode: Mode::Train };
+        let trip = |id: &str, route: u32| Trip { id: id.into(), route, service: 0, headsign: "Sage".into() };
+        let st = |stop: u32, m: i32| StopTime { stop, arrival: 8 * 3600 + m * 60, departure: 8 * 3600 + m * 60 };
+        let feed = Feed {
+            stops: vec![stop("Pear"), stop("Quince"), stop("Sage")],
+            routes: vec![route("One"), route("Two"), route("Four")],
+            trips: vec![trip("t1", 0), trip("t2", 1), trip("t4", 2)],
+            stop_times: vec![vec![st(0, 0), st(1, 10)], vec![st(1, 15), st(2, 30)], vec![st(0, 5), st(2, 50)]].into(),
+            services: vec!["S".into()],
+            calendars: vec![Calendar { service: 0, days: 0x7f, start: Date::from_ymd(2026, 12, 1), end: Date::from_ymd(2026, 12, 31) }],
+            stop_access: vec![1, 2, 1],
+            ..Default::default()
+        };
+        let mut s = Session::default();
+        s.set_settings(Settings { step_free: true, ..Settings::default() });
+        s.set_feed(std::sync::Arc::new(feed));
+        let rows = s.plan_trains(Date::from_ymd(2026, 12, 14), "Pear", "Sage", 7 * 3600, false, 3).unwrap();
+        let labels: Vec<&str> = rows.iter().filter(|v| v.has_journey).map(|v| v.label.as_str()).collect();
+        assert!(!labels.is_empty() && labels.iter().all(|l| !l.contains("Quince")), "{labels:?}");
+    }
+
+    #[test]
     fn a_ride_says_ride_not_board_and_get_off() {
         let bike = LegView { kind: "bike", from: "Home".into(), to: "Richmond".into(), start: 100, end: 700, ..Default::default() };
         let v = OptionView { legs: vec![bike], has_journey: true, ..Default::default() };
@@ -1589,6 +1613,7 @@ pub(crate) mod tests {
             ferry_lines: Default::default(),
             stop_access: Vec::new(),
             trip_access: Vec::new(),
+            bans: Vec::new(),
         }
     }
 
@@ -2010,6 +2035,7 @@ pub(crate) mod tests {
             ferry_lines: Default::default(),
             stop_access: Vec::new(),
             trip_access: Vec::new(),
+            bans: Vec::new(),
         }
     }
 
@@ -2074,6 +2100,7 @@ pub(crate) mod tests {
             ferry_lines: Default::default(),
             stop_access: Vec::new(),
             trip_access: Vec::new(),
+            bans: Vec::new(),
         }
     }
 

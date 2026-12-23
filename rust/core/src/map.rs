@@ -727,7 +727,7 @@ mod tests {
         let lines = vec!["Cranbourne".to_string(), "Sunbury".to_string(), "Upfield".to_string()];
         let trip = |line: u16, h: &str| TripInfo { gtfs_id: h.into(), line, headsign: h.into(), parts: vec![] };
         let trips = vec![trip(0, "West Footscray"), trip(2, "Upfield")];
-        let c = |from, to, departure, arrival, trip, line| Connection { from, to, departure, arrival, trip, line, platforms: [0, 0] };
+        let c = |from, to, departure, arrival, trip, line| Connection { from, to, departure, arrival, trip, line, platforms: [0, 0], bans: 0 };
         let conns = vec![c(0, 1, 100, 200, 0, 0), c(1, 2, 200, 300, 0, 1), c(3, 4, 500, 600, 1, 2)];
         let mut tt = Timetable::new(stations, trips, lines, conns, &[(2, 3, 120)], None);
         tt.line_colors = vec![Some(0xFF34_ACE1), None, Some(0xFFFF_BE00)];

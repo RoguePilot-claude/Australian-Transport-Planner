@@ -224,7 +224,7 @@ mod tests {
             st("d", "Port Melbourne", "", -37.85),
         ];
         let trips = vec![TripInfo { gtfs_id: "t".into(), line: 0, headsign: "x".into(), parts: vec![] }];
-        let conns = vec![Connection { from: 0, to: 2, departure: 0, arrival: 60, trip: 0, line: 0, platforms: [0, 0] }];
+        let conns = vec![Connection { from: 0, to: 2, departure: 0, arrival: 60, trip: 0, line: 0, platforms: [0, 0], bans: 0 }];
         let tt = Timetable::new(stations, trips, vec!["L".into()], conns, &[], None);
         let l = Labels::new(&tt);
         assert_eq!(

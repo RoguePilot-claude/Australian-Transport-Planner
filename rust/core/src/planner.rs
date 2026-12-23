@@ -232,6 +232,12 @@ impl<'a> Planner<'a> {
             return None;
         }
         for ic in interchanges {
+            // Step-free: no changing at a station marked not step-free. Splitting the trip
+            // there would otherwise get round the router, which lets a search end or start
+            // at one.
+            if (ic.alight != origin && tt.is_blocked(ic.alight)) || (ic.board != destination && ic.board != origin && tt.is_blocked(ic.board)) {
+                return None;
+            }
             if from == ic.alight {
                 // Already there (a change pinned at the origin, or the same station twice): no
                 // ride to route and no change time. "Change at the origin onto line X" just
@@ -288,7 +294,7 @@ impl<'a> Planner<'a> {
         let mut seen = HashSet::new();
         let mut out = Vec::new();
         let mut add = |ic: Interchange| {
-            if seen.insert(ic.clone()) {
+            if !tt.is_blocked(ic.alight) && !tt.is_blocked(ic.board) && seen.insert(ic.clone()) {
                 out.push(ic);
             }
         };
@@ -601,6 +607,7 @@ mod tests {
                     trip: t,
                     line: l,
                     platforms: [0, 0],
+                    bans: 0,
                 });
             }
         }
@@ -902,8 +909,8 @@ mod tests {
         let lines = vec!["Cranbourne".to_string(), "Sunbury".to_string()];
         let trips = vec![TripInfo { gtfs_id: "C+S".into(), line: 0, headsign: "Sunbury".into(), parts: vec![] }];
         let conns = vec![
-            Connection { from: 0, to: 1, departure: hm(8, 0), arrival: hm(8, 30), trip: 0, line: 0, platforms: [0, 0] },
-            Connection { from: 1, to: 2, departure: hm(8, 31), arrival: hm(8, 37), trip: 0, line: 1, platforms: [0, 0] },
+            Connection { from: 0, to: 1, departure: hm(8, 0), arrival: hm(8, 30), trip: 0, line: 0, platforms: [0, 0], bans: 0 },
+            Connection { from: 1, to: 2, departure: hm(8, 31), arrival: hm(8, 37), trip: 0, line: 1, platforms: [0, 0], bans: 0 },
         ];
         let tt = Timetable::new(stations, trips, lines, conns, &[], None);
         let j = Planner::new(&tt).fastest(0, 2, hm(7, 55)).unwrap();
@@ -923,9 +930,9 @@ mod tests {
             TripInfo { gtfs_id: "t2".into(), line: 1, headsign: "C".into(), parts: vec![] },
         ];
         let conns = vec![
-            Connection { from: 0, to: 1, departure: hm(8, 0), arrival: hm(8, 10), trip: 0, line: 0, platforms: [0, 0] },
-            Connection { from: 1, to: 2, departure: hm(8, 11), arrival: hm(8, 20), trip: 1, line: 1, platforms: [0, 0] },
-            Connection { from: 1, to: 2, departure: hm(8, 20), arrival: hm(8, 29), trip: 2, line: 1, platforms: [0, 0] },
+            Connection { from: 0, to: 1, departure: hm(8, 0), arrival: hm(8, 10), trip: 0, line: 0, platforms: [0, 0], bans: 0 },
+            Connection { from: 1, to: 2, departure: hm(8, 11), arrival: hm(8, 20), trip: 1, line: 1, platforms: [0, 0], bans: 0 },
+            Connection { from: 1, to: 2, departure: hm(8, 20), arrival: hm(8, 29), trip: 2, line: 1, platforms: [0, 0], bans: 0 },
         ];
         let tt = Timetable::new(stations, trips, lines, conns, &[], None);
         let j = Planner::new(&tt).fastest(0, 2, hm(7, 59)).unwrap();
@@ -1044,8 +1051,8 @@ mod tests {
             TripInfo { gtfs_id: "t1".into(), line: 1, headsign: "y".into(), parts: vec![] },
         ];
         let conns = vec![
-            Connection { from: 2, to: 0, departure: hm(8, 0), arrival: hm(8, 10), trip: 0, line: 0, platforms: [0, 0] },
-            Connection { from: 1, to: 3, departure: hm(8, 15), arrival: hm(8, 30), trip: 1, line: 1, platforms: [0, 0] },
+            Connection { from: 2, to: 0, departure: hm(8, 0), arrival: hm(8, 10), trip: 0, line: 0, platforms: [0, 0], bans: 0 },
+            Connection { from: 1, to: 3, departure: hm(8, 15), arrival: hm(8, 30), trip: 1, line: 1, platforms: [0, 0], bans: 0 },
         ];
         let tt = Timetable::new(stations, trips, lines, conns, &[(0, 1, 60)], None);
         let rows = Planner::new(&tt).compare(2, 3, hm(7, 55), None, REASONABLE_EXTRA_MINUTES);

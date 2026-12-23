@@ -368,7 +368,7 @@ impl<'a> Router<'a> {
                 break;
             }
             let trip = c.trip as usize;
-            if !(on_trip[trip] || c.arrival <= alight[c.to as usize]) {
+            if !(on_trip[trip] || (c.can_alight() && c.arrival <= alight[c.to as usize])) {
                 continue;
             }
             on_trip[trip] = true;
@@ -378,7 +378,7 @@ impl<'a> Router<'a> {
                     x.2 = c.departure;
                 }
             }
-            if out.board[from] == NO && (Some(c.from) == origin || !tt.is_blocked(c.from)) {
+            if c.can_board() && out.board[from] == NO && (Some(c.from) == origin || !tt.is_blocked(c.from)) {
                 // Scanning backwards, the first departure that works is the latest.
                 out.board[from] = c.departure;
                 alight[from] = alight[from].max(c.departure - tt.min_change[from]);
@@ -479,7 +479,7 @@ impl<'a> Router<'a> {
             let (from, to, trip) = (c.from as usize, c.to as usize, c.trip as usize);
             // A step-free plan doesn't get on at a station marked not step-free (but may start
             // there, and stays on through one).
-            if sc.soonest[from] <= c.departure && (c.from == origin || !tt.is_blocked(c.from)) {
+            if c.can_board() && sc.soonest[from] <= c.departure && (c.from == origin || !tt.is_blocked(c.from)) {
                 let line_ok = first_line.is_none() || c.from != origin || Some(c.line) == first_line;
                 if line_ok {
                     // Board, or re-board the same train further along if that needs fewer
@@ -499,7 +499,8 @@ impl<'a> Router<'a> {
                     }
                 }
             }
-            if sc.boarded_at[trip] != NONE {
+            // A set-down-only stop can be passed through but not got off at, here or for a change.
+            if sc.boarded_at[trip] != NONE && c.can_alight() {
                 let q = sc.trip_rides[trip];
                 let ride = Label {
                     time: c.arrival,

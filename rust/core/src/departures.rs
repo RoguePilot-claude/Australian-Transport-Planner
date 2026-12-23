@@ -47,7 +47,7 @@ pub fn departures(tt: &Timetable, station: u32, now: Seconds, max: usize, feed: 
         let Some(c) = tt.trip_connections[t as usize]
             .iter()
             .map(|&ci| &tt.connections[ci as usize])
-            .find(|c| c.from == station && c.departure + 30 * 60 >= now)
+            .find(|c| c.from == station && c.can_board() && c.departure + 30 * 60 >= now)
         else {
             continue;
         };
