@@ -82,9 +82,15 @@ impl StopIndex {
                 }
             }
         }
+        // In one zip with every mode, ids have no prefix, so one nothing calls at could be
+        // anything: it isn't shown, rather than shown as a train station.
+        let mixed = served.iter().any(|(&s, &m)| m != Mode::Train && mode_of_id(&feed.stops[s as usize].id) == Mode::Train);
         let mut stops = Vec::new();
         for (i, s) in feed.stops.iter().enumerate() {
             if s.parent.is_some() || s.location_type > 1 {
+                continue;
+            }
+            if mixed && !served.contains_key(&(i as u32)) && mode_of_id(&s.id) == Mode::Train {
                 continue;
             }
             let (lat, lon) = if s.lat.is_finite() && s.lon.is_finite() {
@@ -344,6 +350,22 @@ mod tests {
             stop("Westall Station/Westall Rd", -37.9386, 145.1390, Mode::Bus),
             stop("Westall Station/Westall Rd", -37.9380, 145.1391, Mode::Bus),
         ])
+    }
+
+    #[test]
+    fn an_unused_stop_in_a_one_zip_city_is_no_train_station() {
+        use crate::gtfs::{Route, Stop, StopTime, Trip};
+        let stop = |id: &str| Stop { id: id.into(), name: id.into(), parent: None, location_type: 0, lat: -27.47, lon: 153.02, platform: String::new() };
+        let st = |stop: u32| StopTime { stop, arrival: 0, departure: 0 };
+        let feed = Feed {
+            stops: vec![stop("600"), stop("601"), stop("602")],
+            routes: vec![Route { id: "B".into(), short_name: "B".into(), long_name: "B".into(), color: None, mode: Mode::Bus }],
+            trips: vec![Trip { id: "t".into(), route: 0, service: 0, headsign: "x".into() }],
+            stop_times: vec![vec![st(0), st(1)]].into(),
+            ..Default::default()
+        };
+        let ix = StopIndex::from_feed(&feed);
+        assert_eq!(ix.len(), 2);
     }
 
     #[test]

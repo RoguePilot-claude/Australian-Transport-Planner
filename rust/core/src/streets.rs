@@ -874,16 +874,19 @@ pub fn walk_between(s: &Streets, a: LatLon, b: LatLon, limit_m: f64, step_free: 
     const SNAP_M: f64 = 250.0;
     let straight = geo::metres(a, b);
     let across = || Some(Walk { metres: straight * 1.3, points: vec![a, b], has_steps: false });
+    // "Straight over" is for crossing a road, never for getting past stairs.
+    let stairs = step_free && straight <= CROSS_M && walk_between(s, a, b, limit_m, false).is_some_and(|w| w.has_steps);
+    let cross_m = if stairs { -1.0 } else { CROSS_M };
     let (sa, sb) = (s.snaps(a, SNAP_M, step_free), s.snaps(b, SNAP_M, step_free));
     if sa.is_empty() || sb.is_empty() {
-        return if straight <= CROSS_M { across() } else { None };
+        return if straight <= cross_m { across() } else { None };
     }
     let mut w = Walker::new(s);
     w.search_for(&sa, limit_m, step_free, &sb);
     match w.walk_to(a, &sb, b) {
         // Across the road: straight over (see [CROSS_M]).
-        Some(walk) if straight <= CROSS_M && walk.metres > straight * 1.3 => across(),
-        None if straight <= CROSS_M => across(),
+        Some(walk) if straight <= cross_m && walk.metres > straight * 1.3 => across(),
+        None if straight <= cross_m => across(),
         other => other,
     }
 }
@@ -903,6 +906,10 @@ pub fn walk_metres_to_many(s: &Streets, from: LatLon, to: &[LatLon], limit_m: f6
         .iter()
         .zip(to)
         .map(|(t, &p)| {
+            // Stairs between them: only the walk found, no "straight over".
+            if step_free && geo::metres(from, p) <= CROSS_M && walk_between(s, from, p, limit_m, false).is_some_and(|w| w.has_steps) {
+                return walk_between(s, from, p, limit_m, true).map(|w| w.metres);
+            }
             let street = if start.is_empty() || t.is_empty() { None } else { w.metres_to(t) };
             let straight = geo::metres(from, p);
             match street {
@@ -1017,6 +1024,7 @@ impl StreetWalks {
             walker.search_for(&snaps[i], limit_m, false, &targets);
             let mut need_free = false;
             let mut found: Vec<(usize, Option<f64>)> = Vec::new();
+            let mut walker_steps: Vec<usize> = Vec::new();
             for &j in &near {
                 if snaps[j].is_empty() {
                     continue;
@@ -1024,6 +1032,7 @@ impl StreetWalks {
                 let m = walker.metres_to(&snaps[j]);
                 if m.is_some() && walker.has_steps_to(&snaps[j]) {
                     need_free = true;
+                    walker_steps.push(j);
                 }
                 found.push((j, m));
             }
@@ -1046,7 +1055,8 @@ impl StreetWalks {
                     None if straight <= CROSS_M => Some(straight * 1.3),
                     None => None,
                 };
-                let (m, f) = (cross(m), cross(f));
+                // Stairs the shortest way: no "straight over" for the step-free one.
+                let (m, f) = (cross(m), if need_free && walker_steps.contains(&j) { f } else { cross(f) });
                 let (a, b) = (s.0.min(stops[j].0), s.0.max(stops[j].0));
                 pairs.insert((a, b), (to_u16(m), to_u16(f)));
             }
@@ -1169,6 +1179,22 @@ pub(crate) mod tests {
         assert!(!f.has_steps);
         // Too short a limit finds nothing.
         assert!(walk_between(&s, a, c, 100.0, true).is_none());
+    }
+
+    #[test]
+    fn a_step_free_walk_goes_round_stairs_not_across_them() {
+        // Stairs 20 m long between two streets that otherwise meet 100 m away.
+        let base = (-37_800_000, 144_960_000);
+        let dlat = (20.0 / geo::M_PER_DEG_LAT * 1e6).round() as i32;
+        let dlon = (100.0 / geo::m_per_deg_lon(-37.8) * 1e6).round() as i32;
+        let nodes = [base, (base.0 - dlat, base.1), (base.0, base.1 + dlon), (base.0 - dlat, base.1 + dlon)];
+        let edge = |a: u32, b: u32, flags: u8, m: u32| RawEdge { a, b, len_dm: m * 10, flags, points: vec![] };
+        let s = Streets::from_parts("test", "2026-12-19", &nodes, &[edge(0, 1, STEPS, 20), edge(0, 2, 0, 100), edge(2, 3, 0, 20), edge(3, 1, 0, 100)]);
+        let (a, b) = (at(&s, 0), at(&s, 1));
+        let free = walk_between(&s, a, b, 1000.0, true).unwrap();
+        assert!((free.metres - 220.0).abs() < 2.0, "{free:?}");
+        assert!(walk_between(&s, a, b, 100.0, true).is_none());
+        assert!(walk_metres_to_many(&s, a, &[b], 1000.0, true)[0].is_some_and(|m| m > 200.0));
     }
 
     #[test]
