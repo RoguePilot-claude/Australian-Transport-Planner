@@ -196,20 +196,26 @@ fn part_words(mode: Option<Mode>) -> &'static str {
 }
 
 /// Downloads each part of the city's network to a file, then reads them all and saves the
-/// result. A part with a fixed mode other than trains may fail (a network that's gone, say)
-/// and is left out with a note in the log; the trains, or a whole-network part, must come.
+/// result. A part with a fixed mode other than trains may be left out with a note in the log
+/// (see [freshness::may_leave_out]: a network that's gone, or one not saved before); else any
+/// part failing keeps the timetable already saved.
 fn download_parts(dir: &Path, c: City, parts: &[trainplanner_core::city::Part], key: &str, progress: &Progress) -> Result<Feed, String> {
     let parts_dir = dir.join("parts");
     std::fs::create_dir_all(&parts_dir).map_err(|e| e.to_string())?;
     let mut files: Vec<PartFile> = Vec::new();
     let mut failed: Option<String> = None;
+    let old = read_info(dir);
     for p in parts {
         let path = parts_dir.join(format!("{}.zip", p.file));
+        let mut gone = false;
         let got = fetch(p.url, key, c.timetable_needs_key(), None).map_err(|e| match e {
             ureq::Error::Status(code @ (401 | 403), _) => {
                 format!("{} turned the API key down (HTTP {code}). Check it under Live delays in Settings.", c.agency())
             }
-            e => format!("Download failed: {e}"),
+            e => {
+                gone = matches!(e, ureq::Error::Status(404 | 410, _));
+                format!("Download failed: {e}")
+            }
         });
         let saved = got.and_then(|resp| {
             let total: Option<u64> = resp.header("Content-Length").and_then(|v| v.parse().ok());
@@ -222,7 +228,7 @@ fn download_parts(dir: &Path, c: City, parts: &[trainplanner_core::city::Part], 
         });
         match saved {
             Ok(()) => files.push(PartFile { mode: p.mode, prefix: p.prefix.to_string(), path }),
-            Err(e) if p.mode.is_some_and(|m| m != Mode::Train) && !e.contains("API key") => {
+            Err(e) if p.mode.is_some_and(|m| m != Mode::Train && freshness::may_leave_out(old.as_ref(), m, gone)) && !e.contains("API key") => {
                 log::warn!("timetable part {} left out: {e}", p.file);
                 let _ = std::fs::remove_file(&path);
             }

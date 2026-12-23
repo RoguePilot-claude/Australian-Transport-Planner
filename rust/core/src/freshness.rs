@@ -62,6 +62,14 @@ impl TimetableInfo {
     }
 }
 
+/// Whether a new download that couldn't get its `mode` part may be saved without it: only
+/// if the part is gone from the agency's site, or the saved timetable doesn't have that mode
+/// anyway. Otherwise a dropped connection would take a whole network off the timetable.
+pub fn may_leave_out(old: Option<&TimetableInfo>, mode: crate::gtfs::Mode, gone: bool) -> bool {
+    // Notes from before `modes` was kept say only that there's more than trains.
+    gone || old.is_none_or(|i| if i.modes == 0 { !i.has_trams_and_buses } else { i.modes & (1 << mode.code()) == 0 })
+}
+
 /// Whether to fetch a new timetable: none saved, saved by an older version of the app, or a
 /// week old. Updating by itself never waits for the timetable to run out.
 pub fn needs_update(info: Option<&TimetableInfo>, now: i64) -> bool {
@@ -170,5 +178,17 @@ mod tests {
         let trains = TimetableInfo { has_trams_and_buses: false, ..info(1, Date::from_ymd(2027, 1, 10)) };
         assert!(warning(Some(&trains), today, NOW, place).unwrap().starts_with("This timetable has trains only"));
         assert_eq!(describe(&trains, today), "Trains only. Downloaded 12 Dec, runs to 10 Jan.");
+    }
+
+    #[test]
+    fn a_part_that_failed_is_left_out_only_if_nothing_would_be_lost() {
+        use crate::gtfs::Mode;
+        let info = |modes, more| TimetableInfo { saved: 0, first: Date::from_ymd(2026, 12, 1), last: Date::from_ymd(2026, 12, 31), format: FORMAT, has_trams_and_buses: more, modes };
+        let trains_and_buses = info(0b101, true);
+        assert!(!may_leave_out(Some(&trains_and_buses), Mode::Bus, false));
+        assert!(may_leave_out(Some(&trains_and_buses), Mode::Bus, true), "gone from the site");
+        assert!(may_leave_out(Some(&trains_and_buses), Mode::Ferry, false));
+        assert!(!may_leave_out(Some(&info(0, true)), Mode::Bus, false));
+        assert!(may_leave_out(None, Mode::Bus, false));
     }
 }
