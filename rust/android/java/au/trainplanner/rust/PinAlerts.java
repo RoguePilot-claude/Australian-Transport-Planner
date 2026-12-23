@@ -13,6 +13,7 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.net.Uri;
+import android.service.notification.StatusBarNotification;
 import android.os.Build;
 import android.os.SystemClock;
 import android.provider.Settings;
@@ -135,17 +136,27 @@ public class PinAlerts extends BroadcastReceiver {
         String body = f.length > 3 ? f[3] : "";
         SharedPreferences p = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
         boolean fresh = !key.equals(p.getString(KEY, ""));
-        p.edit().putString(KEY, key).apply();
-        show(context, title, body, fresh);
+        if (show(context, title, body, fresh)) p.edit().putString(KEY, key).apply();
     }
 
-    private static void show(Context context, String title, String body, boolean fresh) {
+    /** Whether notification `id` is still up. News already swiped away isn't put back: posting
+     *  it again would sound again, whatever setOnlyAlertOnce says. */
+    static boolean showing(NotificationManager nm, int id) {
+        for (StatusBarNotification n : nm.getActiveNotifications()) {
+            if (n.getId() == id) return true;
+        }
+        return false;
+    }
+
+    /** False when it couldn't be shown, so it's still news next time. */
+    private static boolean show(Context context, String title, String body, boolean fresh) {
         NotificationManager nm = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
-        if (nm == null) return;
+        if (nm == null) return false;
         if (Build.VERSION.SDK_INT >= 33
                 && context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
-            return;
+            return false;
         }
+        if (!fresh && !showing(nm, NOTIFICATION)) return true;
         NotificationChannel channel = new NotificationChannel(CHANNEL, "Pinned trip alerts", NotificationManager.IMPORTANCE_HIGH);
         channel.setDescription("Delays, cancellations and service alerts on the trip you've pinned");
         nm.createNotificationChannel(channel);
@@ -164,6 +175,7 @@ public class PinAlerts extends BroadcastReceiver {
                 .build();
         if (fresh) nm.cancel(NOTIFICATION);
         nm.notify(NOTIFICATION, n);
+        return true;
     }
 
     /** Shows the get-off alert once for each stop (with sound), or takes it away. */
@@ -184,6 +196,7 @@ public class PinAlerts extends BroadcastReceiver {
         }
         boolean fresh = !key.equals(p.getString(GET_OFF_KEY, ""));
         p.edit().putString(GET_OFF_KEY, key).apply();
+        if (!fresh && !showing(nm, GET_OFF)) return;
         NotificationChannel channel = new NotificationChannel(GET_OFF_CHANNEL, "Get-off alerts", NotificationManager.IMPORTANCE_HIGH);
         channel.setDescription("A few minutes before each stop where you get off the pinned trip's train");
         channel.enableVibration(true);

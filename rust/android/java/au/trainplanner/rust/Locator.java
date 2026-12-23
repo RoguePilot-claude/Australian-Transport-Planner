@@ -27,6 +27,23 @@ public final class Locator {
 
     private Locator() {}
 
+    /** "yes" when the app may use the precise location, not only the approximate one. */
+    public static String precise(Context c) {
+        return c.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED ? "yes" : "no";
+    }
+
+    /** Asks for precise location, for someone who allowed only the approximate one. */
+    public static void askPrecise(Context c) {
+        if (!(c instanceof Activity)) return;
+        final Activity a = (Activity) c;
+        a.runOnUiThread(new Runnable() {
+            @Override public void run() {
+                a.requestPermissions(new String[] {
+                    Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION }, 7);
+            }
+        });
+    }
+
     private static boolean allowed(Context c) {
         return c.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
                 || c.checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED;

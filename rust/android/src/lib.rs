@@ -3696,6 +3696,15 @@ fn start_ride(ui: &AppWindow, a: &Shared, v: &OptionView) {
             ui.set_map_note(ALLOW_LOCATION_NOTE.into());
             return;
         }
+        // Turn by turn needs the GPS, which "Approximate" location doesn't give.
+        #[cfg(target_os = "android")]
+        if widget::call_static_string("au.trainplanner.rust.Locator", "precise").is_ok_and(|p| p == "no") {
+            if let Err(e) = widget::call_static("au.trainplanner.rust.Locator", "askPrecise", None) {
+                log::warn!("location: {e}");
+            }
+            ui.set_map_note("Spoken directions need precise location. Allow it (or turn it on in Android's settings for this app), then tap again.".into());
+            return;
+        }
         match ride::start(streets, rides, max_ride, train) {
             Ok(banner) => {
                 {

@@ -19,6 +19,9 @@ import java.nio.file.Files;
 public final class AppIcons {
     private static final String FILE = "app_icon.txt";
     private static final String PREFIX = ".Icon_";
+    /** The aliases are named after this code's package, not the app's id: aapt2 keeps the
+     *  manifest's class names when build-apk.sh renames the package. */
+    private static final String ALIASES = AppIcons.class.getPackage().getName() + PREFIX;
 
     private AppIcons() {}
 
@@ -27,7 +30,7 @@ public final class AppIcons {
             String id = new String(Files.readAllBytes(new File(c.getFilesDir(), FILE).toPath()), StandardCharsets.UTF_8).trim();
             if (id.isEmpty()) return;
             PackageManager pm = c.getPackageManager();
-            String want = c.getPackageName() + PREFIX + id;
+            String want = ALIASES + id;
             PackageInfo info = pm.getPackageInfo(c.getPackageName(),
                     PackageManager.GET_ACTIVITIES | PackageManager.MATCH_DISABLED_COMPONENTS);
             if (info.activities == null) return;
@@ -39,7 +42,7 @@ public final class AppIcons {
             // The new icon first, so there's always one on the home screen.
             set(pm, c, want, true);
             for (ActivityInfo a : info.activities) {
-                if (a.name.startsWith(c.getPackageName() + PREFIX) && !a.name.equals(want)) {
+                if (a.name.startsWith(ALIASES) && !a.name.equals(want)) {
                     set(pm, c, a.name, false);
                 }
             }

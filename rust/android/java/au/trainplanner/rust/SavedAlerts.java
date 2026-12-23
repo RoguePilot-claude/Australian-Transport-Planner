@@ -71,17 +71,20 @@ public class SavedAlerts extends BroadcastReceiver {
         }
         SharedPreferences p = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
         boolean fresh = !key.equals(p.getString(KEY, ""));
-        p.edit().putString(KEY, key).apply();
-        show(context, f.length > 2 ? f[2] : "", f.length > 3 ? f[3] : "", fresh);
+        if (show(context, f.length > 2 ? f[2] : "", f.length > 3 ? f[3] : "", fresh)) {
+            p.edit().putString(KEY, key).apply();
+        }
     }
 
-    private static void show(Context context, String title, String body, boolean fresh) {
+    /** False when it couldn't be shown, so it's still news next time. */
+    private static boolean show(Context context, String title, String body, boolean fresh) {
         NotificationManager nm = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
-        if (nm == null) return;
+        if (nm == null) return false;
         if (Build.VERSION.SDK_INT >= 33
                 && context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
-            return;
+            return false;
         }
+        if (!fresh && !PinAlerts.showing(nm, NOTIFICATION)) return true;
         NotificationChannel channel = new NotificationChannel(CHANNEL, "Saved trip alerts", NotificationManager.IMPORTANCE_HIGH);
         channel.setDescription("Delays, cancellations and alerts on your saved trips at the times you travel");
         nm.createNotificationChannel(channel);
@@ -101,6 +104,7 @@ public class SavedAlerts extends BroadcastReceiver {
         }
         if (fresh) nm.cancel(NOTIFICATION);
         nm.notify(NOTIFICATION, b.build());
+        return true;
     }
 
     private static void clear(Context context) {
