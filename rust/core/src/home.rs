@@ -117,6 +117,14 @@ pub fn widget_trip(favs: &[Favourite], home: &HomeWork, choice: &str) -> (Vec<Fa
     (favs.to_vec(), choice.parse().unwrap_or(0))
 }
 
+/// `widget_trip.txt` keeps the chosen saved trip by its place in the list, so when the list
+/// changes from `old` to `new` this is what to write for the same trip to stay chosen. None
+/// to leave it: not a number, or that trip is gone.
+pub fn widget_choice_after(old: &[Favourite], new: &[Favourite], choice: &str) -> Option<String> {
+    let chosen = old.get(choice.trim().parse::<usize>().ok()?)?;
+    crate::favourites::position(new, chosen).map(|i| i.to_string())
+}
+
 /// The Settings tab's list of trips for the widget, and which is chosen: "Home → Work" first
 /// when home and work are set, then the saved trips.
 pub fn widget_choices(favs: &[Favourite], home: &HomeWork, choice: &str) -> (Vec<String>, usize) {
@@ -177,6 +185,16 @@ mod tests {
         assert_eq!(hw().next_way(&s, 13 * 3600, "Flinders Street", ""), ("Box Hill".into(), "Sunshine".into()));
         assert!(hw().matches("box hill", "Sunshine"));
         assert!(!hw().matches("Box Hill", "Flinders Street"));
+    }
+
+    #[test]
+    fn saving_or_removing_another_trip_leaves_the_widgets_one_chosen() {
+        let (a, b, c) = (Favourite::new("Westall", "Upfield"), Favourite::new("Frankston", "Richmond"), Favourite::new("Sunshine", "Box Hill"));
+        let old = vec![a.clone(), b.clone()];
+        assert_eq!(widget_choice_after(&old, &[c, a.clone(), b.clone()], "1").as_deref(), Some("2"));
+        assert_eq!(widget_choice_after(&old, std::slice::from_ref(&b), "1").as_deref(), Some("0"));
+        assert_eq!(widget_choice_after(&old, &[a], "1"), None);
+        assert_eq!(widget_choice_after(&old, &old, WIDGET_HOME), None);
     }
 
     #[test]

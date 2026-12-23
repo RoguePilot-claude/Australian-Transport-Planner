@@ -5352,6 +5352,12 @@ fn refresh_me(ui: &AppWindow, app: &Shared) {
 }
 
 fn save_favourites(g: &App) {
+    // The widget's trip, kept by its place in the list, moves with it.
+    let read = |file: &str| std::fs::read_to_string(g.data_dir.join(file)).unwrap_or_default();
+    let old = favourites::decode(&read(FAVOURITES_FILE));
+    if let Some(choice) = home::widget_choice_after(&old, &g.favourites, &read(WIDGET_TRIP_FILE)) {
+        let _ = std::fs::write(g.data_dir.join(WIDGET_TRIP_FILE), choice);
+    }
     let _ = std::fs::write(g.data_dir.join(FAVOURITES_FILE), favourites::encode(&g.favourites));
     widget::refresh();
 }

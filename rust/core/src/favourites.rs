@@ -163,6 +163,11 @@ pub fn remove(list: &[Favourite], f: &Favourite) -> Vec<Favourite> {
     list.iter().filter(|x| !x.same(f)).cloned().collect()
 }
 
+/// Where the same trip as `f` is in `list`.
+pub fn position(list: &[Favourite], f: &Favourite) -> Option<usize> {
+    list.iter().position(|o| o.same(f))
+}
+
 pub fn contains(list: &[Favourite], f: &Favourite) -> bool {
     !f.from.is_empty() && !f.to.is_empty() && list.iter().any(|x| x.same(f))
 }
