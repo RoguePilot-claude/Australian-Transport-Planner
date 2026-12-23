@@ -28,26 +28,27 @@ pub struct LineStatus {
 /// The lines of `tt` with the news in `feed`: train lines first, those with the worst news
 /// at the top, then by name.
 pub fn line_status(tt: &Timetable, feed: &LiveFeed) -> Vec<LineStatus> {
-    let mut by_trip: HashMap<&str, u16> = HashMap::new();
-    for t in &tt.trips {
-        for id in realtime_trip_ids(&t.gtfs_id) {
-            by_trip.insert(id, t.line);
-        }
-    }
-    let mut cancelled: HashMap<u16, usize> = HashMap::new();
-    for id in &feed.cancelled {
-        if let Some(&l) = by_trip.get(id.as_str()) {
-            *cancelled.entry(l).or_default() += 1;
-        }
-    }
-    let mut late: HashMap<u16, usize> = HashMap::new();
-    for (id, d) in &feed.delays {
-        if d.next.is_some_and(|s| s >= LATE) && !feed.cancelled.contains(id) {
-            if let Some(&l) = by_trip.get(id.as_str()) {
-                *late.entry(l).or_default() += 1;
+    // News about the runs in this timetable only (not tomorrow's), counted once each.
+    let mut cancelled_runs: BTreeSet<(u16, String)> = BTreeSet::new();
+    let mut late_runs: BTreeSet<(u16, String)> = BTreeSet::new();
+    for (t, trip) in tt.trips.iter().enumerate() {
+        for id in realtime_trip_ids(&trip.gtfs_id) {
+            let Some(key) = feed.run_key(tt, t, id) else { continue };
+            if feed.cancelled.contains(key.as_ref()) {
+                cancelled_runs.insert((trip.line, key.into_owned()));
+            } else if feed.delays.contains_key(key.as_ref()) && feed.delays_for(tt, t, id).is_some_and(|d| d.next.is_some_and(|s| s >= LATE)) {
+                late_runs.insert((trip.line, key.into_owned()));
             }
         }
     }
+    let count = |runs: &BTreeSet<(u16, String)>| {
+        let mut n: HashMap<u16, usize> = HashMap::new();
+        for (l, _) in runs {
+            *n.entry(*l).or_default() += 1;
+        }
+        n
+    };
+    let (cancelled, late) = (count(&cancelled_runs), count(&late_runs));
     let mut alerts: HashMap<u16, Vec<(String, String)>> = HashMap::new();
     for a in feed.alerts.iter().filter(|a| a.active_at(feed.fetched_at) && !a.about_car_parks()) {
         let lines: BTreeSet<u16> = a.route_ids.iter().filter_map(|r| tt.route_line.get(r).copied()).collect();

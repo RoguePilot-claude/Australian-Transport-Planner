@@ -8,6 +8,7 @@ use crate::timetable::{Connection, Journey, Leg, Timetable};
 use crate::{clock, Date, Seconds};
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
 /// The Metro Train feeds. The API key goes in a request header (see [KEY_HEADERS]).
 pub const TRIP_UPDATES_URL: &str =
@@ -75,6 +76,8 @@ impl LiveAlert {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct LiveFeed {
     pub fetched_at: i64,
+    /// Whether some trip id came with two start days: see [LiveFeed::run_key].
+    pub two_days: bool,
     /// Set anew each time a feed is read into it, so two downloads never look the same.
     pub serial: u64,
     /// Trip-update feeds left out because the agency's own time on them (the feed header)
@@ -101,25 +104,43 @@ impl LiveFeed {
     /// Whether the feed's word on GTFS trip `id` is about router trip `t` of `tt`: the same
     /// run, by the day it started, where both the feed and the timetable say.
     pub fn about_run(&self, tt: &Timetable, t: usize, id: &str) -> bool {
-        match (self.start_dates.get(id), tt.service_date(t)) {
-            (Some(d), Some(s)) => *d == s,
-            _ => true,
+        self.run_key(tt, t, id).is_some()
+    }
+
+    /// The key this run of GTFS trip `id` (router trip `t`) is kept under in the maps here:
+    /// the id itself, or the id with its day when the feed spoke of two days' runs of it.
+    /// None when what the feed says is about another day's run.
+    pub fn run_key<'a>(&self, tt: &Timetable, t: usize, id: &'a str) -> Option<Cow<'a, str>> {
+        let day = tt.service_date(t);
+        if let (true, Some(s)) = (self.two_days, day) {
+            let dated = dated_key(id, s);
+            if self.start_dates.contains_key(&dated) {
+                return Some(Cow::Owned(dated));
+            }
+        }
+        match (self.start_dates.get(id), day) {
+            (Some(d), Some(s)) if *d != s => None,
+            _ => Some(Cow::Borrowed(id)),
         }
     }
 
     /// Whether this run of GTFS trip `id` (router trip `t`) is cancelled.
     pub fn cancelled_run(&self, tt: &Timetable, t: usize, id: &str) -> bool {
-        self.cancelled.contains(id) && self.about_run(tt, t, id)
+        self.run_key(tt, t, id).is_some_and(|k| self.cancelled.contains(k.as_ref()))
     }
 
     /// The delays for this run of GTFS trip `id` (router trip `t`), with clock times turned
     /// into delays against the timetable and the first delay along the trip filled in.
     pub fn delays_for(&self, tt: &Timetable, t: usize, id: &str) -> Option<Cow<'_, TripDelay>> {
-        let d = self.delays.get(id).filter(|_| self.about_run(tt, t, id))?;
+        let d = self.delays.get(self.run_key(tt, t, id)?.as_ref())?;
         if d.clock.is_empty() {
             return Some(Cow::Borrowed(d));
         }
-        let rides: Vec<Connection> = tt.trip_connections.get(t).map(|cs| cs.iter().map(|&ci| tt.connections[ci as usize]).collect()).unwrap_or_default();
+        // Measured against the timetable: on live times the delay is already in `tt`'s own.
+        let rides: Vec<Connection> = match tt.scheduled.get(&(t as u32)) {
+            Some(r) => r.clone(),
+            None => timetabled_hops(tt, t),
+        };
         let mut out = d.clone();
         for (stop, &local) in &d.clock {
             if out.by_stop.contains_key(stop) {
@@ -145,12 +166,20 @@ impl LiveFeed {
     /// The stations this run of GTFS trip `id` (router trip `t`) now goes through without
     /// stopping.
     pub fn skipped_for(&self, tt: &Timetable, t: usize, id: &str) -> HashSet<u32> {
-        self.delays
-            .get(id)
-            .filter(|_| self.about_run(tt, t, id))
+        self.run_key(tt, t, id)
+            .and_then(|k| self.delays.get(k.as_ref()))
             .map(|d| d.skipped.iter().filter_map(|s| tt.stop_station.get(s).copied()).collect())
             .unwrap_or_default()
     }
+}
+
+/// A second day's run of trip `id` in [LiveFeed]'s maps.
+fn dated_key(id: &str, day: Date) -> String {
+    format!("{id}\u{1}{day}")
+}
+
+fn timetabled_hops(tt: &Timetable, t: usize) -> Vec<Connection> {
+    tt.trip_connections.get(t).map(|cs| cs.iter().map(|&ci| tt.connections[ci as usize]).collect()).unwrap_or_default()
 }
 
 /// How full a trip is, as GTFS Realtime's OccupancyStatus numbers (0 empty, 1 many seats,
@@ -319,6 +348,12 @@ pub fn with_live(tt: &Timetable, feed: &LiveFeed) -> Option<Timetable> {
         Some(tt.min_change.clone()),
     );
     live.copy_extras_from(tt);
+    live.scheduled = Arc::new(
+        (0..tt.trips.len())
+            .filter(|&t| realtime_trip_ids(&tt.trips[t].gtfs_id).any(|id| feed.run_key(tt, t, id).is_some_and(|k| feed.delays.get(k.as_ref()).is_some_and(|d| !d.clock.is_empty()))))
+            .map(|t| (t as u32, timetabled_hops(tt, t)))
+            .collect(),
+    );
     Some(live)
 }
 
@@ -803,6 +838,15 @@ fn trip_update(b: &[u8], feed: &mut LiveFeed) -> Result<(), String> {
     if delay.next.is_none() {
         delay.next = trip_level;
     }
+    // Today's run and tomorrow's (or last night's) can both be in one feed under one id:
+    // the second is kept under the id and its day, so neither is taken for the other.
+    let trip_id = match (start_date, feed.start_dates.get(&trip_id)) {
+        (Some(d), Some(&other)) if d != other => {
+            feed.two_days = true;
+            dated_key(&trip_id, d)
+        }
+        _ => trip_id,
+    };
     if let Some(d) = start_date {
         feed.start_dates.insert(trip_id.clone(), d);
     }
@@ -994,6 +1038,7 @@ pub fn read_feed_prefixed(bytes: &[u8], feed: &mut LiveFeed, prefixes: &[&str]) 
     let mut part = LiveFeed { fetched_at: feed.fetched_at, utc_offset: feed.utc_offset, ..Default::default() };
     read_feed(bytes, &mut part)?;
     feed.serial = part.serial;
+    feed.two_days |= part.two_days;
     feed.stale_parts += part.stale_parts;
     let all = |id: &str| prefixes.iter().map(|p| format!("{p}{id}")).collect::<Vec<_>>();
     for (trip, d) in part.delays {
@@ -1592,10 +1637,35 @@ pub(crate) mod tests {
         let l = journey_live(&j, &tt, &f, false, true);
         assert_eq!(l.legs[2].due, Some(hm(9, 15)), "{l:?}");
         assert_eq!(l.legs[2].note, "Running about 5 min late");
+        // Planned again on live times, the train still says it's late, not on time.
+        let live = with_live(&tt, &f).unwrap();
+        let t = tt.trips.iter().position(|t| t.gtfs_id == "ufd1").unwrap();
+        assert_eq!(f.delays_for(&live, t, "ufd1").and_then(|d| d.next), Some(5 * 60));
         // Without knowing the city's clock, it's left out rather than guessed.
         let mut f = LiveFeed::default();
         read_feed(&body, &mut f).unwrap();
         assert_eq!(journey_live(&j, &tt, &f, false, true).legs[2].due, None);
+    }
+
+    #[test]
+    fn two_days_of_one_trip_in_a_feed_stay_apart() {
+        let (mut tt, _) = network(false);
+        tt.date = Some(Date::from_ymd(2026, 12, 23));
+        let t = tt.trips.iter().position(|t| t.gtfs_id == "ufd1").unwrap();
+        let run = |day: &str, cancelled: bool, late: i64| {
+            let trip = cat(&[s(1, "ufd1"), s(3, day), if cancelled { int(4, 3) } else { Vec::new() }]);
+            let stu = cat(&[msg(2, &int(1, late)), s(4, "UFD")]);
+            msg(2, &msg(3, &cat(&[msg(1, &trip), if cancelled { Vec::new() } else { msg(2, &stu) }])))
+        };
+        for body in [cat(&[run("20261223", false, 300), run("20261224", true, 0)]), cat(&[run("20261224", true, 0), run("20261223", false, 300)])] {
+            let mut f = LiveFeed::default();
+            read_feed(&body, &mut f).unwrap();
+            assert!(!f.cancelled_run(&tt, t, "ufd1"), "tomorrow's cancellation isn't today's");
+            assert_eq!(f.delays_for(&tt, t, "ufd1").and_then(|d| d.next), Some(300));
+            let mut tomorrow = network(false).0;
+            tomorrow.date = Some(Date::from_ymd(2026, 12, 24));
+            assert!(f.cancelled_run(&tomorrow, t, "ufd1"));
+        }
     }
 
     #[test]

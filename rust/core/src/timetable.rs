@@ -267,6 +267,9 @@ pub struct Timetable {
     /// The day it's for, when made by [build]: its own trips are that day's, and those
     /// marked "@prev" are the day before's, still running after midnight.
     pub date: Option<Date>,
+    /// On a timetable with live times ([crate::live::with_live]): the timetabled hops of
+    /// each trip the feed gave only clock times for, to turn those into delays.
+    pub scheduled: std::sync::Arc<HashMap<u32, Vec<Connection>>>,
     by_name: HashMap<String, u32>,
     /// Trips that stop at each station, sorted.
     station_trips: Vec<Vec<u32>>,
@@ -362,6 +365,7 @@ impl Timetable {
             footpaths_from,
             trip_connections,
             min_change,
+            scheduled: Default::default(),
             stop_station: HashMap::new(),
             route_line: HashMap::new(),
             platform_names: vec![String::new()],
@@ -442,6 +446,7 @@ impl Timetable {
         self.route_line = tt.route_line.clone();
         self.platform_names = tt.platform_names.clone();
         self.date = tt.date;
+        self.scheduled = tt.scheduled.clone();
         self.station_access = tt.station_access.clone();
         self.trip_access = tt.trip_access.clone();
         self.blocked = tt.blocked.clone();
