@@ -10,13 +10,13 @@ export { FeedHub };
 
 // Rough per-address counts, in this Worker instance's memory only: cheap, not exact.
 const seen = new Map<string, { start: number; n: number }>();
-function tooMany(ip: string, limit: number): boolean {
+function tooMany(who: string, limit: number, window = 60_000): boolean {
   const now = Date.now();
-  let s = seen.get(ip);
-  if (!s || now - s.start >= 60_000) {
+  let s = seen.get(who);
+  if (!s || now - s.start >= window) {
     if (seen.size > 10_000) seen.clear();
     s = { start: now, n: 0 };
-    seen.set(ip, s);
+    seen.set(who, s);
   }
   return ++s.n > limit;
 }
@@ -57,6 +57,11 @@ export default {
     // Keyed (Sydney): fetch with our key and stream the body through, Range passed on.
     const key = keyFor(env, r.city);
     if (!key) return plain(503, "timetable not available (no key configured)", { "Retry-After": "600" });
+    // Every one of these is a call with our key: a phone needs a handful a week, so few an
+    // hour from one address, and each counts against the agency's budget in the hub.
+    if (tooMany(`tt ${ip}`, 60, 3_600_000)) return plain(429, "slow down", { "Retry-After": "3600" });
+    const allowed = await hub(env).fetch(new Request(`https://hub/take-timetable?city=${r.city}`));
+    if (!allowed.ok) return plain(429, "timetable downloads are used up for now", { "Retry-After": "3600" });
     const h = new Headers(agencyHeaders(r.city, key));
     const range = request.headers.get("Range");
     if (range) h.set("Range", range);

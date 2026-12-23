@@ -26,8 +26,11 @@ interface Budget {
   lastCall: number;
   day: number;
   usedToday: number;
+  timetablesToday: number;
   refused: number;
 }
+
+type Saved = { day: number; usedToday: number; timetablesToday?: number };
 
 const utcDay = (ms: number) => Math.floor(ms / 86_400_000);
 const dayFrac = (ms: number) => (ms % 86_400_000) / 86_400_000;
@@ -36,19 +39,21 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 export class FeedHub extends DurableObject<Env> {
   private feeds = new Map<string, FeedState>();
   private budgets = new Map<string, Budget>();
-  private savedAt = 0;
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
     const today = utcDay(Date.now());
     for (const city of Object.keys(CITIES)) {
-      this.budgets.set(city, { recent: [], lastCall: 0, day: today, usedToday: 0, refused: 0 });
+      this.budgets.set(city, { recent: [], lastCall: 0, day: today, usedToday: 0, timetablesToday: 0, refused: 0 });
     }
     ctx.blockConcurrencyWhile(async () => {
-      const saved = await ctx.storage.get<Record<string, { day: number; usedToday: number }>>("budgets");
+      const saved = await ctx.storage.get<Record<string, Saved>>("budgets");
       for (const [city, s] of Object.entries(saved ?? {})) {
         const b = this.budgets.get(city);
-        if (b && s.day === today) b.usedToday = s.usedToday;
+        if (b && s.day === today) {
+          b.usedToday = s.usedToday;
+          b.timetablesToday = s.timetablesToday ?? 0;
+        }
       }
     });
   }
@@ -87,6 +92,7 @@ export class FeedHub extends DurableObject<Env> {
       if (utcDay(now) !== b.day) {
         b.day = utcDay(now);
         b.usedToday = 0;
+        b.timetablesToday = 0;
       }
       b.recent = b.recent.filter((t) => now - t < 60_000);
       if ((c.perDay !== undefined && b.usedToday >= c.perDay) || b.recent.length >= c.perMinute) {
@@ -101,14 +107,35 @@ export class FeedHub extends DurableObject<Env> {
       b.recent.push(now);
       b.lastCall = now;
       b.usedToday++;
-      if (now - this.savedAt > 60_000) {
-        this.savedAt = now;
-        const out: Record<string, { day: number; usedToday: number }> = {};
-        for (const [k, v] of this.budgets) out[k] = { day: v.day, usedToday: v.usedToday };
-        this.ctx.storage.put("budgets", out); // at most once a minute: 1,440 writes a day
-      }
+      // Kept at once where there's a daily limit: this object is dropped from memory when
+      // idle, and calls not yet saved would be forgotten. At most the daily limits' sum of
+      // writes, inside the free plan's 100,000 a day.
+      if (c.perDay !== undefined) this.save();
       return true;
     }
+  }
+
+  private save() {
+    const out: Record<string, Saved> = {};
+    for (const [k, v] of this.budgets) out[k] = { day: v.day, usedToday: v.usedToday, timetablesToday: v.timetablesToday };
+    this.ctx.storage.put("budgets", out);
+  }
+
+  /// Takes one call for a keyed timetable download: from the city's budget, and from the
+  /// smaller daily share timetables may have of it, so downloads can't starve live data.
+  private async takeTimetable(city: string): Promise<boolean> {
+    const c = CITIES[city];
+    const b = this.budgets.get(city);
+    if (!c || !b) return false;
+    const today = utcDay(Date.now());
+    if (b.day === today && b.timetablesToday >= (c.timetablesPerDay ?? 0)) {
+      b.refused++;
+      return false;
+    }
+    if (!(await this.take(city))) return false;
+    b.timetablesToday++;
+    if (c.perDay !== undefined) this.save();
+    return true;
   }
 
   private failed(f: FeedState, why: string, waitMs: number) {
@@ -172,6 +199,10 @@ export class FeedHub extends DurableObject<Env> {
   async fetch(request: Request): Promise<Response> {
     const path = new URL(request.url).pathname;
     if (path === "/status") return Response.json(this.status());
+    if (path === "/take-timetable") {
+      const city = new URL(request.url).searchParams.get("city") ?? "";
+      return new Response(null, { status: (await this.takeTimetable(city)) ? 204 : 429 });
+    }
     const r = LIVE.get(path);
     if (!r) return new Response("not one of the app's feeds", { status: 404 });
     const f = this.feed(r.route);
@@ -181,7 +212,9 @@ export class FeedHub extends DurableObject<Env> {
       await Promise.race([this.refresh(r, freshFor), sleep(WAIT_FOR_FETCH_MS)]);
     }
     const a = age();
-    if (!f.bytes || a > MAX_STALE_S * 1000) {
+    // A feed paced slower than the usual limit (alerts, while ahead of the day's budget)
+    // isn't out of date until its next fetch is overdue.
+    if (!f.bytes || a > Math.max(MAX_STALE_S * 1000, freshFor + 60_000)) {
       const msg = f.bytes ? "live feed is out of date" : "live feed not available yet";
       return new Response(msg, { status: 503, headers: { "Retry-After": "30", "Cache-Control": "no-store" } });
     }
@@ -212,6 +245,7 @@ export class FeedHub extends DurableObject<Env> {
           last_minute: b.recent.filter((t) => now - t < 60_000).length,
           per_day: CITIES[city].perDay ?? null,
           used_today_utc: b.usedToday,
+          timetables_today_utc: b.timetablesToday,
           refused: b.refused,
           stretch: Math.round(this.stretch(city) * 100) / 100,
         },

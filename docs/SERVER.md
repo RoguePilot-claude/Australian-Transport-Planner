@@ -164,8 +164,9 @@ Three ways to stretch it, smallest first:
     memory (rough, but costs nothing). Cloudflare's own rate-limit rules need a domain on
     Cloudflare; not checked for the free plan.
 - `/status` is answered only with a secret token header, so it's never public.
-- Sydney's timetable streams go straight from the Worker to NSW, so the hub's budget
-  doesn't count them (7 calls per phone per week, far inside 60,000 a day).
+- Sydney's timetable streams go straight from the Worker to NSW with our key, so each is
+  counted in the hub first: at most 1,000 a day (`timetablesPerDay`, part of the daily
+  budget) and 60 an hour from one address. A phone uses about 7 a week.
 - **Uptime:** Workers run across Cloudflare's network. A Durable Object restart only loses
   the cache, which refills on the next request.
 
@@ -198,8 +199,9 @@ The Worker's Durable Object follows these rules too; the numbers are the Rust se
 - **Checked before it's kept.** An answer replaces the cache only if it is a GTFS-R feed:
   it must start like one and read with the app's own `live::read_feed`. An agency's HTML
   error page or a JSON answer (Auckland asked wrongly) is refused and the old data stays.
-- **Not served when old.** Older than `max_stale_secs` (5 min): 503 with `Retry-After`, so
-  the app shows no live info rather than old delays as if current.
+- **Not served when old.** Older than `max_stale_secs` (5 min), or for a feed paced slower
+  than that, a minute past its due time: 503 with `Retry-After`, so the app shows no live
+  info rather than old delays as if current.
 
 Intervals in the example config, and the worst case if every feed is wanted all day:
 

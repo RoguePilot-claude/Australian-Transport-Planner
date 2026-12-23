@@ -304,7 +304,9 @@ async fn serve_live(app: &App, c: &CityRt, f: &Feed, if_none_match: Option<Strin
         r.headers_mut().insert(header::RETRY_AFTER, HeaderValue::from_static("30"));
         return r;
     };
-    if age > Duration::from_secs(app.conf.max_stale_secs) {
+    // A feed paced slower than the usual limit isn't out of date until its next fetch is
+    // overdue.
+    if age > Duration::from_secs(app.conf.max_stale_secs).max(fresh_for + Duration::from_secs(60)) {
         drop(s);
         let mut r = plain(StatusCode::SERVICE_UNAVAILABLE, "live feed is out of date");
         r.headers_mut().insert(header::RETRY_AFTER, HeaderValue::from_static("30"));
