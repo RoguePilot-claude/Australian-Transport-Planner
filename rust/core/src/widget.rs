@@ -86,7 +86,11 @@ pub struct Trouble {
 /// The first train still to come, or under way, on `v` that's cancelled or that delays make
 /// you miss, at `now_on` (seconds after midnight of the trip's day).
 pub fn trouble(v: &OptionView, now_on: Seconds) -> Option<Trouble> {
-    let i = v.legs.iter().position(|l| l.kind != "walk" && now_on < l.end && l.live_level == LiveLevel::Problem)?;
+    let delays = v.leg_delays();
+    let i = (0..v.legs.len()).find(|&i| {
+        let l = &v.legs[i];
+        l.kind != "walk" && now_on < l.end + delays[i] && l.live_level == LiveLevel::Problem
+    })?;
     let l = &v.legs[i];
     let what = if l.live == "Cancelled" {
         format!("The {} {} from {} is cancelled", clock(l.start), l.what, l.from)
@@ -315,7 +319,18 @@ pub fn widget_view(
         body: Body::Trains(shown),
         footer: format!("Worked out at {}{live_text}", clock(now)),
         can_flip: true,
+        refresh_in: trains_refresh_in(trains[0].depart_at - now),
         ..Default::default()
+    }
+}
+
+/// When to redraw a list of trains whose first leaves in `wait` seconds: every minute in
+/// the last half hour, so its countdown stays true and it goes once it's left.
+fn trains_refresh_in(wait: Seconds) -> Seconds {
+    if wait > 30 * 60 {
+        wait - 30 * 60
+    } else {
+        60
     }
 }
 
@@ -353,7 +368,10 @@ pub fn pinned_view(session: &mut Session, trip: &CurrentTrip, today: Date, now: 
     // The leg you're on or waiting for, and what to do there, with times on the clock so it
     // stays right between redraws.
     let n = now_on.unwrap_or(Seconds::MIN);
-    let current = v.legs.iter().position(|l| n < l.end);
+    // Each leg as it's now due: a late train is still the one you're on.
+    let delays = v.leg_delays();
+    let arrives = v.due_arrival();
+    let current = (0..v.legs.len()).find(|&i| n < v.legs[i].end + delays[i]);
     let step = match current.map(|i| (i, &v.legs[i])) {
         None if now_on.is_some() => format!("You've arrived at {}.", v.legs.last().map(|l| l.to.as_str()).unwrap_or(&trip.to)),
         None => String::new(),
@@ -365,10 +383,10 @@ pub fn pinned_view(session: &mut Session, trip: &CurrentTrip, today: Date, now: 
         // A bike or scooter leg: riding, not boarding and getting off.
         Some((_, l)) if l.kind == "bike" && n < l.start => format!("Set off at {}: ride to {}", clock(l.start), l.to),
         Some((_, l)) if l.kind == "bike" => format!("Riding to {}, there at {}", l.to, clock(l.end)),
-        Some((_, l)) if n < l.start => format!("Board at {}{} at {}: {}", l.from, platform(&l.platform), clock(l.start), l.what),
-        Some((_, l)) => {
-            let off = format!("Get off at {}{} at {}", l.to, platform(&l.to_platform), clock(l.end));
-            match l.stops.iter().find(|s| s.at > n) {
+        Some((i, l)) if n < l.start + delays[i] => format!("Board at {}{} at {}: {}", l.from, platform(&l.platform), clock(l.start), l.what),
+        Some((i, l)) => {
+            let off = format!("Get off at {}{} at {}", l.to, platform(&l.to_platform), clock(l.end + delays[i]));
+            match l.stops.iter().find(|s| s.at + delays[i] > n) {
                 Some(s) => format!("{off}. Next stop {}", s.name),
                 None => format!("{off}. It's the next stop"),
             }
@@ -380,8 +398,8 @@ pub fn pinned_view(session: &mut Session, trip: &CurrentTrip, today: Date, now: 
             1 => "Tomorrow".to_string(),
             _ => format!("{} {}", trip.date.weekday_name(), trip.date),
         },
-        Some(n) if n >= v.arrive_at => "Arrived".to_string(),
-        Some(n) if n >= v.depart_at => format!("Arrives in {}", minutes(v.arrive_at - n)),
+        Some(n) if n >= arrives => "Arrived".to_string(),
+        Some(n) if n >= v.depart_at + delays.first().copied().unwrap_or(0) => format!("Arrives in {}", minutes(arrives - n)),
         Some(n) => format!("Leaves in {}", minutes(v.depart_at - n)),
     };
     let (news, tone) = news(&v);
@@ -421,8 +439,8 @@ pub fn pinned_view(session: &mut Session, trip: &CurrentTrip, today: Date, now: 
     let refresh_in = match now_on {
         None => 0,
         Some(n) if n < v.depart_at - 30 * 60 => v.depart_at - 30 * 60 - n,
-        Some(n) if n < v.arrive_at => 60,
-        Some(n) => (v.arrive_at + KEEP_AFTER_ARRIVAL - n).max(0) + 60,
+        Some(n) if n < arrives => 60,
+        Some(n) => (arrives + KEEP_AFTER_ARRIVAL - n).max(0) + 60,
     };
     let live_text = match live_state {
         _ if now_on.is_none() => "",
@@ -457,6 +475,8 @@ pub struct PinNews {
 pub const NOTIFY_LATE_MIN: i32 = 3;
 /// Live news is watched from this long before the trip leaves until it arrives.
 pub const WATCH_BEFORE: Seconds = 60 * 60;
+/// How long past its expected arrival the live feed is still asked about a trip.
+const ARRIVAL_GRACE: Seconds = 3 * 60;
 /// How often to look while watching.
 pub const WATCH_EVERY: Seconds = 2 * 60;
 
@@ -469,9 +489,15 @@ pub fn pinned_news(session: &mut Session, trip: &CurrentTrip, today: Date, now: 
     let now_on = now + (today.0 - trip.date.0) * DAY;
     // Arrived: no news, but look once more when the pin is due to come off, so it's cleared
     // even with the app closed.
-    if now_on >= trip.arrive_at {
-        let off = trip.arrive_at + KEEP_AFTER_ARRIVAL - now_on;
-        return PinNews { refresh_in: if off >= 0 { off + 60 } else { 0 }, ..Default::default() };
+    let arrived = |at: Seconds| {
+        let off = at + KEEP_AFTER_ARRIVAL - now_on;
+        PinNews { refresh_in: if off >= 0 { off + 60 } else { 0 }, ..Default::default() }
+    };
+    // When it was last known to get in. The feed is looked at for a few minutes past that too,
+    // in case the train has lost more time since.
+    let expected = trip.arrive_at + trip.late_by;
+    if now_on >= expected + if trip.ride_only { 0 } else { ARRIVAL_GRACE } {
+        return arrived(expected);
     }
     let watch_from = trip.depart_at - WATCH_BEFORE;
     if now_on < watch_from {
@@ -479,8 +505,9 @@ pub fn pinned_news(session: &mut Session, trip: &CurrentTrip, today: Date, now: 
     }
     let mut news = PinNews { refresh_in: WATCH_EVERY, ..Default::default() };
     let Some(feed) = feed else { return news };
+    let over = now_on >= expected;
     if !session.has_feed() || !(0..=1).contains(&(today.0 - trip.date.0)) {
-        return news;
+        return if over { arrived(expected) } else { news };
     }
     // The trip as timetabled, with the live news laid over it: planning on live times would
     // leave out a cancelled train, and the trip with it.
@@ -489,14 +516,18 @@ pub fn pinned_news(session: &mut Session, trip: &CurrentTrip, today: Date, now: 
         return news;
     }
     let Some(v) = session.find_pinned(trip.date, &trip.from, &trip.to, trip.depart_at, &trip.label, &trip.trips, Some(feed)) else {
-        return news;
+        return if over { arrived(expected) } else { news };
     };
+    if now_on >= v.due_arrival() {
+        return arrived(v.due_arrival());
+    }
+    let delays = v.leg_delays();
     // Each train still to come or under way, with its news.
     let mut lines = Vec::new();
     let mut key = Vec::new();
     let mut worst = "";
     for (i, l) in v.legs.iter().enumerate() {
-        if l.kind == "walk" || now_on >= l.end {
+        if l.kind == "walk" || now_on >= l.end + delays[i] {
             continue;
         }
         let late_min: i32 = l.live.split_whitespace().find_map(|w| w.parse().ok()).unwrap_or(0);
@@ -548,6 +579,17 @@ pub fn pinned_news(session: &mut Session, trip: &CurrentTrip, today: Date, now: 
     news
 }
 
+/// How late the pinned `trip` is now due to get in, by `feed`: None when the feed doesn't
+/// say, so what was last known stands. Kept in [CurrentTrip::late_by].
+pub fn pinned_late(session: &mut Session, trip: &CurrentTrip, today: Date, feed: &LiveFeed) -> Option<Seconds> {
+    if trip.ride_only || !session.has_feed() || !(0..=1).contains(&(today.0 - trip.date.0)) {
+        return None;
+    }
+    let (v, _) = session.find_pinned_trip(trip, Some(feed))?;
+    let told = v.legs.iter().rev().find(|l| l.kind != "walk" && l.kind != "bike")?.live_due.is_some();
+    told.then(|| (v.due_arrival() - v.arrive_at).clamp(0, live::MAX_DELAY))
+}
+
 /// The get-off alert for the pinned trip: a notification a few minutes before each stop
 /// where you get off (to change, or at the end), as the cities' own apps give.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -575,9 +617,14 @@ pub fn get_off(session: &mut Session, trip: &CurrentTrip, today: Date, now: Seco
     if before <= 0 || trip.ride_only || now_on >= trip.arrive_at + GET_OFF_AFTER + live::MAX_DELAY || !session.has_feed() {
         return out;
     }
-    let Some(v) = session.find_pinned(trip.date, &trip.from, &trip.to, trip.depart_at, &trip.label, &trip.trips, feed) else {
+    let Some(mut v) = session.find_pinned(trip.date, &trip.from, &trip.to, trip.depart_at, &trip.label, &trip.trips, feed) else {
         return out;
     };
+    if feed.is_none() && trip.late_by > 0 {
+        if let Some(l) = v.legs.iter_mut().rfind(|l| l.kind != "walk" && l.kind != "bike") {
+            l.live_due = Some(l.end + trip.late_by);
+        }
+    }
     get_off_in(&v, now_on, before)
 }
 
@@ -751,6 +798,7 @@ mod tests {
             rides: Vec::new(),
             ride_only: false,
             ride_label: String::new(),
+            late_by: 0,
         };
         let no_feed = pinned_view(&mut s, &trip, d, 0, LiveState::Off);
         assert_eq!(no_feed.title, "Westall → Upfield");
@@ -824,6 +872,7 @@ mod tests {
             rides: Vec::new(),
             ride_only: false,
             ride_label: String::new(),
+            late_by: 0,
         };
         // Too early: look again an hour before it leaves. The day before too.
         let n = pinned_news(&mut s, &trip, d, 6 * 3600, None);
@@ -914,5 +963,64 @@ mod tests {
         // The get-off alert brought the look forward, so it wants an exact alarm.
         assert!(text.ends_with("\u{1e}1"), "{text:?}");
         assert!(PinNews { refresh_in: 120, ..Default::default() }.encode_with(&GetOff::default()).ends_with("\u{1e}0"));
+    }
+
+    #[test]
+    fn a_late_train_keeps_its_alerts_and_widget_until_it_gets_in() {
+        let d = Date::from_ymd(2026, 12, 14);
+        let mut s = Session::default();
+        s.set_feed(std::sync::Arc::new(crate::session::tests::feed()));
+        let mut trip = CurrentTrip {
+            from: "Westall".into(),
+            to: "Upfield".into(),
+            time: 7 * 3600 + 55 * 60,
+            date: d,
+            label: "Change at Arden, walk to North Melbourne".into(),
+            depart_at: 8 * 3600,
+            arrive_at: 9 * 3600 + 26 * 60,
+            trips: Vec::new(),
+            rides: Vec::new(),
+            ride_only: false,
+            ride_label: String::new(),
+            late_by: 0,
+        };
+        let mut feed = LiveFeed::default();
+        feed.delays.insert("u1".into(), crate::live::TripDelay { next: Some(10 * 60), ..Default::default() });
+        let at = |h: i32, m: i32| h * 3600 + m * 60;
+
+        // Past the timetabled arrival the live feed is still looked at, and no alert says "now".
+        let n = at(9, 27);
+        assert_eq!(pinned_news(&mut s, &trip, d, n, None).refresh_in, WATCH_EVERY);
+        assert!(pinned_news(&mut s, &trip, d, n, Some(&feed)).key.contains("late"));
+        assert_eq!(get_off(&mut s, &trip, d, n, Some(&feed), 120).key, "");
+        let g = get_off(&mut s, &trip, d, at(9, 34), Some(&feed), 120);
+        assert!(g.text.contains("in about 2 min, at 09:36"), "{}", g.text);
+
+        let w = pinned_view(&mut s, &trip, d, at(9, 29), LiveState::Loaded(&feed));
+        let Body::Pinned(card) = w.body else { panic!("{:?}", w.body) };
+        assert_eq!(card.badge, "Arrives in 7 min");
+        assert!(card.step.starts_with("Get off at Upfield at 09:36"), "{}", card.step);
+
+        // What's learnt is kept with the pin, and used when the feed won't load.
+        assert_eq!(pinned_late(&mut s, &trip, d, &feed), Some(10 * 60));
+        trip.late_by = 10 * 60;
+        let g = get_off(&mut s, &trip, d, at(9, 34), None, 120);
+        assert!(g.text.contains("at 09:36"), "{}", g.text);
+        // Once it's really in, the news stops until the pin comes off.
+        let done = pinned_news(&mut s, &trip, d, at(9, 37), Some(&feed));
+        assert_eq!((done.key.as_str(), done.refresh_in), ("", at(10, 6) - at(9, 37) + 60));
+    }
+
+    #[test]
+    fn a_saved_trips_widget_asks_to_be_redrawn() {
+        let d = Date::from_ymd(2026, 12, 14);
+        let mut s = Session::default();
+        s.set_feed(std::sync::Arc::new(crate::session::tests::feed()));
+        let trips = [Favourite::new("Westall", "Upfield")];
+        let at = |h: i32, m: i32| h * 3600 + m * 60;
+        let w = widget_view(&mut s, &trips, 0, false, ROWS, d, at(7, 55), LiveState::Off);
+        assert_eq!(w.refresh_in, 60);
+        let w = widget_view(&mut s, &trips, 0, false, ROWS, d, at(6, 0), LiveState::Off);
+        assert_eq!(w.refresh_in, at(1, 30));
     }
 }

@@ -31,6 +31,9 @@ pub struct CurrentTrip {
     /// A trip pinned from Ride: the option's name there ("Bike on board from Richmond"),
     /// while `label` is what Plan calls its trains, to find them again by. Empty otherwise.
     pub ride_label: String,
+    /// How late the live feed last said it gets in, in seconds (0 on time or not known), so
+    /// a late train's pin, alerts and widget last as long as the train does.
+    pub late_by: Seconds,
 }
 
 /// One bike or scooter leg of a pinned ride.
@@ -107,6 +110,9 @@ impl CurrentTrip {
         if !self.ride_label.is_empty() {
             s += &format!("ride_label={}\n", one_line(&self.ride_label));
         }
+        if self.late_by > 0 {
+            s += &format!("late={}\n", self.late_by);
+        }
         s
     }
 
@@ -124,6 +130,7 @@ impl CurrentTrip {
             rides: text.lines().filter_map(|l| l.strip_prefix("ride=")).filter_map(PinnedRide::decode).collect(),
             ride_only: get("ride_only") == Some("1"),
             ride_label: get("ride_label").unwrap_or_default().to_string(),
+            late_by: get("late").and_then(|v| v.parse().ok()).filter(|v| (0..=crate::live::MAX_DELAY).contains(v)).unwrap_or(0),
         };
         (!trip.from.is_empty() && !trip.to.is_empty()).then_some(trip)
     }
@@ -138,7 +145,7 @@ impl CurrentTrip {
             1 => now + DAY,
             _ => return false,
         };
-        now_on_its_day <= self.arrive_at + KEEP_AFTER_ARRIVAL
+        now_on_its_day <= self.arrive_at + self.late_by + KEEP_AFTER_ARRIVAL
     }
 
     /// "07:58 Westall to Upfield, arrive 08:59" for the Trip tab.
@@ -185,6 +192,7 @@ mod tests {
             rides: Vec::new(),
             ride_only: false,
             ride_label: String::new(),
+            late_by: 0,
         }
     }
 
@@ -229,6 +237,11 @@ mod tests {
         // A trip that runs past midnight is still offered just after it.
         let late = CurrentTrip { depart_at: 23 * 3600 + 50 * 60, arrive_at: 24 * 3600 + 40 * 60, ..t };
         assert!(late.is_current(d.add_days(1), 30 * 60));
+        // A train running 20 minutes late keeps its pin 20 minutes longer.
+        let delayed = CurrentTrip { late_by: 20 * 60, ..late.clone() };
+        assert_eq!(CurrentTrip::decode(&delayed.encode()), Some(delayed.clone()));
+        assert!(delayed.is_current(d.add_days(1), 85 * 60));
+        assert!(!late.is_current(d.add_days(1), 85 * 60));
         assert!(!late.is_current(d.add_days(1), 2 * 3600));
     }
 }

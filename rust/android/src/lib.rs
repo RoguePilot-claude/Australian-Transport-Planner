@@ -2948,12 +2948,13 @@ fn pin(ui: &AppWindow, app: &Shared, i: i32) {
                 rides,
                 ride_only: false,
                 ride_label: v.label.clone(),
+                late_by: 0,
             }
         } else if !rides.is_empty() {
             // A ride alone: pinned as planned.
-            CurrentTrip { from, to, time, date, label: v.label.clone(), depart_at: v.depart_at, arrive_at: v.arrive_at, trips: Vec::new(), rides, ride_only: true, ride_label: String::new() }
+            CurrentTrip { from, to, time, date, label: v.label.clone(), depart_at: v.depart_at, arrive_at: v.arrive_at, trips: Vec::new(), rides, ride_only: true, ride_label: String::new(), late_by: 0 }
         } else {
-            CurrentTrip { from, to, time, date, label: v.label.clone(), depart_at: v.depart_at, arrive_at: v.arrive_at, trips: v.trip_ids.clone(), rides: Vec::new(), ride_only: false, ride_label: String::new() }
+            CurrentTrip { from, to, time, date, label: v.label.clone(), depart_at: v.depart_at, arrive_at: v.arrive_at, trips: v.trip_ids.clone(), rides: Vec::new(), ride_only: false, ride_label: String::new(), late_by: 0 }
         };
         log::info!("pin: {} {} at {}, same as pinned: {}", trip.date, trip.label, clock(trip.depart_at), g.current.as_ref() == Some(&trip));
         let (today, now) = local_now();
@@ -3041,6 +3042,18 @@ fn rebuild_pin(ui: &AppWindow, app: &Shared) {
                 // Keep what was found before if the timetable no longer has it (say, a cancelled train).
                 if found.is_some() || g.pinned.is_none() {
                     g.pinned = found;
+                }
+                // How late it now runs, kept with the pin so it stays on until it gets in.
+                let told = g.pinned.as_ref().and_then(|v| {
+                    v.legs.iter().rev().find(|l| l.kind != "walk" && l.kind != "bike")?.live_due?;
+                    Some(v.due_arrival() - v.arrive_at)
+                });
+                if let Some(late) = told.filter(|&late| g.current.as_ref().is_some_and(|c| c.late_by != late)) {
+                    let path = g.data_dir.join(CURRENT_FILE);
+                    if let Some(c) = g.current.as_mut() {
+                        c.late_by = late;
+                        let _ = std::fs::write(path, c.encode());
+                    }
                 }
             }
             show_pin(&ui, &a);
@@ -3131,9 +3144,9 @@ fn show_pin(ui: &AppWindow, app: &Shared) {
     };
     let row = option_row(&v, now_on, &g.open_legs, PIN, true);
     let status = match now_on {
-        Some(n) if n >= v.arrive_at => "Arrived".to_string(),
-        Some(n) if n >= v.depart_at => {
-            let m = (v.arrive_at - n + 59) / 60;
+        Some(n) if n >= v.due_arrival() => "Arrived".to_string(),
+        Some(n) if n >= v.depart_at + v.leg_delays().first().copied().unwrap_or(0) => {
+            let m = (v.due_arrival() - n + 59) / 60;
             format!("On the way, arrives in {m} min")
         }
         Some(n) => depart_in(v.depart_at, n),

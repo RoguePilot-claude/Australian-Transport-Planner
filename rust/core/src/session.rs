@@ -131,6 +131,34 @@ pub struct OptionView {
     pub rides: Vec<(crate::bikes::BikeRoute, String)>,
 }
 
+impl LegView {
+    /// How long after its time on this view the live feed says the leg gets in, in seconds.
+    pub fn late(&self) -> Seconds {
+        self.live_due.map_or(0, |d| (d - self.end).max(0))
+    }
+}
+
+impl OptionView {
+    /// Each leg's lateness: a train's own, and for a walk or ride after it, the train's.
+    pub fn leg_delays(&self) -> Vec<Seconds> {
+        let mut late = 0;
+        self.legs
+            .iter()
+            .map(|l| {
+                if l.kind != "walk" && l.kind != "bike" {
+                    late = l.late();
+                }
+                late
+            })
+            .collect()
+    }
+
+    /// When the trip is now due to get in: its arrival plus how late its last train runs.
+    pub fn due_arrival(&self) -> Seconds {
+        self.arrive_at + self.leg_delays().last().copied().unwrap_or(0)
+    }
+}
+
 /// The part of a ride and train trip found in the timetable again once pinned: where it gets
 /// on and off (names and the feed's ids), when, and what Plan would call it.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -1455,8 +1483,11 @@ fn minutes_text(secs: Seconds) -> String {
 /// and when the next one leaves. Empty once the trip is over.
 pub fn next_step(v: &OptionView, now: Seconds) -> String {
     let platform = |p: &str| if p.is_empty() { String::new() } else { format!(", platform {p}") };
+    // A late train is still the one you're on: times are as each leg is now due.
+    let delays = v.leg_delays();
     for (i, l) in v.legs.iter().enumerate() {
-        if now >= l.end {
+        let (start, end) = (l.start + delays[i], l.end + delays[i]);
+        if now >= end {
             continue;
         }
         if l.kind == "walk" {
@@ -1468,17 +1499,17 @@ pub fn next_step(v: &OptionView, now: Seconds) -> String {
         }
         // A bike or scooter leg of a ride: riding, not boarding and getting off.
         if l.kind == "bike" {
-            return if now < l.start {
-                format!("Set off in {}: ride to {}", minutes_text(l.start - now), l.to)
+            return if now < start {
+                format!("Set off in {}: ride to {}", minutes_text(start - now), l.to)
             } else {
-                format!("Riding to {}, there in {}", l.to, minutes_text(l.end - now))
+                format!("Riding to {}, there in {}", l.to, minutes_text(end - now))
             };
         }
-        if now < l.start {
-            return format!("Board at {}{} in {}: {}", l.from, platform(&l.platform), minutes_text(l.start - now), l.what);
+        if now < start {
+            return format!("Board at {}{} in {}: {}", l.from, platform(&l.platform), minutes_text(start - now), l.what);
         }
-        let off = format!("Get off at {} in {}", l.to, minutes_text(l.end - now));
-        return match l.stops.iter().find(|s| s.at > now) {
+        let off = format!("Get off at {} in {}", l.to, minutes_text(end - now));
+        return match l.stops.iter().find(|s| s.at + delays[i] > now) {
             Some(s) => format!("{off}. Next stop {}", s.name),
             None => format!("{off}. It's the next stop"),
         };
@@ -1504,7 +1535,11 @@ pub fn first_board(v: &OptionView) -> String {
 
 /// The leg of trip `v` you're riding at `now`, if any (not a walk).
 pub fn riding_leg(v: &OptionView, now: Seconds) -> Option<usize> {
-    v.legs.iter().position(|l| l.kind != "walk" && l.start <= now && now < l.end)
+    let delays = v.leg_delays();
+    (0..v.legs.len()).find(|&i| {
+        let l = &v.legs[i];
+        l.kind != "walk" && l.start + delays[i] <= now && now < l.end + delays[i]
+    })
 }
 
 #[cfg(test)]

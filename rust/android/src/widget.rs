@@ -155,7 +155,7 @@ pub fn alerts_text(base: &Path) -> String {
     let dir = city_dir.as_path();
     let read = |name: &str| std::fs::read_to_string(dir.join(name)).unwrap_or_default();
     let key = read(LIVE_KEY_FILE).trim().to_string();
-    let Some(trip) = CurrentTrip::decode(&read(CURRENT_FILE)) else {
+    let Some(mut trip) = CurrentTrip::decode(&read(CURRENT_FILE)) else {
         return PinNews::default().encode_with(&GetOff::default());
     };
     let (date, now) = local_now();
@@ -177,6 +177,9 @@ pub fn alerts_text(base: &Path) -> String {
     }
     let when = pinned_news(session, &trip, date, now, None);
     let feed = if when.refresh_in == WATCH_EVERY { Some(live_info(&key, rides_bus(&trip))) } else { None };
+    if let Some(Ok(feed)) = &feed {
+        note_late(dir, &mut trip, session, date, feed);
+    }
     let news = match &feed {
         None => when,
         Some(Ok(feed)) => pinned_news(session, &trip, date, now, Some(feed)),
@@ -190,7 +193,19 @@ pub fn alerts_text(base: &Path) -> String {
 /// Seconds until the pinned `trip` comes off, half an hour after it arrives, plus a minute.
 fn till_unpin(trip: &CurrentTrip, today: trainplanner_core::Date, now: i32) -> i32 {
     let now_on = now + (today.0 - trip.date.0) * 24 * 3600;
-    (trip.arrive_at + trainplanner_core::current::KEEP_AFTER_ARRIVAL - now_on).max(0) + 60
+    (trip.arrive_at + trip.late_by + trainplanner_core::current::KEEP_AFTER_ARRIVAL - now_on).max(0) + 60
+}
+
+/// Keeps how late `feed` says the pinned `trip` now runs, in the pin's own file, so it
+/// isn't taken off (nor its alerts and widget stopped) while the train is still going.
+fn note_late(dir: &Path, trip: &mut CurrentTrip, session: &mut Session, date: trainplanner_core::Date, feed: &LiveFeed) {
+    let Some(late) = trainplanner_core::widget::pinned_late(session, trip, date, feed) else { return };
+    if late != trip.late_by {
+        trip.late_by = late;
+        if let Err(e) = std::fs::write(dir.join(CURRENT_FILE), trip.encode()) {
+            log::warn!("pin: couldn't keep how late it is: {e}");
+        }
+    }
 }
 
 /// Takes the pin off (deletes its file) once the trip is over, half an hour after it arrives,
@@ -292,7 +307,7 @@ pub fn widget_text(base: &Path, reverse: bool, rows: usize) -> String {
     let settings = Settings::decode(&std::fs::read_to_string(base.join(SETTINGS_FILE)).unwrap_or_default());
     let key = read(LIVE_KEY_FILE).trim().to_string();
     let (date, now) = local_now();
-    let pinned = CurrentTrip::decode(&read(CURRENT_FILE)).filter(|c| !drop_ended_pin(dir, c, date, now) && c.is_current(date, now));
+    let mut pinned = CurrentTrip::decode(&read(CURRENT_FILE)).filter(|c| !drop_ended_pin(dir, c, date, now) && c.is_current(date, now));
     let wanted = !favs.is_empty() || pinned.is_some();
 
     let mut loaded = loaded_session(dir, wanted);
@@ -311,6 +326,9 @@ pub fn widget_text(base: &Path, reverse: bool, rows: usize) -> String {
         Some(Err(())) => LiveState::Failed,
         Some(Ok(f)) => LiveState::Loaded(f),
     };
+    if let (Some(c), Some(Ok(f))) = (pinned.as_mut(), &live) {
+        note_late(dir, c, session, date, f);
+    }
     let reverse = widget_reverse(dir, &settings, reverse, date, now);
     let mut view = match &pinned {
         Some(c) => pinned_view(session, c, date, now, state),
@@ -624,6 +642,7 @@ mod tests {
             rides: Vec::new(),
             ride_only: false,
             ride_label: String::new(),
+            late_by: 0,
         };
         let path = dir.join(CURRENT_FILE);
         let pin = |age: Duration| {
