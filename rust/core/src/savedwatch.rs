@@ -89,6 +89,9 @@ impl SavedWatch {
     }
 }
 
+/// How far back to look for a late train that hasn't left yet.
+const LOOK_BACK: Seconds = 40 * 60;
+
 /// News on the next train of each of `trips` (the way back when `back`) at `now` on `today`
 /// with `feed`: cancelled, 3+ min late or with a service alert. Its key changes only when the
 /// news does, so a notification sounds once.
@@ -103,9 +106,21 @@ pub fn saved_news(session: &mut Session, trips: &[Favourite], back: bool, today:
         let (from, to) = if back { (&f.to, &f.from) } else { (&f.from, &f.to) };
         // Planned on the timetable with the news laid over, so a cancelled train shows.
         session.set_live(today, None);
-        let Ok(mut rows) = session.plan_trains(today, from, to, now, false, 1) else { continue };
-        session.apply_live(&mut rows, Some(feed));
-        let Some(v) = rows.iter().find(|r| r.has_journey && r.first_of_train) else { continue };
+        // A late train is still the next one after its timetabled time, so look back for it;
+        // where that finds none still to leave (very frequent trains), look from now.
+        let mut next = None;
+        for (since, trains) in [(LOOK_BACK, 8), (0, 1)] {
+            let Ok(mut rows) = session.plan_trains(today, from, to, (now - since).max(0), false, trains) else { continue };
+            session.apply_live(&mut rows, Some(feed));
+            next = rows.into_iter().find(|r| {
+                let late = r.leg_delays().into_iter().find(|&d| d > 0).unwrap_or(0);
+                r.has_journey && r.first_of_train && r.depart_at + late >= now
+            });
+            if next.is_some() {
+                break;
+            }
+        }
+        let Some(v) = next else { continue };
         let late = v.legs.iter().filter_map(|l| l.live_offset.parse::<i32>().ok()).max().unwrap_or(0);
         let what = match v.live_level {
             LiveLevel::Problem => {
@@ -178,6 +193,9 @@ mod tests {
         feed.delays.insert("u1".into(), crate::live::TripDelay { next: Some(6 * 60), ..Default::default() });
         let late = saved_news(&mut s, &trips, false, d, 7 * 3600 + 50 * 60, &feed);
         assert!(late.title == "Your saved trip: running late" && late.text.contains("Westall → Upfield"), "{late:?}");
+        // Past its timetabled time but still on its way: the news stays.
+        let still = saved_news(&mut s, &trips, false, d, 8 * 3600 + 3 * 60, &feed);
+        assert!(still.key == late.key, "{still:?} {late:?}");
         feed.cancelled.insert("u1".into());
         let gone = saved_news(&mut s, &trips, false, d, 7 * 3600 + 50 * 60, &feed);
         assert!(gone.key != late.key && gone.title.ends_with("train cancelled"), "{gone:?}");
