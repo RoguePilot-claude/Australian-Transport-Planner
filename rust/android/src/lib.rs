@@ -283,6 +283,13 @@ struct App {
     session: Session,
     /// Counts plans started, so only the newest one's result goes on screen.
     plan_generation: u64,
+    /// The generation of the plan asked for and not yet on screen, so new live info doesn't
+    /// plan the old trip over it; and that new live info came while it was being planned.
+    planning: Option<u64>,
+    replan_wanted: bool,
+    /// The stops the plan on screen was made between: the boxes can hold an address or
+    /// "Where I am", which a pinned trip couldn't be found by again.
+    last_stops: Option<(String, String)>,
     /// Counts pinned-trip lookups started, the same way.
     pin_generation: u64,
     /// And the home screen's next trains.
@@ -555,6 +562,9 @@ pub fn run(base_dir: PathBuf, external_dir: Option<PathBuf>) -> Result<(), slint
     let app: Shared = Arc::new(Mutex::new(App {
         session,
         plan_generation: 0,
+        planning: None,
+        replan_wanted: false,
+        last_stops: None,
         pin_generation: 0,
         home_generation: 0,
         data_dir,
@@ -2473,7 +2483,8 @@ fn wire_map_picks(ui: &AppWindow, app: &Shared) {
             g.time_by_hand = true;
         }
         ui.set_time_text(clock(trip.2).into());
-        ui.set_day_offset(0);
+        // A next stop after midnight is tomorrow's time, not this morning's.
+        ui.set_day_offset(trip.2.div_euclid(24 * 3600));
         refresh_date_label(&ui);
         ui.set_arrive_by(false);
         hide_box_matches(&ui);
@@ -2841,13 +2852,25 @@ fn step_trains(ui: &AppWindow, app: &Shared, earlier: bool) {
             ui.set_result_note(if earlier { "Finding earlier trains…" } else { "Finding later trains…" }.into());
             let weak = ui.as_weak();
             let a = app.clone();
+            // What was on screen when asked: changed since, the answer is for another trip.
+            let boxes = |ui: &AppWindow| (ui.get_from_text(), ui.get_to_text(), ui.get_time_text(), ui.get_day_offset(), ui.get_arrive_by());
+            let asked_of = app.lock().unwrap().plan_generation;
+            let (from, to, time, day, by) = boxes(ui);
+            let asked_with = (from.to_string(), to.to_string(), time.to_string(), day, by);
             std::thread::spawn(move || {
                 let t = match slow {
                     Step::LeaveForEarlier(mut s, date, from, to, arrive) => s.leave_for_earlier_trains(date, &from, &to, arrive, TRAINS_SHOWN),
                     Step::ArriveForLater(mut s, date, from, to, leave) => s.arrive_for_later_trains(date, &from, &to, leave, TRAINS_SHOWN),
                     _ => None,
                 };
-                let _ = weak.upgrade_in_event_loop(move |ui| step_to(&ui, &a, t, arrive_by, earlier, true));
+                let _ = weak.upgrade_in_event_loop(move |ui| {
+                    let (from, to, time, day, by) = boxes(&ui);
+                    if a.lock().unwrap().plan_generation == asked_of && (from.to_string(), to.to_string(), time.to_string(), day, by) == asked_with {
+                        step_to(&ui, &a, t, arrive_by, earlier, true);
+                    } else if a.lock().unwrap().planning.is_none() {
+                        ui.set_result_note("".into());
+                    }
+                });
             });
             return;
         }
@@ -2890,6 +2913,10 @@ fn clear_plan(ui: &AppWindow, app: &Shared) {
         g.plan_date = None;
         // Nothing to plan again when live info comes in.
         g.last_request = None;
+        // A plan still being worked out is dropped when it lands.
+        g.plan_generation += 1;
+        g.planning = None;
+        g.replan_wanted = false;
         g.open_trains.clear();
     }
     ui.set_selected(0);
@@ -2954,6 +2981,7 @@ fn pin(ui: &AppWindow, app: &Shared, i: i32) {
             // A ride alone: pinned as planned.
             CurrentTrip { from, to, time, date, label: v.label.clone(), depart_at: v.depart_at, arrive_at: v.arrive_at, trips: Vec::new(), rides, ride_only: true, ride_label: String::new(), late_by: 0 }
         } else {
+            let (from, to) = g.last_stops.clone().unwrap_or((from, to));
             CurrentTrip { from, to, time, date, label: v.label.clone(), depart_at: v.depart_at, arrive_at: v.arrive_at, trips: v.trip_ids.clone(), rides: Vec::new(), ride_only: false, ride_label: String::new(), late_by: 0 }
         };
         log::info!("pin: {} {} at {}, same as pinned: {}", trip.date, trip.label, clock(trip.depart_at), g.current.as_ref() == Some(&trip));
@@ -2994,7 +3022,7 @@ fn rebuild_pin(ui: &AppWindow, app: &Shared) {
         // Today's trip, or last night's still under way after midnight.
         let today = (0..=1).contains(&(local_now().0 .0 - c.date.0));
         g.pin_generation += 1;
-        (c, g.session.clone(), if today { g.live.clone() } else { None }, g.pin_generation)
+        (c, g.session.clone(), if today { recent_live(&g).cloned() } else { None }, g.pin_generation)
     };
     let weak = ui.as_weak();
     let a = app.clone();
@@ -3069,7 +3097,8 @@ fn is_pinned(g: &App, v: &OptionView) -> bool {
             let same_trains = if c.trips.is_empty() || v.trip_ids.is_empty() { c.depart_at == v.depart_at } else { c.trips == v.trip_ids };
             // Pinned from Ride with a train: kept by the train part's stops, so known by
             // Ride's name for it and its trains.
-            let same_ends = !c.ride_label.is_empty() || (&c.from == from && &c.to == to);
+            let at_stops = g.last_stops.as_ref().is_some_and(|(a, b)| &c.from == a && &c.to == b);
+            let same_ends = !c.ride_label.is_empty() || (&c.from == from && &c.to == to) || at_stops;
             v.has_journey && c.date == *date && same_ends && c.shown_label() == v.label && same_trains
         }
         _ => false,
@@ -3253,6 +3282,11 @@ fn replan_live(ui: &AppWindow, app: &Shared) {
     run_plan(ui, app, request, arrive_by, true);
 }
 
+/// The live info kept, while it's recent enough to show as current.
+fn recent_live(g: &App) -> Option<&LiveFeed> {
+    g.live.as_ref().filter(|_| g.live_got.is_some_and(|t| t.elapsed() < LIVE_PLAN_FOR))
+}
+
 /// The live info to plan `date` on: today's, when it's on hand and recent.
 fn live_for(g: &App, date: Day) -> Option<LiveFeed> {
     let fresh = date == local_now().0 && g.live_got.is_some_and(|t| t.elapsed() < LIVE_PLAN_FOR);
@@ -3277,7 +3311,17 @@ fn run_plan_then(ui: &AppWindow, app: &Shared, request: (String, String, i32, Da
     let started = std::time::Instant::now();
     let (mut session, live, generation, ride, ride_only, ends, stops) = {
         let mut g = app.lock().unwrap();
+        // New live info while a trip is being planned waits for it: planning the last trip
+        // again here would throw the new one away.
+        if quiet && g.planning.is_some() {
+            g.replan_wanted = true;
+            return;
+        }
         g.plan_generation += 1;
+        if !quiet {
+            g.planning = Some(g.plan_generation);
+            g.replan_wanted = false;
+        }
         let ride = rides(&g.session.settings());
         let ride_only = ride && g.session.settings().plan_mode_shown() == PlanMode::Ride;
         // A ride goes from and to the spots themselves; trains from the stops nearest them.
@@ -3306,7 +3350,7 @@ fn run_plan_then(ui: &AppWindow, app: &Shared, request: (String, String, i32, Da
             session.plan_trains(date, &stops.0, &stops.1, time, arrive_by, TRAINS_SHOWN)
         };
         let _ = weak.upgrade_in_event_loop(move |ui| {
-            {
+            let replan = {
                 let mut g = a.lock().unwrap();
                 if g.plan_generation != generation {
                     return;
@@ -3314,11 +3358,18 @@ fn run_plan_then(ui: &AppWindow, app: &Shared, request: (String, String, i32, Da
                 if result.is_ok() {
                     g.session.adopt_plan(session);
                     g.plan_ride = ride;
+                    g.last_stops = Some(stops);
                 }
-            }
+                g.planning = None;
+                std::mem::take(&mut g.replan_wanted)
+            };
             show_plan(&ui, &a, request, arrive_by, quiet, started, result);
             if let Some(then) = then {
                 then(&ui, &a);
+            }
+            if replan {
+                replan_live(&ui, &a);
+                apply_live(&ui, &a);
             }
         });
     });
@@ -3497,6 +3548,8 @@ fn show_plan(
             g.maps.clear();
             g.views.clear();
             g.plan_date = None;
+            // Nothing to plan again when live info comes in: it would bring the old trip back.
+            g.last_request = None;
         }
     }
 }
@@ -5400,11 +5453,7 @@ fn refresh_saved_stops(g: &mut App) {
     let mut favs = std::mem::take(&mut g.favourites);
     let mut changed = false;
     for f in &mut favs {
-        let (mut from, mut to) = (f.from_stop(), f.to_stop());
-        if g.session.refresh_stop(&mut from) | g.session.refresh_stop(&mut to) {
-            *f = Favourite::of(&from, &to);
-            changed = true;
-        }
+        changed |= g.session.refresh_ends(f);
     }
     g.favourites = favs;
     if changed {
@@ -5525,7 +5574,7 @@ fn apply_live(ui: &AppWindow, app: &Shared) {
         let today = g.plan_date == Some(local_now().0);
         // Another day: no delays, but the alerts that will be in force then (planned works,
         // replacement buses), which the feeds publish ahead.
-        let feed = if today {
+        let feed = if today && recent_live(&g).is_some() {
             g.live.clone()
         } else {
             g.live.as_ref().map(|f| LiveFeed { fetched_at: f.fetched_at, alerts: f.alerts.clone(), ..Default::default() })
@@ -5623,7 +5672,7 @@ fn show_nearby(ui: &AppWindow, app: &Shared) {
     };
     let (today, now) = local_now();
     let modes = g.session.settings().modes.list().to_vec();
-    let live = g.live.clone();
+    let live = recent_live(&g).cloned();
     let mut stops = Vec::new();
     let mut seen = std::collections::HashSet::new();
     let near = ix.nearby(me, &modes, 6);
@@ -5795,6 +5844,9 @@ fn fetch_live(ui: &AppWindow, app: &Shared) {
                     }
                     ui.set_line_status_note(format!("Couldn't get live info: {e}").into());
                     ui.set_live_status(e.into());
+                    apply_live(&ui, &app);
+                    rebuild_pin(&ui, &app);
+                    show_home(&ui, &app);
                 }
             }
         });

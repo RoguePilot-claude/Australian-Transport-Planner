@@ -2,6 +2,7 @@
 //! timetable covers, and planning results as display strings. The Android crate maps these
 //! onto Slint; tests drive them directly.
 
+use crate::favourites::Favourite;
 use crate::links::WalkingLink;
 use crate::live::{realtime_trip_ids, with_live, LiveFeed, LiveLevel, TrainPick};
 use crate::map::{journey_map, JourneyMap, LatLon, TrackShapes};
@@ -674,6 +675,21 @@ impl Session {
         }
     }
 
+    /// Brings a saved trip's stops up to date as [Self::refresh_stop] does. Only their
+    /// names and ids: how it plans, and any spot on the map at an end, stay as saved.
+    pub fn refresh_ends(&mut self, f: &mut Favourite) -> bool {
+        let (mut from, mut to) = (f.from_stop(), f.to_stop());
+        let from_new = f.from_at.is_none() && self.refresh_stop(&mut from);
+        let to_new = f.to_at.is_none() && self.refresh_stop(&mut to);
+        if from_new {
+            (f.from, f.from_id) = (from.name, from.id);
+        }
+        if to_new {
+            (f.to, f.to_id) = (to.name, to.id);
+        }
+        from_new || to_new
+    }
+
     /// Plans from `from` to `to` leaving after `time`: the fastest trip, then every place to
     /// change that gets there within the Settings cut-off (normally
     /// [`crate::planner::REASONABLE_EXTRA_MINUTES`]) of it.
@@ -1161,7 +1177,12 @@ impl Session {
             }
         };
         let (line_name, color) = line_label(tt, line, "ride");
-        Some(TrainInfo {
+        let stops: Vec<(String, u32, String, Seconds, String)> = stops
+            .into_iter()
+            .map(|(s, time, p)| (name(s), s, tt.stations[s as usize].gtfs_id.clone(), time, p))
+            .collect();
+        let exact: Vec<String> = stops.iter().map(|s| tt.stations[s.1 as usize].name.clone()).collect();
+        let mut info = TrainInfo {
             title,
             detail: detail.join(". "),
             to,
@@ -1170,8 +1191,15 @@ impl Session {
             status,
             level,
             facts,
-            stops: stops.into_iter().map(|(s, time, p)| (name(s), tt.stations[s as usize].name.clone(), time, p)).collect(),
-        })
+            stops: Vec::new(),
+        };
+        // Planned from by the name that says which one, where stops far apart share it.
+        info.stops = stops
+            .into_iter()
+            .zip(exact)
+            .map(|((shown, _, id, time, p), exact)| (shown, self.label_for_id(&id).unwrap_or(exact), time, p))
+            .collect();
+        Some(info)
     }
 
     /// Lays live news over the options of the last plan (same order as [Session::plan]
@@ -1609,6 +1637,7 @@ pub(crate) mod tests {
         assert!(first_board(&v).starts_with("Set off at "));
     }
     use crate::gtfs::*;
+    use crate::settings::PlanMode;
 
     /// A tiny feed with a Metro Tunnel style in-seat transfer at Town Hall.
     pub(crate) fn feed() -> Feed {
@@ -1645,6 +1674,20 @@ pub(crate) mod tests {
             trip_access: Vec::new(),
             bans: Vec::new(),
         }
+    }
+
+    #[test]
+    fn a_saved_ride_to_a_spot_stays_one_when_its_stop_is_renamed() {
+        let mut s = Session::default();
+        s.set_feed(Arc::new(feed()));
+        s.station_named(Date::from_ymd(2026, 12, 14), "Arden").unwrap();
+        let spot = crate::map::LatLon::new(-37.8, 144.9);
+        let mut f = Favourite::of(&StopRef::new("Old name", "W"), &StopRef::named("12 Smith St"))
+            .with_mode(PlanMode::Ride)
+            .with_spots(None, Some(spot));
+        assert!(s.refresh_ends(&mut f));
+        assert_eq!((f.from.as_str(), f.to.as_str(), f.mode, f.to_at), ("Westall", "12 Smith St", PlanMode::Ride, Some(spot)));
+        assert!(!s.refresh_ends(&mut f));
     }
 
     #[test]
