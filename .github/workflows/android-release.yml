@@ -103,7 +103,11 @@ jobs:
 
           On your phone, download and open **TrainPlanner-Rust-arm64.apk** (allow installs from your
           browser when asked). It installs as "ATP" (Australian Transport Planner) on 64-bit ARM
-          phones and updates an earlier build in place.
+          phones and updates build 131 or later in place.
+
+          Coming from build 130 or earlier? That is an older, separate app: it can't install this
+          one itself (it says "the download isn't ATP"). Uninstall it, then install this APK.
+          Its settings and saved trips don't carry over.
 
           The app fetches your city's timetable by itself on Wi-Fi, and again about weekly. To fetch
           it now, open Settings and tap **Update now**.
