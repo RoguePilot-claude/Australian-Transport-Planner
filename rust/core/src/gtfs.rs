@@ -816,7 +816,9 @@ impl Feed {
     /// runs out.
     pub fn service_until(&self) -> Option<Date> {
         let (first, last) = self.date_range()?;
-        let last = last.min(first.add_days(400));
+        // A bound on the days looked at, against a row dated a lifetime out. Wide, because
+        // one old row left in a calendar can start years before the rest.
+        let last = last.min(first.add_days(20 * 366));
         let mut per_service = vec![0u32; self.services.len()];
         for t in &self.trips {
             if let Some(n) = per_service.get_mut(t.service as usize) {
@@ -1191,6 +1193,9 @@ mod tests {
         assert_eq!(f.service_until(), Some(d(1, 31, 2027)));
         // Taking the main service off its last days moves the end back.
         f.calendar_dates.push(CalendarDate { service: 0, date: d(1, 31, 2027), added: false });
+        assert_eq!(f.service_until(), Some(d(1, 30, 2027)));
+        // One row left over from years ago doesn't stop the search short of now.
+        f.calendars.push(Calendar { service: 1, days: 0x1f, start: d(1, 1, 2023), end: d(1, 31, 2023) });
         assert_eq!(f.service_until(), Some(d(1, 30, 2027)));
     }
 
