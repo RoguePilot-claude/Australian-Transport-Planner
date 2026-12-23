@@ -714,7 +714,13 @@ impl Session {
         // The same trains as one already found: the same trip, however it was planned.
         let same = |a: &OptionView, b: &OptionView| a.label == b.label || (!a.trip_ids.is_empty() && a.trip_ids == b.trip_ids);
         let mut last = time;
-        for _ in 0..trains + 3 {
+        for _ in 0..2 * trains + 3 {
+            // How far this search has looked: every train up to the first one it found (the
+            // last, going back from an arrive-by time). Ways that start much later don't
+            // count, or the trains between would be stepped over.
+            let found = round.iter().filter(|(v, _)| v.has_journey);
+            let reached = if arrive_by { found.map(|(v, _)| v.arrive_at).max() } else { found.map(|(v, _)| v.depart_at).min() };
+            let Some(reached) = reached else { break };
             for (v, j) in round.drain(..).filter(|(v, _)| v.has_journey) {
                 match groups.iter_mut().find(|g| key(&g[0].0) == key(&v)) {
                     Some(g) if g.iter().any(|(o, _)| same(o, &v)) => {}
@@ -722,16 +728,13 @@ impl Session {
                     None => groups.push(vec![(v, j)]),
                 }
             }
-            if groups.len() >= trains {
+            let covered = groups.iter().filter(|g| g.iter().any(|(v, _)| if arrive_by { v.arrive_at >= reached } else { v.depart_at <= reached })).count();
+            if covered >= trains {
                 break;
             }
-            // Plan again from just past the trips found so far, every way of taking them,
-            // until enough other trains turn up or the search stops moving.
-            let next = if arrive_by {
-                groups.iter().flatten().map(|(v, _)| v.arrive_at).min().unwrap_or(0) - 60
-            } else {
-                groups.iter().flatten().map(|(v, _)| v.depart_at).max().unwrap_or(time) + 60
-            };
+            // Plan again from just past the first train found, until enough turn up or the
+            // search stops moving.
+            let next = if arrive_by { reached - 60 } else { reached + 60 };
             if !(0..48 * 3600).contains(&next) || next == last {
                 break;
             }
@@ -1568,6 +1571,33 @@ pub(crate) mod tests {
         let rows = s.plan_trains(Date::from_ymd(2026, 12, 14), "Pear", "Sage", 7 * 3600, false, 3).unwrap();
         let labels: Vec<&str> = rows.iter().filter(|v| v.has_journey).map(|v| v.label.as_str()).collect();
         assert!(!labels.is_empty() && labels.iter().all(|l| !l.contains("Quince")), "{labels:?}");
+    }
+
+    #[test]
+    fn a_way_leaving_much_later_does_not_hide_the_trains_before_it() {
+        let stop = |id: &str| Stop { id: id.into(), name: id.into(), parent: None, location_type: 1, lat: f64::NAN, lon: f64::NAN, platform: String::new() };
+        let route = |id: &str| Route { id: id.into(), short_name: id.into(), long_name: id.into(), color: None, mode: Mode::Train };
+        let trip = |id: String, route: u32| Trip { id, route, service: 0, headsign: "Date".into() };
+        let st = |stop: u32, m: i32| StopTime { stop, arrival: 8 * 3600 + m * 60, departure: 8 * 3600 + m * 60 };
+        // Direct every ten minutes, and one way by changing that leaves at 08:35.
+        let mut trips: Vec<Trip> = (0..7).map(|i| trip(format!("a{i}"), 0)).collect();
+        let mut times: Vec<Vec<StopTime>> = (0..7).map(|i| vec![st(0, i * 10), st(2, 30 + i * 10)]).collect();
+        trips.extend([trip("b".into(), 1), trip("c".into(), 2)]);
+        times.extend([vec![st(0, 35), st(1, 40)], vec![st(1, 45), st(2, 55)]]);
+        let feed = Feed {
+            stops: vec![stop("Oak"), stop("Mint"), stop("Date")],
+            routes: vec![route("Alpha"), route("Beta"), route("Gamma")],
+            trips,
+            stop_times: times.into(),
+            services: vec!["S".into()],
+            calendars: vec![Calendar { service: 0, days: 0x7f, start: Date::from_ymd(2026, 12, 1), end: Date::from_ymd(2026, 12, 31) }],
+            ..Default::default()
+        };
+        let mut s = Session::default();
+        s.set_feed(std::sync::Arc::new(feed));
+        let rows = s.plan_trains(Date::from_ymd(2026, 12, 14), "Oak", "Date", 7 * 3600 + 59 * 60, false, 3).unwrap();
+        let firsts: Vec<Seconds> = rows.iter().filter(|v| v.first_of_train).map(|v| v.depart_at).collect();
+        assert_eq!(firsts, vec![8 * 3600, 8 * 3600 + 600, 8 * 3600 + 1200]);
     }
 
     #[test]
