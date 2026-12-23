@@ -15,6 +15,9 @@ use crate::streets::{StreetWalks, Streets};
 use crate::{clock, links, Date, Feed, Seconds};
 use std::sync::Arc;
 
+/// An option this far from the time asked about is only listed when there's none nearer.
+const FAR_OFF: Seconds = 18 * 3600;
+
 /// A stop a leg passes on the way, with when it gets there.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct StopView {
@@ -751,7 +754,7 @@ impl Session {
             // Plan again from just past the first train found, until enough turn up or the
             // search stops moving.
             let next = if arrive_by { reached - 60 } else { reached + 60 };
-            if !(0..48 * 3600).contains(&next) || next == last {
+            if !(-timetable::EARLIER..48 * 3600).contains(&next) || next == last {
                 break;
             }
             last = next;
@@ -764,6 +767,15 @@ impl Session {
             groups.sort_by_key(|g| std::cmp::Reverse(g[0].0.depart_at));
         } else {
             groups.sort_by_key(|g| g[0].0.depart_at);
+        }
+        // Tomorrow's trips are there for when today's have run out, not to pad a list that
+        // has nearer ones with the same time a day later.
+        let near = |g: &Vec<(OptionView, Option<Journey>)>| {
+            let v = &g[0].0;
+            if arrive_by { time - v.arrive_at < FAR_OFF } else { v.depart_at - time < FAR_OFF }
+        };
+        if groups.iter().any(near) {
+            groups.retain(near);
         }
         groups.truncate(trains);
         let changes = |v: &OptionView| v.changes.parse::<i32>().unwrap_or(0);
@@ -1674,6 +1686,50 @@ pub(crate) mod tests {
             trip_access: Vec::new(),
             bans: Vec::new(),
         }
+    }
+
+    #[test]
+    fn searches_reach_across_midnight() {
+        let stop = |id: &str| Stop { id: id.into(), name: id.into(), parent: None, location_type: 1, lat: f64::NAN, lon: f64::NAN, platform: String::new() };
+        let st = |stop: u32, t: i32| StopTime { stop, arrival: t, departure: t };
+        let hm = |h: i32, m: i32| h * 3600 + m * 60;
+        let trip = |id: &str| Trip { id: id.into(), route: 0, service: 0, headsign: "Sage".into() };
+        let feed = Feed {
+            stops: vec![stop("Pear"), stop("Sage")],
+            routes: vec![Route { id: "L".into(), short_name: "L".into(), long_name: "L".into(), color: None, mode: Mode::Train }],
+            trips: vec![trip("early"), trip("late")],
+            stop_times: vec![vec![st(0, hm(5, 0)), st(1, hm(5, 30))], vec![st(0, hm(23, 30)), st(1, hm(24, 10))]].into(),
+            services: vec!["S".into()],
+            calendars: vec![Calendar { service: 0, days: 0x7f, start: Date::from_ymd(2026, 12, 1), end: Date::from_ymd(2026, 12, 31) }],
+            ..Default::default()
+        };
+        let mut s = Session::default();
+        s.set_feed(std::sync::Arc::new(feed));
+        let d = Date::from_ymd(2026, 12, 14);
+        let mut first = |time: Seconds, arrive_by: bool| {
+            let rows = s.plan_trains(d, "Pear", "Sage", time, arrive_by, 1).unwrap();
+            rows.iter().find(|v| v.has_journey).map(|v| (v.depart_at, v.arrive_at))
+        };
+        // In by 00:15: last night's 23:30. After the last one tonight: tomorrow's 05:00.
+        assert_eq!(first(hm(0, 15), true), Some((hm(-1, 30), hm(0, 10))));
+        assert_eq!(first(hm(23, 45), false), Some((hm(29, 0), hm(29, 30))));
+
+        // With a change, and only the first train of it still to run tonight: set out in
+        // the morning rather than sleep at Mint.
+        let trip = |id: &str, route: u32| Trip { id: id.into(), route, service: 0, headsign: "Sage".into() };
+        let route = |id: &str| Route { id: id.into(), short_name: id.into(), long_name: id.into(), color: None, mode: Mode::Train };
+        s.set_feed(std::sync::Arc::new(Feed {
+            stops: vec![stop("Pear"), stop("Mint"), stop("Sage")],
+            routes: vec![route("A"), route("B")],
+            trips: vec![trip("a1", 0), trip("a2", 0), trip("b1", 1)],
+            stop_times: vec![vec![st(0, hm(5, 0)), st(1, hm(5, 20))], vec![st(0, hm(23, 50)), st(1, hm(24, 10))], vec![st(1, hm(5, 30)), st(2, hm(5, 50))]].into(),
+            services: vec!["S".into()],
+            calendars: vec![Calendar { service: 0, days: 0x7f, start: Date::from_ymd(2026, 12, 1), end: Date::from_ymd(2026, 12, 31) }],
+            ..Default::default()
+        }));
+        let rows = s.plan_trains(d, "Pear", "Sage", hm(23, 45), false, 1).unwrap();
+        let departs: Vec<Seconds> = rows.iter().filter(|v| v.has_journey).map(|v| v.depart_at).collect();
+        assert_eq!(departs, vec![hm(29, 0)]);
     }
 
     #[test]

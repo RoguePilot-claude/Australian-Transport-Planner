@@ -32,6 +32,9 @@ pub fn line_status(tt: &Timetable, feed: &LiveFeed) -> Vec<LineStatus> {
     let mut cancelled_runs: BTreeSet<(u16, String)> = BTreeSet::new();
     let mut late_runs: BTreeSet<(u16, String)> = BTreeSet::new();
     for (t, trip) in tt.trips.iter().enumerate() {
+        if trip.gtfs_id.ends_with("@next") {
+            continue;
+        }
         for id in realtime_trip_ids(&trip.gtfs_id) {
             let Some(key) = feed.run_key(tt, t, id) else { continue };
             if feed.cancelled.contains(key.as_ref()) {

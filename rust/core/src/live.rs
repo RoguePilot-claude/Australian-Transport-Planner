@@ -120,6 +120,8 @@ impl LiveFeed {
         }
         match (self.start_dates.get(id), day) {
             (Some(d), Some(s)) if *d != s => None,
+            // News with no day on it is about today's run, not tomorrow morning's.
+            (None, _) if is_tomorrows(tt, t) => None,
             _ => Some(Cow::Borrowed(id)),
         }
     }
@@ -171,6 +173,10 @@ impl LiveFeed {
             .map(|d| d.skipped.iter().filter_map(|s| tt.stop_station.get(s).copied()).collect())
             .unwrap_or_default()
     }
+}
+
+fn is_tomorrows(tt: &Timetable, t: usize) -> bool {
+    tt.trips.get(t).is_some_and(|x| x.gtfs_id.ends_with("@next"))
 }
 
 /// A second day's run of trip `id` in [LiveFeed]'s maps.
@@ -264,9 +270,10 @@ pub struct OptionLive {
     pub alerts: Vec<LiveAlert>,
 }
 
-/// The GTFS trip ids behind a router trip ("a+b" for a train that carries on, "@prev" for yesterday's).
+/// The GTFS trip ids behind a router trip ("a+b" for a train that carries on, "@prev" for
+/// yesterday's, "@next" for tomorrow's).
 pub fn realtime_trip_ids(gtfs_id: &str) -> std::str::Split<'_, char> {
-    gtfs_id.strip_suffix("@prev").unwrap_or(gtfs_id).split('+')
+    gtfs_id.strip_suffix("@prev").or_else(|| gtfs_id.strip_suffix("@next")).unwrap_or(gtfs_id).split('+')
 }
 
 fn minutes(seconds: i32) -> i32 {

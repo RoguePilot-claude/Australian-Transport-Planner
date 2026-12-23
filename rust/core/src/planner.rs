@@ -1,7 +1,7 @@
 //! Pinned interchanges, suggestions of where to change, and the side-by-side comparison.
 
 use crate::router::{Ends, LatestTimes, Pruning, Router};
-use crate::timetable::{Journey, Leg, Timetable};
+use crate::timetable::{EARLIER, Journey, Leg, Timetable};
 use crate::Seconds;
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
@@ -349,7 +349,16 @@ impl<'a> Planner<'a> {
         max_extra_minutes: i32,
     ) -> Vec<RouteOption> {
         let tt = self.tt;
-        let best = self.fastest(origin, destination, depart_after);
+        let mut best = self.fastest(origin, destination, depart_after);
+        // Riding part of the way tonight to wait there until morning is no way to go: set
+        // out in the morning, if that gets in as soon.
+        if let Some(b) = best.as_ref().filter(|b| stranded(b)) {
+            let resume = b.legs.windows(2).find(|w| w[1].start() - w[0].end() >= STRANDED).map(|w| w[1].start());
+            let later = resume.and_then(|r| self.fastest(origin, destination, (r - 2 * 3600).max(depart_after)));
+            if let Some(l) = later.filter(|l| !stranded(l) && l.arrival() <= b.arrival()) {
+                best = Some(l);
+            }
+        }
         let limit = best.as_ref().map(|j| j.arrival() + max_extra_minutes * 60);
         let ics = interchanges.unwrap_or_else(|| self.suggest_interchanges(origin, destination));
         // Rows arriving after `limit` are left out, so don't look past it.
@@ -376,7 +385,23 @@ impl<'a> Planner<'a> {
             };
             key(a).cmp(&key(b)).then_with(|| a.label.cmp(&b.label))
         });
+        drop_stranded(&mut rows);
         merge_same_trips(rows)
+    }
+}
+
+/// Waiting this long part way through a trip is being stuck there overnight.
+const STRANDED: Seconds = 4 * 3600;
+
+fn stranded(j: &Journey) -> bool {
+    j.wait_seconds() >= STRANDED
+}
+
+/// Leaves out ways that are stuck somewhere overnight, when there's one that isn't.
+fn drop_stranded(rows: &mut Vec<RouteOption>) {
+    let fine = |r: &RouteOption| r.journey.as_ref().is_some_and(|j| !stranded(j));
+    if rows.iter().any(fine) {
+        rows.retain(fine);
     }
 }
 
@@ -490,7 +515,7 @@ impl<'a> Planner<'a> {
         max_extra_minutes: i32,
     ) -> Vec<RouteOption> {
         let tt = self.tt;
-        let start = (arrive_by - ARRIVE_BY_WINDOW).max(0);
+        let start = (arrive_by - ARRIVE_BY_WINDOW).max(-EARLIER);
         // Every search here is by `arrive_by` and starts at `start` or later, less the 30 minutes
         // allowed before the latest trip; those starting earlier just don't use the pruning.
         let pruning = self.pruning(destination, start - 1800, arrive_by);
@@ -503,7 +528,7 @@ impl<'a> Planner<'a> {
         let guess = latest.from(tt, origin, None).filter(|&g| g >= start);
         let best = self.latest_by(arrive_by, start, guess, |t| self.route(origin, destination, t, None, arrive_by, pruning, Ends::ANY));
         let Some(best) = best else { return Vec::new() };
-        let floor = (best.departure() - max_extra_minutes * 60).max(0);
+        let floor = (best.departure() - max_extra_minutes * 60).max(-EARLIER);
         let mut rows: Vec<RouteOption> = ics
             .into_iter()
             .filter_map(|ic| {
@@ -522,6 +547,7 @@ impl<'a> Planner<'a> {
             };
             key(a).cmp(&key(b)).then_with(|| a.label.cmp(&b.label))
         });
+        drop_stranded(&mut rows);
         merge_same_trips(rows)
     }
 }

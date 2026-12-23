@@ -24,6 +24,12 @@ fn walk_seconds_for(metres: f64) -> Seconds {
     60 + (metres * 1.3 / 1.2).round() as Seconds
 }
 const DAY: Seconds = 86_400;
+/// How far before midnight a day's timetable reaches back (yesterday's trips), so a search
+/// to get somewhere just after midnight can leave before it.
+pub const EARLIER: Seconds = 4 * 3600;
+/// Tomorrow's trips that set out before this time of day are in today's timetable too, so a
+/// search after the last train tonight finds the first one in the morning.
+const LATER: Seconds = 7 * 3600;
 const MAX_CHAIN: usize = 8;
 
 #[derive(Clone, Debug)]
@@ -265,7 +271,8 @@ pub struct Timetable {
     /// What runs on each line, same index as [Timetable::lines].
     pub line_modes: Vec<Mode>,
     /// The day it's for, when made by [build]: its own trips are that day's, and those
-    /// marked "@prev" are the day before's, still running after midnight.
+    /// marked "@prev" are the day before's, late in the evening or still running after
+    /// midnight; those marked "@next" are the next morning's first ones.
     pub date: Option<Date>,
     /// On a timetable with live times ([crate::live::with_live]): the timetabled hops of
     /// each trip the feed gave only clock times for, to turn those into delays.
@@ -453,10 +460,16 @@ impl Timetable {
     }
 
     /// The day trip `t` runs on, as the timetable counts it: yesterday's for a trip still
-    /// running after midnight ("@prev"). None when the timetable's day isn't known.
+    /// running after midnight ("@prev"), tomorrow's for an early one ("@next"). None when
+    /// the timetable's day isn't known.
     pub fn service_date(&self, t: usize) -> Option<Date> {
         let day = self.date?;
-        Some(if self.trips.get(t)?.gtfs_id.ends_with("@prev") { day.add_days(-1) } else { day })
+        let id = &self.trips.get(t)?.gtfs_id;
+        Some(match () {
+            _ if id.ends_with("@prev") => day.add_days(-1),
+            _ if id.ends_with("@next") => day.add_days(1),
+            _ => day,
+        })
     }
 
     /// Whether a step-free plan may not get on or off at `station`.
@@ -935,6 +948,7 @@ pub fn build_full(feed: &Feed, date: Date, links: &[WalkingLink], modes: &[Mode]
     let mut warnings = Vec::new();
     let today = active_services(feed, date);
     let yesterday = active_services(feed, date.add_days(-1));
+    let tomorrow = active_services(feed, date.add_days(1));
 
     // A station's position: its own, or the middle of its platforms if it has none.
     let mut platform_spots: HashMap<u32, (f64, f64, u32)> = HashMap::new();
@@ -1017,7 +1031,7 @@ pub fn build_full(feed: &Feed, date: Date, links: &[WalkingLink], modes: &[Mode]
     let mut trips = Vec::new();
     let mut trip_access: Vec<u8> = Vec::new();
     let mut connections = Vec::new();
-    for (offset, services) in [(0, &today), (-DAY, &yesterday)] {
+    for (offset, services) in [(0, &today), (-DAY, &yesterday), (DAY, &tomorrow)] {
         let active = |t: u32| {
             let trip = &feed.trips[t as usize];
             services.contains(&trip.service)
@@ -1060,7 +1074,10 @@ pub fn build_full(feed: &Feed, date: Date, links: &[WalkingLink], modes: &[Mode]
                 }
                 prev_last = Some((*times.last().unwrap(), ban(times.len() - 1)));
             }
-            hops.retain(|(a, b, _, _)| a.departure + offset >= 0 && b.arrival >= a.departure);
+            hops.retain(|(a, b, _, _)| a.departure + offset >= -EARLIER && b.arrival >= a.departure);
+            if offset > 0 && hops.first().is_some_and(|h| h.0.departure >= LATER) {
+                continue;
+            }
             if hops.is_empty() {
                 continue;
             }
@@ -1078,7 +1095,11 @@ pub fn build_full(feed: &Feed, date: Date, links: &[WalkingLink], modes: &[Mode]
                 0
             });
             trips.push(TripInfo {
-                gtfs_id: if offset == 0 { id } else { format!("{id}@prev") },
+                gtfs_id: match offset {
+                    0 => id,
+                    o if o < 0 => format!("{id}@prev"),
+                    _ => format!("{id}@next"),
+                },
                 line: route_line[head_trip.route as usize],
                 headsign: head_trip.headsign.clone(),
                 parts: if parts.len() > 1 { parts } else { Vec::new() },
