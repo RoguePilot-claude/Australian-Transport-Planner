@@ -421,14 +421,16 @@ fn park_and_ride(inp: &Input, bm: &BikeMap, pa: LatLon) -> Vec<OptionView> {
             continue;
         }
         let ready = inp.time + route.seconds.round() as Seconds + PARK_S;
-        let targets: Vec<(u32, Seconds)> = ends.iter().filter(|e| e.0 != *s).map(|e| (e.0, Seconds::MAX)).collect();
+        // Without the station parked at; the answers come back in this order.
+        let onward: Vec<_> = ends.iter().filter(|e| e.0 != *s).collect();
+        let targets: Vec<(u32, Seconds)> = onward.iter().map(|e| (e.0, Seconds::MAX)).collect();
         if targets.is_empty() {
             continue;
         }
         let journeys = router.earliest_arrivals_by(*s, &targets, ready, None, None, Ends::ANY);
         let best = journeys
             .into_iter()
-            .zip(&ends)
+            .zip(&onward)
             .filter_map(|(j, e)| j.map(|j| (j.arrival() + walk_s(&e.1), j, e)))
             // Not parking at one station to walk to another: ride to that one instead.
             .filter(|x| starts_on_board(&x.1))
@@ -473,12 +475,25 @@ fn rail_timetable(tt: &Timetable) -> Timetable {
 fn train_ends(inp: &Input) -> Vec<(u32, Option<crate::streets::Walk>)> {
     match inp.to.station {
         Some(t) => vec![(t, None)],
-        None => stations_near(inp.tt, inp.to.at, &crate::gtfs::Mode::ALL, u32::MAX, 8)
+        None => ends_near(inp.tt, inp.to.at)
             .into_iter()
             .filter(|(_, p)| geo::metres(*p, inp.to.at) <= WALK_ON_M)
             .filter_map(|(t, p)| Some((t, Some(crate::streets::walk_between(inp.streets, p, inp.to.at, 2.0 * WALK_ON_M, inp.settings.step_free)?))))
             .collect(),
     }
+}
+
+/// The stops near a spot to finish from: the nearest few of any kind, and the nearest few
+/// with trains, trams or ferries, so a street of bus stops doesn't hide the station.
+fn ends_near(tt: &Timetable, at: LatLon) -> Vec<(u32, LatLon)> {
+    use crate::gtfs::Mode::*;
+    let mut out = stations_near(tt, at, &crate::gtfs::Mode::ALL, u32::MAX, 8);
+    for s in stations_near(tt, at, &[Train, Tram, Ferry], u32::MAX, 4) {
+        if !out.iter().any(|o| o.0 == s.0) {
+            out.push(s);
+        }
+    }
+    out
 }
 
 /// Whether journey `j` gets on straight away, with no walk to another stop first.
@@ -852,5 +867,22 @@ mod tests {
         let inp = Input { tt: &tt, shapes: None, streets: &s, from: End::station(&tt, 0).unwrap(), to: End::station(&tt, 3).unwrap(), time: 9 * 3600, arrive_by: true, date: Date::from_ymd(2026, 12, 21), city: City::Melbourne, settings: Settings::default() };
         let views = plan(&inp).unwrap();
         assert!(views.iter().all(|v| v.arrive_at <= 9 * 3600 + 1));
+    }
+
+    #[test]
+    fn bus_stops_near_a_spot_do_not_hide_the_station() {
+        let at = |m: f64| LatLon::new(-37.8, 144.9 + m / geo::m_per_deg_lon(-37.8));
+        let st = |id: String, m: f64| Station { gtfs_id: id.clone(), name: id, area: String::new(), lat: at(m).lat, lon: at(m).lon };
+        // Ten bus stops closer to the spot than the station.
+        let mut stations: Vec<Station> = (0..10).map(|i| st(format!("bus{i}"), 10.0 * i as f64)).collect();
+        stations.push(st("rail".into(), 500.0));
+        stations.push(st("far".into(), 9000.0));
+        let ride = |from, to, trip, line| Connection { from, to, departure: 0, arrival: 60, trip, line, platforms: [0, 0], bans: 0 };
+        let mut conns: Vec<Connection> = (0..10).map(|i| ride(i, 11, 0, 0)).collect();
+        conns.push(ride(11, 10, 1, 1));
+        let trips = vec![TripInfo { gtfs_id: "b".into(), line: 0, headsign: "x".into(), parts: vec![] }, TripInfo { gtfs_id: "t".into(), line: 1, headsign: "x".into(), parts: vec![] }];
+        let mut tt = Timetable::new(stations, trips, vec!["Bus".into(), "Train".into()], conns, &[], None);
+        tt.line_modes = vec![crate::gtfs::Mode::Bus, crate::gtfs::Mode::Train];
+        assert!(ends_near(&tt, at(0.0)).iter().any(|e| e.0 == 10));
     }
 }
