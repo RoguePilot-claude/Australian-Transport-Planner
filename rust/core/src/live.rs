@@ -252,6 +252,9 @@ pub struct LegLive {
     /// How far the leg's departure is from the timetable, in whole minutes (+3 late, -1
     /// early, 0 on time); None when the feed says nothing about it or it's cancelled.
     pub offset: Option<i32>,
+    /// When the leg now leaves the stop you board at (the leg's own time when the journey was
+    /// planned on live times); None as for `due`.
+    pub leaves: Option<Seconds>,
     /// When the leg is now due at the stop you get off at (seconds after midnight, the
     /// leg's own arrival when the journey was planned on live times); None when the feed
     /// says nothing about it or it's cancelled.
@@ -281,7 +284,7 @@ fn minutes(seconds: i32) -> i32 {
 }
 
 fn leg(note: &str, level: LiveLevel) -> LegLive {
-    LegLive { note: note.to_string(), level, offset: None, due: None, cars: Vec::new(), full: None }
+    LegLive { note: note.to_string(), level, offset: None, leaves: None, due: None, cars: Vec::new(), full: None }
 }
 
 /// A delay in seconds as whole minutes against the timetable, keeping its sign.
@@ -506,6 +509,7 @@ pub fn journey_live_on(j: &Journey, tt: &Timetable, feed: &LiveFeed, times_are_l
                 };
                 if !is_cancelled {
                     news.offset = dep.map(|d| if d.abs() < 60 { 0 } else { offset(d) });
+                    news.leaves = dep.map(|d| start + if times_are_live { 0 } else { d });
                     news.due = arr.map(|d| end + if times_are_live { 0 } else { d });
                     if let Some(c) = ids.iter().find_map(|id| feed.crowding.get(*id)) {
                         let at = c.by_stop.iter().find(|(stop, _)| tt.stop_station.get(*stop) == Some(&from)).map(|(_, cars)| cars.clone());

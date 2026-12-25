@@ -42,6 +42,9 @@ pub struct LegView {
     /// When the live feed says the leg now reaches the stop you get off at (seconds after
     /// midnight); None when it says nothing.
     pub live_due: Option<Seconds>,
+    /// When the live feed says the leg leaves the stop you board at, as `live_due`. A train
+    /// can leave on time and lose time on the way, so it isn't worked out from `live_due`.
+    pub live_leaves: Option<Seconds>,
     /// How full each carriage is as it leaves (OccupancyStatus numbers, front first), when
     /// the live feed says per carriage (Sydney Trains); and the whole train otherwise.
     pub cars: Vec<u8>,
@@ -140,6 +143,11 @@ impl LegView {
     pub fn late(&self) -> Seconds {
         self.live_due.map_or(0, |d| (d - self.end).max(0))
     }
+
+    /// How long after its time on this view the live feed says the leg leaves, in seconds.
+    pub fn late_leaving(&self) -> Seconds {
+        self.live_leaves.map_or(0, |d| (d - self.start).max(0))
+    }
 }
 
 impl OptionView {
@@ -155,6 +163,27 @@ impl OptionView {
                 late
             })
             .collect()
+    }
+
+    /// When each leg now leaves: a train by its own lateness there, and a walk or ride after
+    /// a train as late as the train got in.
+    pub fn leg_starts(&self) -> Vec<Seconds> {
+        let delays = self.leg_delays();
+        self.legs
+            .iter()
+            .enumerate()
+            .map(|(i, l)| l.start + if l.kind != "walk" && l.kind != "bike" { l.late_leaving() } else { delays[i] })
+            .collect()
+    }
+
+    /// When the trip now leaves: later than its time when it starts with a late train.
+    pub fn due_departure(&self) -> Seconds {
+        self.depart_at + self.legs.first().map_or(0, |l| if l.kind != "walk" && l.kind != "bike" { l.late_leaving() } else { 0 })
+    }
+
+    /// How late the first train, tram, bus or ferry leaves.
+    pub fn first_ride_late(&self) -> Seconds {
+        self.legs.iter().find(|l| l.kind != "walk" && l.kind != "bike").map_or(0, LegView::late_leaving)
     }
 
     /// When the trip is now due to get in: its arrival plus how late its last train runs.
@@ -1238,6 +1267,7 @@ impl Session {
                 l.live_level = LiveLevel::None;
                 l.live_offset.clear();
                 l.live_due = None;
+                l.live_leaves = None;
                 l.cars.clear();
                 l.full = None;
             }
@@ -1265,6 +1295,7 @@ fn lay_live(v: &mut OptionView, j: &Journey, tt: &Timetable, feed: &LiveFeed, ti
         l.full = ll.full;
         l.live_offset = ll.offset.map(|m| if m < 0 { format!("{m}") } else { format!("+{m}") }).unwrap_or_default();
         l.live_due = ll.due;
+        l.live_leaves = ll.leaves;
     }
 }
 
@@ -1527,9 +1558,9 @@ fn minutes_text(secs: Seconds) -> String {
 pub fn next_step(v: &OptionView, now: Seconds) -> String {
     let platform = |p: &str| if p.is_empty() { String::new() } else { format!(", platform {p}") };
     // A late train is still the one you're on: times are as each leg is now due.
-    let delays = v.leg_delays();
+    let (starts, delays) = (v.leg_starts(), v.leg_delays());
     for (i, l) in v.legs.iter().enumerate() {
-        let (start, end) = (l.start + delays[i], l.end + delays[i]);
+        let (start, end) = (starts[i], l.end + delays[i]);
         if now >= end {
             continue;
         }
@@ -1578,10 +1609,10 @@ pub fn first_board(v: &OptionView) -> String {
 
 /// The leg of trip `v` you're riding at `now`, if any (not a walk).
 pub fn riding_leg(v: &OptionView, now: Seconds) -> Option<usize> {
-    let delays = v.leg_delays();
+    let (starts, delays) = (v.leg_starts(), v.leg_delays());
     (0..v.legs.len()).find(|&i| {
         let l = &v.legs[i];
-        l.kind != "walk" && l.start + delays[i] <= now && now < l.end + delays[i]
+        l.kind != "walk" && starts[i] <= now && now < l.end + delays[i]
     })
 }
 

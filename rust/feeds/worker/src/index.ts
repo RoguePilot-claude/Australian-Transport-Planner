@@ -71,6 +71,9 @@ export default {
     } catch (e) {
       return plain(502, `agency unreachable: ${e instanceof Error ? e.message : "error"}`);
     }
+    // Gone from the agency's site: said as such, so the app leaves that part out rather than
+    // keep an old timetable waiting for it.
+    if (resp.status === 404 || resp.status === 410) return plain(410, "the agency no longer has this timetable");
     if (!resp.ok) return plain(502, `agency answered HTTP ${resp.status}`, { "Retry-After": "600" });
     const out = new Headers({ "Content-Type": "application/zip", "Cache-Control": "no-store" });
     for (const n of ["Content-Length", "Content-Range", "Accept-Ranges", "ETag", "Last-Modified"]) {

@@ -342,12 +342,7 @@ pub fn pinned_view(session: &mut Session, trip: &CurrentTrip, today: Date, now: 
     if !session.has_feed() && !trip.ride_only {
         return WidgetView::message(title, "Open ATP and download the timetable first.", false);
     }
-    // Seconds after midnight of the trip's day, for a trip from yesterday past midnight too.
-    let now_on = match today.0 - trip.date.0 {
-        0 => Some(now),
-        1 => Some(now + 24 * 3600),
-        _ => None,
-    };
+    let now_on = trip.now_on(today, now);
     let live = match live_state {
         LiveState::Loaded(f) if now_on.is_some() => Some(f),
         _ => None,
@@ -369,8 +364,8 @@ pub fn pinned_view(session: &mut Session, trip: &CurrentTrip, today: Date, now: 
     // stays right between redraws.
     let n = now_on.unwrap_or(Seconds::MIN);
     // Each leg as it's now due: a late train is still the one you're on.
-    let delays = v.leg_delays();
-    let arrives = v.due_arrival();
+    let (starts, delays) = (v.leg_starts(), v.leg_delays());
+    let (leaves, arrives) = (v.due_departure(), v.due_arrival());
     let current = (0..v.legs.len()).find(|&i| n < v.legs[i].end + delays[i]);
     let step = match current.map(|i| (i, &v.legs[i])) {
         None if now_on.is_some() => format!("You've arrived at {}.", v.legs.last().map(|l| l.to.as_str()).unwrap_or(&trip.to)),
@@ -383,7 +378,7 @@ pub fn pinned_view(session: &mut Session, trip: &CurrentTrip, today: Date, now: 
         // A bike or scooter leg: riding, not boarding and getting off.
         Some((_, l)) if l.kind == "bike" && n < l.start => format!("Set off at {}: ride to {}", clock(l.start), l.to),
         Some((_, l)) if l.kind == "bike" => format!("Riding to {}, there at {}", l.to, clock(l.end)),
-        Some((i, l)) if n < l.start + delays[i] => format!("Board at {}{} at {}: {}", l.from, platform(&l.platform), clock(l.start), l.what),
+        Some((i, l)) if n < starts[i] => format!("Board at {}{} at {}: {}", l.from, platform(&l.platform), clock(starts[i]), l.what),
         Some((i, l)) => {
             let off = format!("Get off at {}{} at {}", l.to, platform(&l.to_platform), clock(l.end + delays[i]));
             match l.stops.iter().find(|s| s.at + delays[i] > n) {
@@ -394,13 +389,13 @@ pub fn pinned_view(session: &mut Session, trip: &CurrentTrip, today: Date, now: 
     };
 
     let status = match now_on {
-        None => match trip.date.0 - today.0 {
-            1 => "Tomorrow".to_string(),
-            _ => format!("{} {}", trip.date.weekday_name(), trip.date),
+        None => match trip.leaves_on() {
+            d if d.0 - today.0 == 1 => "Tomorrow".to_string(),
+            d => format!("{} {d}", d.weekday_name()),
         },
         Some(n) if n >= arrives => "Arrived".to_string(),
-        Some(n) if n >= v.depart_at + delays.first().copied().unwrap_or(0) => format!("Arrives in {}", minutes(arrives - n)),
-        Some(n) => format!("Leaves in {}", minutes(v.depart_at - n)),
+        Some(n) if n >= leaves => format!("Arrives in {}", minutes(arrives - n)),
+        Some(n) => format!("Leaves in {}", minutes(leaves - n)),
     };
     let (news, tone) = news(&v);
     // The trains, trams and buses after the one you're on or waiting for.
@@ -506,7 +501,7 @@ pub fn pinned_news(session: &mut Session, trip: &CurrentTrip, today: Date, now: 
     let mut news = PinNews { refresh_in: WATCH_EVERY, ..Default::default() };
     let Some(feed) = feed else { return news };
     let over = now_on >= expected;
-    if !session.has_feed() || !(0..=1).contains(&(today.0 - trip.date.0)) {
+    if !session.has_feed() || trip.now_on(today, now).is_none() {
         return if over { arrived(expected) } else { news };
     }
     // The trip as timetabled, with the live news laid over it: planning on live times would
@@ -581,8 +576,8 @@ pub fn pinned_news(session: &mut Session, trip: &CurrentTrip, today: Date, now: 
 
 /// How late the pinned `trip` is now due to get in, by `feed`: None when the feed doesn't
 /// say, so what was last known stands. Kept in [CurrentTrip::late_by].
-pub fn pinned_late(session: &mut Session, trip: &CurrentTrip, today: Date, feed: &LiveFeed) -> Option<Seconds> {
-    if trip.ride_only || !session.has_feed() || !(0..=1).contains(&(today.0 - trip.date.0)) {
+pub fn pinned_late(session: &mut Session, trip: &CurrentTrip, today: Date, now: Seconds, feed: &LiveFeed) -> Option<Seconds> {
+    if trip.ride_only || !session.has_feed() || trip.now_on(today, now).is_none() {
         return None;
     }
     let (v, _) = session.find_pinned_trip(trip, Some(feed))?;
@@ -1002,7 +997,7 @@ mod tests {
         assert!(card.step.starts_with("Get off at Upfield at 09:36"), "{}", card.step);
 
         // What's learnt is kept with the pin, and used when the feed won't load.
-        assert_eq!(pinned_late(&mut s, &trip, d, &feed), Some(10 * 60));
+        assert_eq!(pinned_late(&mut s, &trip, d, n, &feed), Some(10 * 60));
         trip.late_by = 10 * 60;
         let g = get_off(&mut s, &trip, d, at(9, 34), None, 120);
         assert!(g.text.contains("at 09:36"), "{}", g.text);

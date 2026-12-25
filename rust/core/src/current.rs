@@ -135,17 +135,33 @@ impl CurrentTrip {
         (!trip.from.is_empty() && !trip.to.is_empty()).then_some(trip)
     }
 
+    /// `now` on `today` as seconds after midnight of the trip's day, on the days it can be
+    /// under way: its own, the next for a trip that runs past midnight, and the one before
+    /// for a trip that leaves before midnight to get in just after it (its times start below
+    /// 0) or that leaves within the hour. None on any other day.
+    pub fn now_on(&self, today: Date, now: Seconds) -> Option<Seconds> {
+        let t = now + (today.0 - self.date.0) * DAY;
+        match today.0 - self.date.0 {
+            0 | 1 => Some(t),
+            -1 if self.depart_at < 0 || t >= self.depart_at - crate::widget::WATCH_BEFORE => Some(t),
+            _ => None,
+        }
+    }
+
+    /// The day it leaves on: not `date` for a trip planned for just after midnight that
+    /// leaves before it, or for tonight that leaves in the morning.
+    pub fn leaves_on(&self) -> Date {
+        self.date.add_days(self.depart_at.div_euclid(DAY))
+    }
+
     /// Whether to keep it at `now` (seconds after midnight) on `today`: from when it's
     /// pinned, for any day ahead, until half an hour after it arrives, including a trip from
     /// yesterday that runs past midnight.
     pub fn is_current(&self, today: Date, now: Seconds) -> bool {
-        let now_on_its_day = match today.0 - self.date.0 {
-            d if d < 0 => return true,
-            0 => now,
-            1 => now + DAY,
-            _ => return false,
-        };
-        now_on_its_day <= self.arrive_at + self.late_by + KEEP_AFTER_ARRIVAL
+        if today.0 - self.date.0 > 1 {
+            return false;
+        }
+        now + (today.0 - self.date.0) * DAY <= self.arrive_at + self.late_by + KEEP_AFTER_ARRIVAL
     }
 
     /// "07:58 Westall to Upfield, arrive 08:59" for the Trip tab.

@@ -113,8 +113,8 @@ pub fn saved_news(session: &mut Session, trips: &[Favourite], back: bool, today:
             let Ok(mut rows) = session.plan_trains(today, from, to, (now - since).max(0), false, trains) else { continue };
             session.apply_live(&mut rows, Some(feed));
             next = rows.into_iter().find(|r| {
-                let late = r.leg_delays().into_iter().find(|&d| d > 0).unwrap_or(0);
-                r.has_journey && r.first_of_train && r.depart_at + late >= now
+                // By its first train only: one later on being late doesn't bring it back.
+                r.has_journey && r.first_of_train && r.depart_at + r.first_ride_late() >= now
             });
             if next.is_some() {
                 break;
@@ -193,7 +193,10 @@ mod tests {
         feed.delays.insert("u1".into(), crate::live::TripDelay { next: Some(6 * 60), ..Default::default() });
         let late = saved_news(&mut s, &trips, false, d, 7 * 3600 + 50 * 60, &feed);
         assert!(late.title == "Your saved trip: running late" && late.text.contains("Westall → Upfield"), "{late:?}");
-        // Past its timetabled time but still on its way: the news stays.
+        // Past its timetabled time, but its first train is late too and still to leave: the
+        // news stays. (With only a later train late, the trip has left without you.)
+        assert_eq!(saved_news(&mut s, &trips, false, d, 8 * 3600 + 3 * 60, &feed).key, "");
+        feed.delays.insert("c1".into(), crate::live::TripDelay { next: Some(6 * 60), ..Default::default() });
         let still = saved_news(&mut s, &trips, false, d, 8 * 3600 + 3 * 60, &feed);
         assert!(still.key == late.key, "{still:?} {late:?}");
         feed.cancelled.insert("u1".into());

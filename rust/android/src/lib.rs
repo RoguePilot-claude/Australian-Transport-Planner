@@ -119,15 +119,20 @@ fn android_main(app: slint::android::AndroidApp) {
     widget::set_java(app.vm_as_ptr(), app.activity_as_ptr());
     // Android may start the activity again in the same process (most changes it can't take
     // in place are listed in the manifest's configChanges, but not every one): Slint's
-    // platform is set once per process, so a second start can't draw. Say so in the log
-    // rather than crash.
+    // platform is set once per process, so a second start can't draw. The process also
+    // outlives the app's closing while something else in it runs, such as spoken directions.
+    // Start again in a new process, rather than show an empty screen.
     if let Err(e) = slint::android::init_with_event_listener(app, on_android_event) {
-        log::error!("Slint Android init failed: {e}");
+        log::error!("Slint Android init failed, starting again: {e}");
+        if let Err(e) = widget::call_static("au.trainplanner.rust.Restart", "now", None) {
+            log::error!("couldn't start again: {e}");
+        }
         return;
     }
     if let Err(e) = run(data, external) {
         log::error!("app stopped: {e}");
     }
+    ride::app_closed();
     // The activity is gone: background threads must not reach Java through it any more.
     widget::set_java(std::ptr::null_mut(), std::ptr::null_mut());
 }
@@ -1791,7 +1796,12 @@ fn wire_options(ui: &AppWindow, app: &Shared) {
         log::info!("unpin");
         // Directions for the pinned ride end with the pin: nothing keeps talking about a
         // trip that's gone. A ride started from the map for somewhere else keeps going.
-        let ride_was_pinned = std::mem::take(&mut a.lock().unwrap().ride_from_pin);
+        let ride_was_pinned = {
+            let mut g = a.lock().unwrap();
+            // Started from the plan before it was pinned, it's still the pinned trip's ride.
+            let same = g.ride_map.is_some() && g.pinned.as_ref().is_some_and(|v| v.map == g.ride_map);
+            std::mem::take(&mut g.ride_from_pin) | same
+        };
         if ride_was_pinned && ui.get_ride_on() {
             ui.invoke_ride_stop();
         }
@@ -1805,7 +1815,7 @@ fn wire_options(ui: &AppWindow, app: &Shared) {
             g.keep_pin = false;
             g.pin_auto_open = None;
             g.open_legs.retain(|(k, _)| k != PIN);
-            let _ = std::fs::remove_file(g.data_dir.join(CURRENT_FILE));
+            widget::keep_pin(&g.data_dir, None);
             std::mem::take(&mut g.map_pinned) || g.route_hidden
         };
         widget::refresh();
@@ -2838,7 +2848,7 @@ fn step_trains(ui: &AppWindow, app: &Shared, earlier: bool) {
         let step = match (arrive_by, earlier, first_arrival, last_departure) {
             (false, false, _, Some(d)) => Step::At(d + 60),
             (false, true, Some(a), _) => Step::LeaveForEarlier(g.session.clone(), date, stop_for(&mut g, 0, &from), stop_for(&mut g, 1, &to), a),
-            (true, true, Some(a), _) if a >= 60 => Step::At(a - 60),
+            (true, true, Some(a), _) => Step::At(a - 60),
             (true, false, _, Some(d)) => Step::ArriveForLater(g.session.clone(), date, stop_for(&mut g, 0, &from), stop_for(&mut g, 1, &to), d + 60),
             _ => Step::None,
         };
@@ -2878,18 +2888,37 @@ fn step_trains(ui: &AppWindow, app: &Shared, earlier: bool) {
     step_to(ui, app, found, arrive_by, earlier, false);
 }
 
+/// A time counted from a day's midnight, as days on from that day and the time of day.
+fn day_and_time(t: i32) -> (i32, i32) {
+    (t.div_euclid(24 * 3600), t.rem_euclid(24 * 3600))
+}
+
+/// Which day `depart_at` is on, for a trip planned for `date`, when it isn't that day:
+/// "today", "tomorrow" or the day's name. A plan for tonight can find tomorrow's first train
+/// and one for just after midnight, tonight's last. Empty when it leaves on the day planned.
+fn other_day(date: Day, depart_at: i32, today: Day) -> String {
+    let day = date.add_days(day_and_time(depart_at).0);
+    match (day == date, day.0 - today.0) {
+        (true, _) => String::new(),
+        (false, 0) => "today".into(),
+        (false, 1) => "tomorrow".into(),
+        _ => day.weekday_name().to_string(),
+    }
+}
+
 /// Plans again from time `t`, found by [step_trains].
 fn step_to(ui: &AppWindow, app: &Shared, found: Option<i32>, arrive_by: bool, earlier: bool, slow: bool) {
-    let Some(mut t) = found else {
+    let Some(t) = found else {
         if slow {
             ui.set_result_note("".into());
         }
         ui.set_error(if earlier { "No earlier trains that day." } else { "No later trains that day." }.into());
         return;
     };
-    if t >= 24 * 3600 {
-        t -= 24 * 3600;
-        ui.set_day_offset(ui.get_day_offset() + 1);
+    // Past midnight either way it's another day's time.
+    let (days, t) = day_and_time(t);
+    if days != 0 {
+        ui.set_day_offset(ui.get_day_offset() + days);
         refresh_date_label(ui);
     }
     {
@@ -2989,7 +3018,7 @@ fn pin(ui: &AppWindow, app: &Shared, i: i32) {
         g.keep_pin = !trip.is_current(today, now);
         g.pin_auto_open = None;
         if g.current.as_ref() != Some(&trip) {
-            let _ = std::fs::write(g.data_dir.join(CURRENT_FILE), trip.encode());
+            widget::keep_pin(&g.data_dir, Some(&trip));
             widget::refresh();
             // Ask for notifications when there's live news to give, or a get-off alert.
             widget::pin_alerts(true, live_on() || g.session.settings().get_off_minutes > 0);
@@ -3019,8 +3048,9 @@ fn rebuild_pin(ui: &AppWindow, app: &Shared) {
         if !g.session.has_feed() {
             return;
         }
-        // Today's trip, or last night's still under way after midnight.
-        let today = (0..=1).contains(&(local_now().0 .0 - c.date.0));
+        // Today's trip, or one under way across midnight.
+        let (day, now) = local_now();
+        let today = c.now_on(day, now).is_some();
         g.pin_generation += 1;
         (c, g.session.clone(), if today { recent_live(&g).cloned() } else { None }, g.pin_generation)
     };
@@ -3077,11 +3107,10 @@ fn rebuild_pin(ui: &AppWindow, app: &Shared) {
                     Some(v.due_arrival() - v.arrive_at)
                 });
                 if let Some(late) = told.filter(|&late| g.current.as_ref().is_some_and(|c| c.late_by != late)) {
-                    let path = g.data_dir.join(CURRENT_FILE);
                     if let Some(c) = g.current.as_mut() {
                         c.late_by = late;
-                        let _ = std::fs::write(path, c.encode());
                     }
+                    widget::keep_pin(&g.data_dir, g.current.as_ref());
                 }
             }
             show_pin(&ui, &a);
@@ -3118,7 +3147,7 @@ fn show_pin(ui: &AppWindow, app: &Shared) {
             g.current = None;
             g.pinned = None;
             g.open_legs.retain(|(k, _)| k != PIN);
-            let _ = std::fs::remove_file(g.data_dir.join(CURRENT_FILE));
+            widget::keep_pin(&g.data_dir, None);
         }
         over.then(|| std::mem::take(&mut g.map_pinned) || g.route_hidden)
     };
@@ -3153,12 +3182,8 @@ fn show_pin(ui: &AppWindow, app: &Shared) {
         );
         return;
     };
-    // Seconds after midnight of the trip's day, for a trip from yesterday past midnight too.
-    let now_on = match today.0 - c.date.0 {
-        0 => Some(now),
-        1 => Some(now + 24 * 3600),
-        _ => None,
-    };
+    let now_on = c.now_on(today, now);
+    let leaves_on = c.leaves_on();
     let trouble = now_on.and_then(|n| trainplanner_core::widget::trouble(&v, n));
     // Open the leg you're riding, once, so its next stops show without a tap.
     if let Some(i) = now_on.and_then(|n| trainplanner_core::session::riding_leg(&v, n)) {
@@ -3171,14 +3196,14 @@ fn show_pin(ui: &AppWindow, app: &Shared) {
         Some(n) => trainplanner_core::session::next_step(&v, n),
         None => trainplanner_core::session::first_board(&v),
     };
-    let row = option_row(&v, now_on, &g.open_legs, PIN, true);
+    let row = option_row(&v, String::new(), now_on, &g.open_legs, PIN, true);
     let status = match now_on {
         Some(n) if n >= v.due_arrival() => "Arrived".to_string(),
-        Some(n) if n >= v.depart_at + v.leg_delays().first().copied().unwrap_or(0) => {
+        Some(n) if n >= v.due_departure() => {
             let m = (v.due_arrival() - n + 59) / 60;
             format!("On the way, arrives in {m} min")
         }
-        Some(n) => depart_in(v.depart_at, n),
+        Some(n) => depart_in(v.due_departure(), n),
         None => String::new(),
     };
     let changes = match v.changes.as_str() {
@@ -3188,10 +3213,11 @@ fn show_pin(ui: &AppWindow, app: &Shared) {
     };
     let mut when: Vec<String> = Vec::new();
     // In large type in the new layouts: how long until it leaves or arrives, or its day.
-    let big = match (status.is_empty(), c.date.0 - today.0) {
+    let big = match (status.is_empty(), leaves_on.0 - today.0) {
         (false, _) => status.clone(),
+        (true, 0) => format!("Leaves at {}", clock(v.depart_at)),
         (true, 1) => format!("Tomorrow at {}", clock(v.depart_at)),
-        (true, _) => format!("{} at {}", c.date.weekday_name(), clock(v.depart_at)),
+        (true, _) => format!("{} at {}", leaves_on.weekday_name(), clock(v.depart_at)),
     };
     ui.set_pin_status(big.into());
     if !status.is_empty() {
@@ -3200,10 +3226,10 @@ fn show_pin(ui: &AppWindow, app: &Shared) {
     when.push(format!("{} → {}", clock(v.depart_at), clock(v.arrive_at)));
     when.push(format!("{} min", v.minutes));
     when.push(changes);
-    let date = match c.date.0 - today.0 {
+    let date = match leaves_on.0 - today.0 {
         0 => String::new(),
-        1 => format!("Tomorrow, {} {}", c.date.weekday_name(), c.date),
-        _ => format!("{} {}", c.date.weekday_name(), c.date),
+        1 => format!("Tomorrow, {} {leaves_on}", leaves_on.weekday_name()),
+        _ => format!("{} {leaves_on}", leaves_on.weekday_name()),
     };
     drop(g);
     let (from, to) = c.ends();
@@ -3238,7 +3264,8 @@ fn show_fix(ui: &AppWindow, app: &Shared, c: &CurrentTrip, trouble: Option<train
     // Found on a copy of the session away from the screen, so the plan on screen and the
     // app's taps aren't held up; shown when it's ready.
     let mut session = g.session.clone();
-    let live = live_for(&g, c.date);
+    let (today, now) = local_now();
+    let live = if c.now_on(today, now).is_some() { recent_live(&g).cloned() } else { None };
     g.fix = Some((t.what.clone(), t.from.clone(), t.at, "Finding the best new way…".to_string()));
     drop(g);
     ui.set_pin_fix("Finding the best new way…".into());
@@ -3390,15 +3417,17 @@ fn ride_counts(bike_only: usize, with_train: usize) -> String {
 
 /// What TalkBack says when a plan is ready, since it lands away from where its focus is:
 /// how many options and the first one's times.
-fn plan_words(rows: &[OptionView]) -> String {
+fn plan_words(rows: &[OptionView], date: Day, today: Day) -> String {
     let shown: Vec<&OptionView> = rows.iter().filter(|r| r.has_journey && r.first_of_train).collect();
     let Some(first) = shown.first() else { return "No trips were found.".to_string() };
     let n = shown.len();
+    let day = other_day(date, first.depart_at, today);
     format!(
-        "{n} option{}. First: {}, leave {}, arrive {}.",
+        "{n} option{}. First: {}, leave {}{}, arrive {}.",
         if n == 1 { "" } else { "s" },
         access::speakable(&first.label),
         clock(first.depart_at),
+        if day.is_empty() { day } else { format!(" {day}") },
         first.arrive
     )
 }
@@ -3458,7 +3487,7 @@ fn show_plan(
             );
             }
             if !quiet {
-                talkback_say(&plan_words(&rows));
+                talkback_say(&plan_words(&rows, date, local_now().0));
             }
             let keep = {
                 let mut g = app.lock().unwrap();
@@ -5614,7 +5643,8 @@ fn refresh_rows(ui: &AppWindow, app: &Shared) {
         g.views
             .iter()
             .map(|v| {
-                let mut r = option_row(v, if today { Some(now) } else { None }, &g.open_legs, &v.label, is_pinned(&g, v));
+                let day = g.plan_date.filter(|_| v.has_journey).map(|d| other_day(d, v.depart_at, now_date)).unwrap_or_default();
+                let mut r = option_row(v, day, if today { Some(now) } else { None }, &g.open_legs, &v.label, is_pinned(&g, v));
                 // A train's other ways show under its quickest when opened, or when one of
                 // them is pinned.
                 let open = g.open_trains.contains(&v.train) || g.views.iter().any(|o| o.train == v.train && is_pinned(&g, o) && !o.first_of_train);
@@ -5991,7 +6021,7 @@ fn crowd_words(l: &trainplanner_core::session::LegView) -> String {
 
 /// One option for the screen. `now` (seconds after midnight of its day, when it's today)
 /// dims what's already behind you; `key` names it in `open` (the legs with stops opened).
-fn option_row(v: &OptionView, now: Option<i32>, open: &HashSet<(String, usize)>, key: &str, pinned: bool) -> OptionRow {
+fn option_row(v: &OptionView, day: String, now: Option<i32>, open: &HashSet<(String, usize)>, key: &str, pinned: bool) -> OptionRow {
     let past = |t: i32| now.is_some_and(|n| t <= n);
     // Riding all the way sets off whenever you do: once its time has come it leaves now,
     // never "Left 2 min ago".
@@ -6009,6 +6039,7 @@ fn option_row(v: &OptionView, now: Option<i32>, open: &HashSet<(String, usize)>,
             Some(now) if v.has_journey && (-60..3 * 3600).contains(&(depart_at - now)) => ((depart_at - now + 59) / 60).max(0),
             _ => -1,
         },
+        day: day.into(),
         platform: v.platform.as_str().into(),
         bus_note: v.bus_note.as_str().into(),
         step_free_note: v.step_free_note.as_str().into(),
@@ -6589,5 +6620,23 @@ mod pill_tests {
         assert_eq!(soon_text(7), "7 min");
         assert_eq!(soon_text(65), "1h 05");
         assert_eq!(soon_text(583), "9h 43");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn times_past_midnight_name_their_day() {
+        assert_eq!(day_and_time(-1800), (-1, 23 * 3600 + 1800));
+        assert_eq!(day_and_time(8 * 3600), (0, 8 * 3600));
+        assert_eq!(day_and_time(29 * 3600), (1, 5 * 3600));
+        // Fri 25 December.
+        let fri = Day::from_ymd(2026, 12, 25);
+        assert_eq!(other_day(fri, 8 * 3600, fri), "");
+        assert_eq!(other_day(fri, 29 * 3600, fri), "tomorrow");
+        assert_eq!(other_day(fri.add_days(1), -1800, fri), "today");
+        assert_eq!(other_day(fri.add_days(3), 29 * 3600, fri), "Tue");
     }
 }

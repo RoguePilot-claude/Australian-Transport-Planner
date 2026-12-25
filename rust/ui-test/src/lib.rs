@@ -640,6 +640,7 @@ mod big_text {
             has_journey: true,
             depart_in: "Leaves in 7 min".into(),
             depart_mins: 7,
+            day: "tomorrow".into(),
             platform: "3".into(),
             first: true,
             shown: true,

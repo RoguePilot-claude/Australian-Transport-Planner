@@ -79,6 +79,7 @@ export struct OptionRow {
     has-journey: bool,
     depart-in: string,
     depart-mins: int, // minutes until it leaves, when that's soon; -1 otherwise
+    day: string, // "tomorrow" and such when it leaves on another day than the one planned; else empty
     platform: string, // the platform the first train leaves from, or empty
     bus-note: string,
     // For a step-free plan: where the timetable doesn't say, or marks the start or end as
@@ -879,6 +880,13 @@ component JourneyRow inherits VerticalLayout {
                 color: Look.ink.with-alpha(0.75);
             }
         }
+    }
+    // Tonight's plan can find tomorrow's first train, and the other way about.
+    if root.r.day != "": Text {
+        text: "Leaves " + root.r.day;
+        font-size: 13px * Type.scale;
+        font-weight: 700;
+        color: Tone.warn;
     }
     if root.r.has-journey && root.r.pills.length == 0: HorizontalLayout {
         spacing: 4px;
@@ -3001,7 +3009,7 @@ export component AppWindow inherits Window {
                                         padding-bottom: 4px;
                                         VerticalLayout {
                                             horizontal-stretch: 1;
-                                            if r.first && r.has-journey && r.legs.length > 0: Text { text: "Leaves " + r.legs[0].depart; font-size: 12px * Type.scale; font-weight: 600; color: Look.ink; }
+                                            if r.first && r.has-journey && r.legs.length > 0: Text { text: "Leaves " + r.legs[0].depart + (r.day != "" ? " " + r.day : ""); wrap: word-wrap; font-size: 12px * Type.scale; font-weight: 600; color: Look.ink; }
                                             Text { text: (i == root.expanded ? "˄ " : "˅ ") + r.label; wrap: word-wrap; font-size: 12px * Type.scale; font-weight: r.fastest ? 600 : 400; color: Look.ink; }
                                             if r.pinned: HorizontalLayout { alignment: start; Pill { text: "PINNED"; tone: Look.accent; } }
                                             if r.platform != "": Text { text: "Platform " + r.platform; font-size: 11px * Type.scale; color: Look.ink.with-alpha(0.7); }
@@ -3021,7 +3029,7 @@ export component AppWindow inherits Window {
                                     }
                                     TouchArea {
                                         accessible-role: button;
-                                        accessible-label: (r.has-journey && r.legs.length > 0 ? "Leaves " + r.legs[0].depart + ", " : "") + "arrives " + r.arrive + ", " + r.label + (i == root.expanded ? ", open" : "");
+                                        accessible-label: (r.has-journey && r.legs.length > 0 ? "Leaves " + r.legs[0].depart + (r.day != "" ? " " + r.day : "") + ", " : "") + "arrives " + r.arrive + ", " + r.label + (i == root.expanded ? ", open" : "");
                                         clicked => {
                                             if root.expanded == i {
                                                 root.expanded = -1;

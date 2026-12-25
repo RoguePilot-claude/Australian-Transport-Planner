@@ -79,27 +79,31 @@ pub fn load_shared(cache: &Path) -> Result<Arc<Feed>, String> {
 /// The last live info the widget downloaded, kept briefly: a pinned trip redraws the widget
 /// every minute, and the feeds don't need fetching that often.
 static LIVE: Mutex<Option<(Instant, trainplanner_core::city::City, bool, LiveFeed)>> = Mutex::new(None);
+/// Held while the widgets or alerts download live info, so they make one download between
+/// them. Not [LIVE] itself: the app's screen takes that one ([offer_live]) and can't wait.
+static DOWNLOADING: Mutex<()> = Mutex::new(());
 const LIVE_KEEP_SECS: u64 = 110;
 
 /// The city's live info, kept for a couple of minutes. `buses`: the big bus feeds too (see
 /// [trainplanner_core::city::City::bus_trip_updates]), for a pinned trip that rides a bus.
 fn live_info(key: &str, buses: bool) -> Result<LiveFeed, ()> {
-    let mut kept = LIVE.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some((at, c, had_buses, feed)) = kept.as_ref() {
+    let _one = DOWNLOADING.lock().unwrap_or_else(|e| e.into_inner());
+    let kept = || LIVE.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((at, c, had_buses, feed)) = kept().as_ref() {
         if at.elapsed().as_secs() < LIVE_KEEP_SECS && *c == city() && (*had_buses || !buses) {
             return Ok(feed.clone());
         }
     }
     match download_live(key, buses, true) {
         Ok(feed) => {
-            *kept = Some((Instant::now(), city(), buses, feed.clone()));
+            *kept() = Some((Instant::now(), city(), buses, feed.clone()));
             Ok(feed)
         }
         Err(e) => {
             log::warn!("widget: live info: {e}");
             // In the background Android can keep the network from the app for a while; the
             // last live info, from here or from the app, is better than none for a few minutes.
-            match kept.as_ref() {
+            match kept().as_ref() {
                 Some((at, c, _, feed)) if at.elapsed().as_secs() < LIVE_FALLBACK_SECS && *c == city() => Ok(feed.clone()),
                 _ => Err(()),
             }
@@ -178,7 +182,7 @@ pub fn alerts_text(base: &Path) -> String {
     let when = pinned_news(session, &trip, date, now, None);
     let feed = if when.refresh_in == WATCH_EVERY { Some(live_info(&key, rides_bus(&trip))) } else { None };
     if let Some(Ok(feed)) = &feed {
-        note_late(dir, &mut trip, session, date, feed);
+        note_late(dir, &mut trip, session, date, now, feed);
     }
     let news = match &feed {
         None => when,
@@ -198,14 +202,47 @@ fn till_unpin(trip: &CurrentTrip, today: trainplanner_core::Date, now: i32) -> i
 
 /// Keeps how late `feed` says the pinned `trip` now runs, in the pin's own file, so it
 /// isn't taken off (nor its alerts and widget stopped) while the train is still going.
-fn note_late(dir: &Path, trip: &mut CurrentTrip, session: &mut Session, date: trainplanner_core::Date, feed: &LiveFeed) {
-    let Some(late) = trainplanner_core::widget::pinned_late(session, trip, date, feed) else { return };
-    if late != trip.late_by {
-        trip.late_by = late;
-        if let Err(e) = std::fs::write(dir.join(CURRENT_FILE), trip.encode()) {
-            log::warn!("pin: couldn't keep how late it is: {e}");
-        }
+///
+/// The live info can take a while to come, and the trip may have been unpinned, or another
+/// pinned, meanwhile: then the file is left alone.
+fn note_late(dir: &Path, trip: &mut CurrentTrip, session: &mut Session, date: trainplanner_core::Date, now: i32, feed: &LiveFeed) {
+    let Some(late) = trainplanner_core::widget::pinned_late(session, trip, date, now, feed) else { return };
+    if late == trip.late_by {
+        return;
     }
+    let _file = pin_file();
+    let kept = still_pinned(dir, trip);
+    trip.late_by = late;
+    if !kept {
+        return;
+    }
+    if let Err(e) = std::fs::write(dir.join(CURRENT_FILE), trip.encode()) {
+        log::warn!("pin: couldn't keep how late it is: {e}");
+    }
+}
+
+/// Held while the pin's file is written or deleted, by the app or in the background.
+static PIN_FILE: Mutex<()> = Mutex::new(());
+
+fn pin_file() -> std::sync::MutexGuard<'static, ()> {
+    PIN_FILE.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Whether `trip` is still the one in the pin's file, however late it was last known to run.
+/// Call it holding [pin_file].
+fn still_pinned(dir: &Path, trip: &CurrentTrip) -> bool {
+    let kept = CurrentTrip::decode(&std::fs::read_to_string(dir.join(CURRENT_FILE)).unwrap_or_default());
+    kept.is_some_and(|k| CurrentTrip { late_by: trip.late_by, ..k } == *trip)
+}
+
+/// Keeps `trip` as the pinned one, or with None takes the pin off.
+pub fn keep_pin(dir: &Path, trip: Option<&CurrentTrip>) {
+    let _file = pin_file();
+    let path = dir.join(CURRENT_FILE);
+    let _ = match trip {
+        Some(t) => std::fs::write(path, t.encode()),
+        None => std::fs::remove_file(path),
+    };
 }
 
 /// Takes the pin off (deletes its file) once the trip is over, half an hour after it arrives,
@@ -223,6 +260,10 @@ fn drop_ended_pin(dir: &Path, trip: &CurrentTrip, today: trainplanner_core::Date
         .map(|d| local_at(d.as_secs() as libc::time_t));
     let Some((day, secs)) = pinned_at else { return false };
     if !trip.is_current(day, secs) {
+        return false;
+    }
+    let _file = pin_file();
+    if !still_pinned(dir, trip) {
         return false;
     }
     log::info!("pin over, taking it off: {}", trip.summary());
@@ -314,9 +355,9 @@ pub fn widget_text(base: &Path, reverse: bool, rows: usize) -> String {
     let mut empty = Session::default();
     let session = loaded.as_mut().map(|l| &mut l.1).unwrap_or(&mut empty);
     session.set_settings(settings);
-    // Live info is only for today's trains (or a pinned trip from yesterday past midnight).
+    // Live info is only for today's trains (or a pinned trip under way across midnight).
     let live_wanted = match &pinned {
-        Some(c) => (0..=1).contains(&(date.0 - c.date.0)),
+        Some(c) => c.now_on(date, now).is_some(),
         None => !favs.is_empty(),
     };
     let buses = pinned.as_ref().is_some_and(rides_bus);
@@ -327,7 +368,7 @@ pub fn widget_text(base: &Path, reverse: bool, rows: usize) -> String {
         Some(Ok(f)) => LiveState::Loaded(f),
     };
     if let (Some(c), Some(Ok(f))) = (pinned.as_mut(), &live) {
-        note_late(dir, c, session, date, f);
+        note_late(dir, c, session, date, now, f);
     }
     let reverse = widget_reverse(dir, &settings, reverse, date, now);
     let mut view = match &pinned {
@@ -623,6 +664,70 @@ fn widget_reverse(dir: &Path, settings: &Settings, flipped: bool, date: Date, no
 mod tests {
     use super::*;
     use std::time::Duration;
+
+    /// A trip unpinned, or another pinned, while the alerts were downloading its live info.
+    #[test]
+    fn how_late_a_trip_is_isnt_kept_once_its_unpinned() {
+        use trainplanner_core::{gtfs::*, live::TripDelay};
+        let dir = std::env::temp_dir().join(format!("pin-late-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let day = Date::from_ymd(2026, 12, 14);
+        let stop = |id: &str| Stop { id: id.into(), name: id.into(), parent: None, location_type: 1, lat: f64::NAN, lon: f64::NAN, platform: String::new() };
+        let at = |stop: u32, t: i32| StopTime { stop, arrival: t, departure: t };
+        let mut s = Session::default();
+        s.set_feed(Arc::new(Feed {
+            stops: vec![stop("Pear"), stop("Sage")],
+            routes: vec![Route { id: "A".into(), short_name: "A".into(), long_name: "A".into(), color: None, mode: Mode::Train }],
+            trips: vec![Trip { id: "x".into(), route: 0, service: 0, headsign: "Sage".into() }],
+            stop_times: vec![vec![at(0, 28_800), at(1, 30_600)]].into(),
+            services: vec!["S".into()],
+            calendars: vec![Calendar { service: 0, days: 0x7f, start: day, end: day }],
+            ..Default::default()
+        }));
+        let v = s.plan_trains(day, "Pear", "Sage", 28_000, false, 1).unwrap().remove(0);
+        let pin = CurrentTrip {
+            from: "Pear".into(),
+            to: "Sage".into(),
+            time: 28_000,
+            date: day,
+            label: v.label.clone(),
+            depart_at: v.depart_at,
+            arrive_at: v.arrive_at,
+            trips: v.trip_ids.clone(),
+            rides: vec![],
+            ride_only: false,
+            ride_label: String::new(),
+            late_by: 0,
+        };
+        let mut feed = LiveFeed::default();
+        feed.delays.insert("x".into(), TripDelay { next: Some(300), ..Default::default() });
+        let kept = || CurrentTrip::decode(&std::fs::read_to_string(dir.join(CURRENT_FILE)).unwrap_or_default());
+        keep_pin(&dir, Some(&pin));
+        note_late(&dir, &mut pin.clone(), &mut s, day, 28_700, &feed);
+        assert_eq!(kept().unwrap().late_by, 300);
+        // Read by the alerts, then unpinned in the app.
+        keep_pin(&dir, None);
+        let mut read = pin.clone();
+        note_late(&dir, &mut read, &mut s, day, 28_700, &feed);
+        assert_eq!((kept(), read.late_by), (None, 300));
+        // Or another pinned in its place.
+        let other = CurrentTrip { label: "another".into(), ..pin.clone() };
+        keep_pin(&dir, Some(&other));
+        note_late(&dir, &mut pin.clone(), &mut s, day, 28_700, &feed);
+        assert_eq!(kept(), Some(other));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn handing_over_live_info_doesnt_wait_for_a_download() {
+        let _downloading = DOWNLOADING.lock().unwrap_or_else(|e| e.into_inner());
+        let (done, wait) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            offer_live(&LiveFeed::default(), false);
+            let _ = done.send(());
+        });
+        assert!(wait.recv_timeout(Duration::from_secs(10)).is_ok());
+    }
 
     #[test]
     fn an_ended_pin_comes_off_unless_it_was_pinned_after_it_ended() {

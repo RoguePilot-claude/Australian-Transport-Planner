@@ -49,6 +49,12 @@ public final class RideGuide extends Service implements LocationListener, TextTo
     private AudioFocusRequest focus;
     private int speaking;
     private boolean finishing;
+    /** The service now running, for stop() and hush(), which come from the app's own thread. */
+    private static volatile RideGuide running;
+    /** Ended by the app, the Stop button or the app being closed: not another word. */
+    private volatile boolean stopped;
+    /** Ended by the app, which knows already and may start another ride before this one goes. */
+    private volatile boolean byApp;
 
     /** Starts the service (from the app, which is open), asking for location first if needed. */
     public static void start(Context c) {
@@ -64,14 +70,43 @@ public final class RideGuide extends Service implements LocationListener, TextTo
         }
     }
 
+    /** Ends directions: quiet at once, whatever is being said or waiting to be. */
     public static void stop(Context c) {
+        RideGuide r = running;
+        if (r != null) {
+            r.byApp = true;
+            r.stopped = true;
+            r.quiet();
+        }
         c.stopService(new Intent(c, RideGuide.class));
+    }
+
+    /** The app's window went: ends directions if the app was closed. */
+    public static void closed(Context c) {
+        RideGuide r = running;
+        if (r != null && c instanceof android.app.Activity && ((android.app.Activity) c).isFinishing()) r.end();
+    }
+
+    /** Stops what's being said and drops what's waiting (Mute); directions go on. */
+    public static void hush(Context c) {
+        RideGuide r = running;
+        if (r != null) r.quiet();
+    }
+
+    private void quiet() {
+        synchronized (waiting) {
+            waiting.clear();
+        }
+        TextToSpeech t = tts;
+        // Each line dropped is told to the listener (onStop), which gives the sound back.
+        if (t != null) t.stop();
     }
 
     @Override public IBinder onBind(Intent i) { return null; }
 
     @Override public void onCreate() {
         super.onCreate();
+        running = this;
         NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
         if (nm != null && nm.getNotificationChannel(CHANNEL) == null) {
             NotificationChannel ch = new NotificationChannel(CHANNEL, "Ride directions", NotificationManager.IMPORTANCE_LOW);
@@ -96,9 +131,28 @@ public final class RideGuide extends Service implements LocationListener, TextTo
 
     @Override public int onStartCommand(Intent intent, int flags, int startId) {
         if (intent != null && STOP.equals(intent.getAction())) {
-            stopSelf();
+            end();
+        } else {
+            // Another ride, started before this service had finished with the last one.
+            finishing = false;
+            if (ttsReady) handle(safeTake());
         }
         return START_NOT_STICKY;
+    }
+
+    /** Ended from here rather than from the app, which is told when the service goes. */
+    private void end() {
+        stopped = true;
+        quiet();
+        stopSelf();
+    }
+
+    /** The app was closed (swiped off the recent apps list): directions end with it. Left
+     *  going they'd keep talking with no screen to end them from. With the screen off, or
+     *  another app open, they go on. */
+    @Override public void onTaskRemoved(Intent rootIntent) {
+        end();
+        super.onTaskRemoved(rootIntent);
     }
 
     private Notification notification(String text) {
@@ -130,11 +184,16 @@ public final class RideGuide extends Service implements LocationListener, TextTo
             @Override public void onStart(String id) {}
             @Override public void onDone(String id) { spoken(); }
             @Override public void onError(String id) { spoken(); }
+            @Override public void onStop(String id, boolean interrupted) { spoken(); }
         });
         ttsReady = true;
         handle(safeTake());
-        for (String s : waiting) say(s);
-        waiting.clear();
+        ArrayList<String> held;
+        synchronized (waiting) {
+            held = new ArrayList<>(waiting);
+            waiting.clear();
+        }
+        for (String s : held) say(s);
     }
 
     private static String safeTake() {
@@ -158,7 +217,7 @@ public final class RideGuide extends Service implements LocationListener, TextTo
 
     /** The Rust side's answer: the line to show, then each thing to say; "#done" at the end. */
     private void handle(String answer) {
-        if (answer == null) return;
+        if (answer == null || stopped) return;
         String[] lines = answer.split("\n");
         if (lines.length > 0 && !lines[0].isEmpty()) {
             NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
@@ -168,13 +227,20 @@ public final class RideGuide extends Service implements LocationListener, TextTo
             if ("#done".equals(lines[k])) {
                 finishing = true;
             } else if (!lines[k].isEmpty()) {
-                if (ttsReady) say(lines[k]); else waiting.add(lines[k]);
+                if (ttsReady) {
+                    say(lines[k]);
+                } else {
+                    synchronized (waiting) {
+                        waiting.add(lines[k]);
+                    }
+                }
             }
         }
         if (finishing && speaking == 0) stopSelf();
     }
 
     private void say(String text) {
+        if (stopped) return;
         if (audio != null && speaking == 0) {
             focus = new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
                     .setAudioAttributes(new AudioAttributes.Builder()
@@ -185,7 +251,10 @@ public final class RideGuide extends Service implements LocationListener, TextTo
             audio.requestAudioFocus(focus);
         }
         speaking++;
-        tts.speak(text, TextToSpeech.QUEUE_ADD, null, "ride" + System.nanoTime());
+        // Not taken, nothing will say it's done: don't wait for it.
+        if (tts.speak(text, TextToSpeech.QUEUE_ADD, null, "ride" + System.nanoTime()) != TextToSpeech.SUCCESS) spoken();
+        // Ended from the app's thread just as this went in.
+        if (stopped) tts.stop();
     }
 
     /** Called on the speech's own thread when a line is done. */
@@ -210,10 +279,14 @@ public final class RideGuide extends Service implements LocationListener, TextTo
         if (lm != null) lm.removeUpdates(this);
         if (tts != null) tts.shutdown();
         if (audio != null && focus != null) audio.abandonAudioFocusRequest(focus);
-        try {
-            nativeStopped();
-        } catch (UnsatisfiedLinkError e) {
-            // The app's library isn't loaded: nothing to tell.
+        if (running == this) running = null;
+        stopped = true;
+        if (!byApp) {
+            try {
+                nativeStopped();
+            } catch (UnsatisfiedLinkError e) {
+                // The app's library isn't loaded: nothing to tell.
+            }
         }
         super.onDestroy();
     }

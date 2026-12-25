@@ -48,13 +48,23 @@ public class PinAlerts extends BroadcastReceiver {
      *  alert's key ("" for none), title and text. */
     private static native String nativeCheck(String dataDir);
 
+    /** Counts each start and stop, so a look begun for a trip since unpinned (its live info can
+     *  take a while) says nothing when it ends and doesn't set the alarm again. */
+    private static int asked;
+
+    private static synchronized int asked() {
+        return asked;
+    }
+
     /** Looks now, and then as often as the Rust side asks. */
-    public static void start(Context context) {
+    public static synchronized void start(Context context) {
+        asked++;
         schedule(context, 1);
     }
 
     /** Stops looking and takes the notification away (the trip was unpinned or is over). */
-    public static void stop(Context context) {
+    public static synchronized void stop(Context context) {
+        asked++;
         schedule(context, 0);
         clear(context);
         getOff(context, "", "", "");
@@ -108,7 +118,13 @@ public class PinAlerts extends BroadcastReceiver {
 
     private static void check(Context context) {
         if (!Widgets.loadRust()) return;
+        int before = asked();
         String text = nativeCheck(context.getFilesDir().getAbsolutePath());
+        tell(context, text, before);
+    }
+
+    private static synchronized void tell(Context context, String text, int before) {
+        if (before != asked) return;
         String[] f = (text == null ? "0" : text).split("\u001e", -1);
         long next = 0;
         try {

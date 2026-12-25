@@ -195,6 +195,7 @@ pub fn call(class: &str, method: &str, arg: Arg) -> Result<String, String> {
             let t = text().to_string();
             on_main(move |_| speak(&t)).map(ok)
         }
+        ("RideGuide", "stop" | "hush") => on_main(|_| hush()).map(ok),
         _ => Err(format!("{class}.{method} isn't on iOS")),
     }
 }
@@ -1300,6 +1301,16 @@ fn view_of(vc: &UIViewController) -> Option<Retained<UIView>> {
 
 thread_local! {
     static SYNTH: RefCell<Option<Retained<AnyObject>>> = const { RefCell::new(None) };
+}
+
+/// Stops what's being said, and what's waiting to be.
+fn hush() {
+    SYNTH.with(|cell| {
+        if let Some(synth) = cell.borrow().as_ref() {
+            // AVSpeechBoundaryImmediate.
+            let _: bool = unsafe { msg_send![&**synth, stopSpeakingAtBoundary: 0isize] };
+        }
+    });
 }
 
 fn speak(text: &str) {

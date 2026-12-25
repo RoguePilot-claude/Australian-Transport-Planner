@@ -69,7 +69,26 @@ pub struct Screen {
 static MUTED: AtomicBool = AtomicBool::new(false);
 
 pub fn set_muted(on: bool) {
-    MUTED.store(on, Ordering::Relaxed);
+    // Muted now: what's being said stops too, not only what comes next.
+    if !MUTED.swap(on, Ordering::Relaxed) && on && self::on() {
+        speech("hush");
+    }
+}
+
+/// The app's window is gone. If it was closed rather than taken away by Android for a while,
+/// directions end with it: nothing would be left on screen to end them from.
+#[cfg(target_os = "android")]
+pub fn app_closed() {
+    if on() {
+        speech("closed");
+    }
+}
+
+/// RideGuide's `stop` (ends directions) or `hush` (stops only what's being said).
+fn speech(method: &str) {
+    if let Err(e) = super::widget::call_static("au.trainplanner.rust.RideGuide", method, None) {
+        log::warn!("ride: {method}: {e}");
+    }
 }
 
 pub fn muted() -> bool {
@@ -152,9 +171,9 @@ pub fn start(streets: Arc<Streets>, parts: Vec<(BikeRoute, String)>, max_ride_m:
 
 /// Stops the directions.
 pub fn stop() {
+    // The speech first: the ride itself can be held for a moment while a new way is found.
+    speech("stop");
     *lock() = None;
-    #[cfg(not(target_os = "ios"))]
-    let _ = super::widget::call_static("au.trainplanner.rust.RideGuide", "stop", None);
 }
 
 /// Whether directions are on.
