@@ -1,0 +1,314 @@
+12-26 10:23:41.470     0     0 I dyndbg  : Ignore empty _ddebug table in a CONFIG_DYNAMIC_DEBUG_CORE build
+12-26 10:23:56.582   336   336 D AndroidRuntime: >>>>>> START com.android.internal.os.ZygoteInit uid 0 <<<<<<
+12-26 10:23:56.614   336   336 I AndroidRuntime: Using default boot image
+12-26 10:23:56.614   336   336 I AndroidRuntime: Leaving lock profiling enabled
+12-26 10:24:44.126   521   521 I ContentCaptureHelper: Setting logging level to DEBUG
+12-26 10:24:49.081   954   954 I AndroidRuntime: VM exiting with result code 0, cleanup skipped.
+12-26 10:25:35.290  3214  3214 I UserRestrictionsPolicyHandler: Build type DEBUG = true
+12-26 10:31:18.213   521   553 D AppWidgetServiceImpl: Provider info from ComponentInfo{au.roguesoftware.atp/au.trainplanner.rust.NextTrainWidget} won't be persisted.
+12-26 10:31:18.213   521   553 D AppWidgetServiceImpl: Provider info from ComponentInfo{au.roguesoftware.atp/au.trainplanner.rust.TripWidget} won't be persisted.
+12-26 10:31:18.213   521   553 D AppWidgetServiceImpl: Provider info from ComponentInfo{au.roguesoftware.atp/au.trainplanner.rust.BoardWidget} won't be persisted.
+12-26 10:31:43.342  6613  6613 D AndroidRuntime: >>>>>> START com.android.internal.os.RuntimeInit uid 2000 <<<<<<
+12-26 10:31:43.347  6613  6613 I AndroidRuntime: Using default boot image
+12-26 10:31:43.347  6613  6613 I AndroidRuntime: Leaving lock profiling enabled
+12-26 10:31:43.468  6613  6613 D AndroidRuntime: Calling main entry com.android.commands.monkey.Monkey
+12-26 10:31:43.508   521   904 I ActivityTaskManager: START u0 {act=android.intent.action.MAIN cat=[android.intent.category.LAUNCHER] flg=0x10200000 cmp=au.roguesoftware.atp/au.trainplanner.rust.Icon_purple} with LAUNCH_MULTIPLE from uid 2000 (BAL_ALLOW_PERMISSION) result code=0
+12-26 10:31:43.537   828   873 V WindowManagerShell: Transition requested: android.os.BinderProxy@60ed16d TransitionRequestInfo { type = OPEN, triggerTask = TaskInfo{userId=0 taskId=8 displayId=0 isRunning=true baseIntent=Intent { act=android.intent.action.MAIN cat=[android.intent.category.LAUNCHER] flg=0x10200000 cmp=au.roguesoftware.atp/au.trainplanner.rust.Icon_purple } baseActivity=ComponentInfo{au.roguesoftware.atp/android.app.NativeActivity} topActivity=ComponentInfo{au.roguesoftware.atp/android.app.NativeActivity} origActivity=ComponentInfo{au.roguesoftware.atp/au.trainplanner.rust.Icon_purple} realActivity=ComponentInfo{au.roguesoftware.atp/android.app.NativeActivity} numActivities=1 lastActiveTime=482929 supportsMultiWindow=true resizeMode=1 isResizeable=true minWidth=-1 minHeight=-1 defaultMinSize=220 token=WCT{android.window.IWindowContainerToken$Stub$Proxy@f6c91a2} topActivityType=1 pictureInPictureParams=null shouldDockBigOverlays=false launchIntoPipHostTaskId=-1 lastParentTaskIdBeforePip=-1 displayCutoutSafeInsets=Rect(0, 128 - 0, 0) topActivityInfo=ActivityInfo{ae58e33 au.trainplanner.rust.Icon_purple} launchCookies=[] positionInParent=Point(0, 0) parentTaskId=-1 isFocused=false isVisible=false isVisibleRequested=false isSleeping=false topActivityInSizeCompat=false topActivityEligibleForLetterboxEducation= false topActivityLetterboxed= false isFromDoubleTap= false topActivityLetterboxVerticalPosition= -1 topActivityLetterboxHorizontalPosition= -1 topActivityLetterboxWidth=-1 topActivityLetterboxHeight=-1 locusId=null displayAreaFeatureId=1 cameraCompatControlState=hidden}, remoteTransition = null, displayChange = null }
+12-26 10:31:43.795  6613  6613 I AndroidRuntime: VM exiting with result code 0.
+12-26 10:31:43.853   521   555 I ActivityManager: Start proc 6628:au.roguesoftware.atp/u0a192 for next-top-activity {au.roguesoftware.atp/au.trainplanner.rust.Icon_purple}
+12-26 10:31:44.045   521   542 V WindowManager: Sent Transition #9 createdAt=12-26 10:31:43.503 via request=TransitionRequestInfo { type = OPEN, triggerTask = TaskInfo{userId=0 taskId=8 displayId=0 isRunning=true baseIntent=Intent { act=android.intent.action.MAIN cat=[android.intent.category.LAUNCHER] flg=0x10200000 cmp=au.roguesoftware.atp/au.trainplanner.rust.Icon_purple } baseActivity=ComponentInfo{au.roguesoftware.atp/android.app.NativeActivity} topActivity=ComponentInfo{au.roguesoftware.atp/android.app.NativeActivity} origActivity=ComponentInfo{au.roguesoftware.atp/au.trainplanner.rust.Icon_purple} realActivity=ComponentInfo{au.roguesoftware.atp/android.app.NativeActivity} numActivities=1 lastActiveTime=482929 supportsMultiWindow=true resizeMode=1 isResizeable=true minWidth=-1 minHeight=-1 defaultMinSize=220 token=WCT{RemoteToken{3e90625 Task{9ec0d51 #8 type=standard A=10192:au.roguesoftware.atp}}} topActivityType=1 pictureInPictureParams=null shouldDockBigOverlays=false launchIntoPipHostTaskId=-1 lastParentTaskIdBeforePip=-1 displayCutoutSafeInsets=Rect(0, 128 - 0, 0) topActivityInfo=ActivityInfo{fb513fa au.trainplanner.rust.Icon_purple} launchCookies=[] positionInParent=Point(0, 0) parentTaskId=-1 isFocused=false isVisible=false isVisibleRequested=false isSleeping=false topActivityInSizeCompat=false topActivityEligibleForLetterboxEducation= false topActivityLetterboxed= false isFromDoubleTap= false topActivityLetterboxVerticalPosition= -1 topActivityLetterboxHorizontalPosition= -1 topActivityLetterboxWidth=-1 topActivityLetterboxHeight=-1 locusId=null displayAreaFeatureId=1 cameraCompatControlState=hidden}, remoteTransition = null, displayChange = null }
+12-26 10:31:44.647   521   591 D CoreBackPreview: Window{7290277 u0 au.roguesoftware.atp/au.trainplanner.rust.Icon_purple}: Setting back callback OnBackInvokedCallbackInfo{mCallback=android.window.IOnBackInvokedCallback$Stub$Proxy@8ed4a02, mPriority=0, mIsAnimationCallback=false}
+12-26 10:31:45.075   521   542 I ActivityTaskManager: Displayed au.roguesoftware.atp/au.trainplanner.rust.Icon_purple for user 0: +1s342ms
+12-26 10:31:45.365  1101  1101 I ContentCaptureHelper: Setting logging level to DEBUG
+12-26 10:31:45.876  6628  6659 I RustStdoutStderr: s_glBindAttribLocation: bind attrib 0 name resolveLevel_and_idx
+12-26 10:31:45.879  6628  6659 I RustStdoutStderr: s_glBindAttribLocation: bind attrib 1 name p01
+12-26 10:31:45.879  6628  6659 I RustStdoutStderr: s_glBindAttribLocation: bind attrib 2 name p23
+12-26 10:31:45.880  6628  6659 I RustStdoutStderr: s_glBindAttribLocation: bind attrib 3 name fanPointAttrib
+12-26 10:31:45.880  6628  6659 I RustStdoutStderr: s_glBindAttribLocation: bind attrib 4 name curveType
+12-26 10:31:46.148  6628  6659 I RustStdoutStderr: s_glBindAttribLocation: bind attrib 0 name position
+12-26 10:31:46.148  6628  6659 I RustStdoutStderr: s_glBindAttribLocation: bind attrib 1 name color
+12-26 10:31:46.288  6628  6659 I RustStdoutStderr: s_glBindAttribLocation: bind attrib 0 name position
+12-26 10:31:46.288  6628  6659 I RustStdoutStderr: s_glBindAttribLocation: bind attrib 1 name color
+12-26 10:31:46.357  6628  6659 I RustStdoutStderr: s_glBindAttribLocation: bind attrib 0 name position
+12-26 10:31:46.357  6628  6659 I RustStdoutStderr: s_glBindAttribLocation: bind attrib 1 name color
+12-26 10:31:46.357  6628  6659 I RustStdoutStderr: s_glBindAttribLocation: bind attrib 2 name localCoord
+12-26 10:31:46.453  6628  6659 I RustStdoutStderr: s_glBindAttribLocation: bind attrib 0 name position
+12-26 10:31:46.453  6628  6659 I RustStdoutStderr: s_glBindAttribLocation: bind attrib 1 name localCoord
+12-26 10:31:46.578  6628  6659 I RustStdoutStderr: s_glBindAttribLocation: bind attrib 0 name inPosition
+12-26 10:31:46.579  6628  6659 I RustStdoutStderr: s_glBindAttribLocation: bind attrib 1 name inColor
+12-26 10:31:46.579  6628  6659 I RustStdoutStderr: s_glBindAttribLocation: bind attrib 2 name inTextureCoords
+12-26 10:31:46.671  6628  6659 I RustStdoutStderr: s_glBindAttribLocation: bind attrib 0 name unitCoord
+12-26 10:31:46.671  6628  6659 I RustStdoutStderr: s_glBindAttribLocation: bind attrib 1 name fillBounds
+12-26 10:31:46.671  6628  6659 I RustStdoutStderr: s_glBindAttribLocation: bind attrib 2 name color
+12-26 10:31:46.671  6628  6659 I RustStdoutStderr: s_glBindAttribLocation: bind attrib 3 name locations
+12-26 10:31:46.767  6628  6659 I RustStdoutStderr: s_glBindAttribLocation: bind attrib 0 name inPosition
+12-26 10:31:46.768  6628  6659 I RustStdoutStderr: s_glBindAttribLocation: bind attrib 1 name inColor
+12-26 10:31:46.768  6628  6659 I RustStdoutStderr: s_glBindAttribLocation: bind attrib 2 name inCircleEdge
+12-26 10:31:46.864  6628  6659 I RustStdoutStderr: s_glBindAttribLocation: bind attrib 0 name inPosition
+12-26 10:31:46.865  6628  6659 I RustStdoutStderr: s_glBindAttribLocation: bind attrib 1 name inColor
+12-26 10:31:46.865  6628  6659 I RustStdoutStderr: s_glBindAttribLocation: bind attrib 2 name inTextureCoords
+12-26 10:31:46.968  6628  6659 I RustStdoutStderr: s_glBindAttribLocation: bind attrib 0 name inPosition
+12-26 10:31:46.968  6628  6659 I RustStdoutStderr: s_glBindAttribLocation: bind attrib 1 name inColor
+12-26 10:31:46.968  6628  6659 I RustStdoutStderr: s_glBindAttribLocation: bind attrib 2 name inCircleEdge
+12-26 10:31:47.427  6628  6659 I RustStdoutStderr: s_glBindAttribLocation: bind attrib 0 name position
+12-26 10:31:47.427  6628  6659 I RustStdoutStderr: s_glBindAttribLocation: bind attrib 1 name color
+12-26 10:32:14.384  6628  6660 I trainplanner: trainplanner_android: rows: 0 shown, pinned None
+12-26 10:32:25.961  6710  6710 D AndroidRuntime: >>>>>> START com.android.internal.os.RuntimeInit uid 2000 <<<<<<
+12-26 10:32:25.966  6710  6710 I AndroidRuntime: Using default boot image
+12-26 10:32:25.966  6710  6710 I AndroidRuntime: Leaving lock profiling enabled
+12-26 10:32:26.091  6710  6710 D AndroidRuntime: Calling main entry com.android.commands.uiautomator.Launcher
+12-26 10:32:27.126  6710  6710 D AndroidRuntime: Shutting down VM
+12-26 10:32:32.125  6628  6628 D InputMethodManager: showSoftInput() view=dev.slint.android.SlintInputView{b37a39f VFED..... .F....ID 0,0-1080,2062 aid=1073741824} flags=0 reason=SHOW_SOFT_INPUT
+12-26 10:32:32.258  6628  6659 I RustStdoutStderr: s_glBindAttribLocation: bind attrib 0 name position
+12-26 10:32:32.259  6628  6659 I RustStdoutStderr: s_glBindAttribLocation: bind attrib 1 name color
+12-26 10:32:32.259  6628  6659 I RustStdoutStderr: s_glBindAttribLocation: bind attrib 2 name localCoord
+12-26 10:32:32.718   521  2564 D CoreBackPreview: Window{7290277 u0 au.roguesoftware.atp/au.trainplanner.rust.Icon_purple}: Setting back callback OnBackInvokedCallbackInfo{mCallback=android.window.IOnBackInvokedCallback$Stub$Proxy@9e4fde3, mPriority=0, mIsAnimationCallback=false}
+12-26 10:32:38.821  6628  6659 I RustStdoutStderr: s_glBindAttribLocation: bind attrib 0 name inPosition
+12-26 10:32:38.847  6628  6659 I RustStdoutStderr: s_glBindAttribLocation: bind attrib 1 name inColor
+12-26 10:32:38.848  6628  6659 I RustStdoutStderr: s_glBindAttribLocation: bind attrib 2 name inCircleEdge
+12-26 10:32:44.384  6628  6660 I trainplanner: trainplanner_android: rows: 0 shown, pinned None
+12-26 10:32:46.739   521  1994 D CoreBackPreview: Window{7290277 u0 au.roguesoftware.atp/au.trainplanner.rust.Icon_purple}: Setting back callback OnBackInvokedCallbackInfo{mCallback=android.window.IOnBackInvokedCallback$Stub$Proxy@d161fb6, mPriority=0, mIsAnimationCallback=false}
+12-26 10:32:50.804  6628  6659 I RustStdoutStderr: s_glBindAttribLocation: bind attrib 0 name inPosition
+12-26 10:32:50.804  6628  6659 I RustStdoutStderr: s_glBindAttribLocation: bind attrib 1 name inColor
+12-26 10:32:50.804  6628  6659 I RustStdoutStderr: s_glBindAttribLocation: bind attrib 2 name inCircleEdge
+12-26 10:32:50.897  6628  6659 I RustStdoutStderr: s_glBindAttribLocation: bind attrib 0 name position
+12-26 10:32:50.897  6628  6659 I RustStdoutStderr: s_glBindAttribLocation: bind attrib 1 name color
+12-26 10:32:50.897  6628  6659 I RustStdoutStderr: s_glBindAttribLocation: bind attrib 2 name localCoord
+12-26 10:32:51.023  6628  6659 I RustStdoutStderr: s_glBindAttribLocation: bind attrib 0 name inPosition
+12-26 10:32:51.023  6628  6659 I RustStdoutStderr: s_glBindAttribLocation: bind attrib 1 name inColor
+12-26 10:32:51.023  6628  6659 I RustStdoutStderr: s_glBindAttribLocation: bind attrib 2 name inCircleEdge
+12-26 10:32:51.295  6628  6659 I RustStdoutStderr: s_glBindAttribLocation: bind attrib 0 name position
+12-26 10:32:51.295  6628  6659 I RustStdoutStderr: s_glBindAttribLocation: bind attrib 1 name localCoord
+12-26 10:32:58.992  6628  6659 I RustStdoutStderr: s_glBindAttribLocation: bind attrib 0 name position
+12-26 10:32:58.992  6628  6659 I RustStdoutStderr: s_glBindAttribLocation: bind attrib 1 name color
+12-26 10:32:58.992  6628  6659 I RustStdoutStderr: s_glBindAttribLocation: bind attrib 2 name localCoord
+12-26 10:32:59.089  6628  6659 I RustStdoutStderr: s_glBindAttribLocation: bind attrib 0 name position
+12-26 10:32:59.089  6628  6659 I RustStdoutStderr: s_glBindAttribLocation: bind attrib 1 name color
+12-26 10:32:59.089  6628  6659 I RustStdoutStderr: s_glBindAttribLocation: bind attrib 2 name localCoord
+12-26 10:32:59.177  6628  6659 I RustStdoutStderr: s_glBindAttribLocation: bind attrib 0 name position
+12-26 10:32:59.177  6628  6659 I RustStdoutStderr: s_glBindAttribLocation: bind attrib 1 name color
+12-26 10:32:59.177  6628  6659 I RustStdoutStderr: s_glBindAttribLocation: bind attrib 2 name localCoord
+12-26 10:33:05.129   521   904 D CoreBackPreview: Window{7290277 u0 au.roguesoftware.atp/au.trainplanner.rust.Icon_purple}: Setting back callback OnBackInvokedCallbackInfo{mCallback=android.window.IOnBackInvokedCallback$Stub$Proxy@5b3c9fa, mPriority=0, mIsAnimationCallback=false}
+12-26 10:33:13.489   521   745 D CoreBackPreview: Window{7290277 u0 au.roguesoftware.atp/au.trainplanner.rust.Icon_purple}: Setting back callback OnBackInvokedCallbackInfo{mCallback=android.window.IOnBackInvokedCallback$Stub$Proxy@e3c0c7c, mPriority=0, mIsAnimationCallback=false}
+12-26 10:33:14.384  6628  6660 I trainplanner: trainplanner_android: rows: 0 shown, pinned None
+12-26 10:33:17.568  6628  6659 I RustStdoutStderr: s_glBindAttribLocation: bind attrib 0 name inPosition
+12-26 10:33:17.568  6628  6659 I RustStdoutStderr: s_glBindAttribLocation: bind attrib 1 name inColor
+12-26 10:33:17.568  6628  6659 I RustStdoutStderr: s_glBindAttribLocation: bind attrib 2 name inQuadEdge
+12-26 10:33:30.177   521   554 W ActivityTaskManager: Force removing ActivityRecord{45b4278 u0 au.roguesoftware.atp/au.trainplanner.rust.Icon_purple t8 f}}: app died, no saved state
+12-26 10:33:30.179   828   873 V WindowManagerShell: Transition requested: android.os.BinderProxy@753bb19 TransitionRequestInfo { type = CLOSE, triggerTask = TaskInfo{userId=0 taskId=8 displayId=0 isRunning=false baseIntent=Intent { act=android.intent.action.MAIN cat=[android.intent.category.LAUNCHER] flg=0x10200000 cmp=au.roguesoftware.atp/au.trainplanner.rust.Icon_purple } baseActivity=null topActivity=null origActivity=ComponentInfo{au.roguesoftware.atp/au.trainplanner.rust.Icon_purple} realActivity=ComponentInfo{au.roguesoftware.atp/android.app.NativeActivity} numActivities=0 lastActiveTime=483365 supportsMultiWindow=true resizeMode=1 isResizeable=true minWidth=-1 minHeight=-1 defaultMinSize=220 token=WCT{android.window.IWindowContainerToken$Stub$Proxy@ffe77de} topActivityType=1 pictureInPictureParams=null shouldDockBigOverlays=false launchIntoPipHostTaskId=-1 lastParentTaskIdBeforePip=-1 displayCutoutSafeInsets=Rect(0, 128 - 0, 0) topActivityInfo=null launchCookies=[] positionInParent=Point(0, 0) parentTaskId=-1 isFocused=true isVisible=true isVisibleRequested=true isSleeping=false topActivityInSizeCompat=false topActivityEligibleForLetterboxEducation= false topActivityLetterboxed= false isFromDoubleTap= false topActivityLetterboxVerticalPosition= -1 topActivityLetterboxHorizontalPosition= -1 topActivityLetterboxWidth=-1 topActivityLetterboxHeight=-1 locusId=null displayAreaFeatureId=1 cameraCompatControlState=hidden}, remoteTransition = null, displayChange = null }
+12-26 10:33:30.245   521   947 I WindowManager: WIN DEATH: Window{7290277 u0 au.roguesoftware.atp/au.trainplanner.rust.Icon_purple}
+12-26 10:33:30.245   521   947 W InputManager-JNI: Input channel object '7290277 au.roguesoftware.atp/au.trainplanner.rust.Icon_purple (client)' was disposed without first being removed with the input manager!
+12-26 10:33:30.497   521   542 V WindowManager: Sent Transition #10 createdAt=12-26 10:33:30.177 via request=TransitionRequestInfo { type = CLOSE, triggerTask = TaskInfo{userId=0 taskId=8 displayId=0 isRunning=false baseIntent=Intent { act=android.intent.action.MAIN cat=[android.intent.category.LAUNCHER] flg=0x10200000 cmp=au.roguesoftware.atp/au.trainplanner.rust.Icon_purple } baseActivity=null topActivity=null origActivity=ComponentInfo{au.roguesoftware.atp/au.trainplanner.rust.Icon_purple} realActivity=ComponentInfo{au.roguesoftware.atp/android.app.NativeActivity} numActivities=0 lastActiveTime=483365 supportsMultiWindow=true resizeMode=1 isResizeable=true minWidth=-1 minHeight=-1 defaultMinSize=220 token=WCT{RemoteToken{3e90625 Task{9ec0d51 #8 type=standard A=10192:au.roguesoftware.atp}}} topActivityType=1 pictureInPictureParams=null shouldDockBigOverlays=false launchIntoPipHostTaskId=-1 lastParentTaskIdBeforePip=-1 displayCutoutSafeInsets=Rect(0, 128 - 0, 0) topActivityInfo=null launchCookies=[] positionInParent=Point(0, 0) parentTaskId=-1 isFocused=true isVisible=true isVisibleRequested=true isSleeping=false topActivityInSizeCompat=false topActivityEligibleForLetterboxEducation= false topActivityLetterboxed= false isFromDoubleTap= false topActivityLetterboxVerticalPosition= -1 topActivityLetterboxHorizontalPosition= -1 topActivityLetterboxWidth=-1 topActivityLetterboxHeight=-1 locusId=null displayAreaFeatureId=1 cameraCompatControlState=hidden}, remoteTransition = null, displayChange = null }
+12-26 10:33:30.868   521  2564 W WindowManager: Exception thrown during dispatchAppVisibility Window{7290277 u0 au.roguesoftware.atp/au.trainplanner.rust.Icon_purple EXITING}
+12-26 10:34:09.844  7138  7138 D AndroidRuntime: >>>>>> START com.android.internal.os.RuntimeInit uid 2000 <<<<<<
+12-26 10:34:09.850  7138  7138 I AndroidRuntime: Using default boot image
+12-26 10:34:09.850  7138  7138 I AndroidRuntime: Leaving lock profiling enabled
+12-26 10:34:09.958  7138  7138 D AndroidRuntime: Calling main entry com.android.commands.uiautomator.Launcher
+12-26 10:34:11.017  7138  7138 D AndroidRuntime: Shutting down VM
+12-26 10:34:14.050  7167  7167 D AndroidRuntime: >>>>>> START com.android.internal.os.RuntimeInit uid 2000 <<<<<<
+12-26 10:34:14.056  7167  7167 I AndroidRuntime: Using default boot image
+12-26 10:34:14.056  7167  7167 I AndroidRuntime: Leaving lock profiling enabled
+12-26 10:34:14.166  7167  7167 D AndroidRuntime: Calling main entry com.android.commands.monkey.Monkey
+12-26 10:34:14.218   828   873 V WindowManagerShell: Transition requested: android.os.BinderProxy@3047fe6 TransitionRequestInfo { type = OPEN, triggerTask = TaskInfo{userId=0 taskId=9 displayId=0 isRunning=true baseIntent=Intent { act=android.intent.action.MAIN cat=[android.intent.category.LAUNCHER] flg=0x10200000 cmp=au.roguesoftware.atp/au.trainplanner.rust.Icon_purple } baseActivity=ComponentInfo{au.roguesoftware.atp/android.app.NativeActivity} topActivity=ComponentInfo{au.roguesoftware.atp/android.app.NativeActivity} origActivity=ComponentInfo{au.roguesoftware.atp/au.trainplanner.rust.Icon_purple} realActivity=ComponentInfo{au.roguesoftware.atp/android.app.NativeActivity} numActivities=1 lastActiveTime=633638 supportsMultiWindow=true resizeMode=1 isResizeable=true minWidth=-1 minHeight=-1 defaultMinSize=220 token=WCT{android.window.IWindowContainerToken$Stub$Proxy@9c6b927} topActivityType=1 pictureInPictureParams=null shouldDockBigOverlays=false launchIntoPipHostTaskId=-1 lastParentTaskIdBeforePip=-1 displayCutoutSafeInsets=Rect(0, 128 - 0, 0) topActivityInfo=ActivityInfo{130e7d4 au.trainplanner.rust.Icon_purple} launchCookies=[] positionInParent=Point(0, 0) parentTaskId=-1 isFocused=false isVisible=false isVisibleRequested=false isSleeping=false topActivityInSizeCompat=false topActivityEligibleForLetterboxEducation= false topActivityLetterboxed= false isFromDoubleTap= false topActivityLetterboxVerticalPosition= -1 topActivityLetterboxHorizontalPosition= -1 topActivityLetterboxWidth=-1 topActivityLetterboxHeight=-1 locusId=null displayAreaFeatureId=1 cameraCompatControlState=hidden}, remoteTransition = null, displayChange = null }
+12-26 10:34:14.219   521   591 I ActivityTaskManager: START u0 {act=android.intent.action.MAIN cat=[android.intent.category.LAUNCHER] flg=0x10200000 cmp=au.roguesoftware.atp/au.trainplanner.rust.Icon_purple} with LAUNCH_MULTIPLE from uid 2000 (BAL_ALLOW_PERMISSION) result code=0
+12-26 10:34:14.256   521   555 I ActivityManager: Start proc 7180:au.roguesoftware.atp/u0a193 for next-top-activity {au.roguesoftware.atp/au.trainplanner.rust.Icon_purple}
+12-26 10:34:14.473  7167  7167 I AndroidRuntime: VM exiting with result code 0.
+12-26 10:34:14.660   521   542 V WindowManager: Sent Transition #11 createdAt=12-26 10:34:14.202 via request=TransitionRequestInfo { type = OPEN, triggerTask = TaskInfo{userId=0 taskId=9 displayId=0 isRunning=true baseIntent=Intent { act=android.intent.action.MAIN cat=[android.intent.category.LAUNCHER] flg=0x10200000 cmp=au.roguesoftware.atp/au.trainplanner.rust.Icon_purple } baseActivity=ComponentInfo{au.roguesoftware.atp/android.app.NativeActivity} topActivity=ComponentInfo{au.roguesoftware.atp/android.app.NativeActivity} origActivity=ComponentInfo{au.roguesoftware.atp/au.trainplanner.rust.Icon_purple} realActivity=ComponentInfo{au.roguesoftware.atp/android.app.NativeActivity} numActivities=1 lastActiveTime=633638 supportsMultiWindow=true resizeMode=1 isResizeable=true minWidth=-1 minHeight=-1 defaultMinSize=220 token=WCT{RemoteToken{41a6954 Task{f9c863a #9 type=standard A=10193:au.roguesoftware.atp}}} topActivityType=1 pictureInPictureParams=null shouldDockBigOverlays=false launchIntoPipHostTaskId=-1 lastParentTaskIdBeforePip=-1 displayCutoutSafeInsets=Rect(0, 128 - 0, 0) topActivityInfo=ActivityInfo{64ea0fd au.trainplanner.rust.Icon_purple} launchCookies=[] positionInParent=Point(0, 0) parentTaskId=-1 isFocused=false isVisible=false isVisibleRequested=false isSleeping=false topActivityInSizeCompat=false topActivityEligibleForLetterboxEducation= false topActivityLetterboxed= false isFromDoubleTap= false topActivityLetterboxVerticalPosition= -1 topActivityLetterboxHorizontalPosition= -1 topActivityLetterboxWidth=-1 topActivityLetterboxHeight=-1 locusId=null displayAreaFeatureId=1 cameraCompatControlState=hidden}, remoteTransition = null, displayChange = null }
+12-26 10:34:15.310   521   904 D CoreBackPreview: Window{9d3d033 u0 au.roguesoftware.atp/au.trainplanner.rust.Icon_purple}: Setting back callback OnBackInvokedCallbackInfo{mCallback=android.window.IOnBackInvokedCallback$Stub$Proxy@f92cfee, mPriority=0, mIsAnimationCallback=false}
+12-26 10:34:15.437   521   542 I ActivityTaskManager: Displayed au.roguesoftware.atp/au.trainplanner.rust.Icon_purple for user 0: +1s236ms
+12-26 10:34:16.255  7180  7201 I RustStdoutStderr: s_glBindAttribLocation: bind attrib 0 name position
+12-26 10:34:16.258  7180  7201 I RustStdoutStderr: s_glBindAttribLocation: bind attrib 1 name color
+12-26 10:34:16.352  7180  7201 I RustStdoutStderr: s_glBindAttribLocation: bind attrib 0 name position
+12-26 10:34:16.352  7180  7201 I RustStdoutStderr: s_glBindAttribLocation: bind attrib 1 name color
+12-26 10:34:16.352  7180  7201 I RustStdoutStderr: s_glBindAttribLocation: bind attrib 2 name localCoord
+12-26 10:34:16.473  7180  7201 I RustStdoutStderr: s_glBindAttribLocation: bind attrib 0 name position
+12-26 10:34:16.473  7180  7201 I RustStdoutStderr: s_glBindAttribLocation: bind attrib 1 name localCoord
+12-26 10:34:16.628  7180  7201 I RustStdoutStderr: s_glBindAttribLocation: bind attrib 0 name inPosition
+12-26 10:34:16.628  7180  7201 I RustStdoutStderr: s_glBindAttribLocation: bind attrib 1 name inColor
+12-26 10:34:16.628  7180  7201 I RustStdoutStderr: s_glBindAttribLocation: bind attrib 2 name inCircleEdge
+12-26 10:34:16.717  7180  7201 I RustStdoutStderr: s_glBindAttribLocation: bind attrib 0 name inPosition
+12-26 10:34:16.717  7180  7201 I RustStdoutStderr: s_glBindAttribLocation: bind attrib 1 name inColor
+12-26 10:34:16.717  7180  7201 I RustStdoutStderr: s_glBindAttribLocation: bind attrib 2 name inTextureCoords
+12-26 10:34:16.827  7180  7201 I RustStdoutStderr: s_glBindAttribLocation: bind attrib 0 name inPosition
+12-26 10:34:16.828  7180  7201 I RustStdoutStderr: s_glBindAttribLocation: bind attrib 1 name inColor
+12-26 10:34:16.829  7180  7201 I RustStdoutStderr: s_glBindAttribLocation: bind attrib 2 name inCircleEdge
+12-26 10:34:17.031  7180  7201 I RustStdoutStderr: s_glBindAttribLocation: bind attrib 0 name position
+12-26 10:34:17.031  7180  7201 I RustStdoutStderr: s_glBindAttribLocation: bind attrib 1 name color
+12-26 10:34:17.141  7180  7201 I RustStdoutStderr: s_glBindAttribLocation: bind attrib 0 name position
+12-26 10:34:17.141  7180  7201 I RustStdoutStderr: s_glBindAttribLocation: bind attrib 1 name localCoord
+12-26 10:34:21.655  7180  7201 I RustStdoutStderr: s_glBindAttribLocation: bind attrib 0 name inPosition
+12-26 10:34:21.655  7180  7201 I RustStdoutStderr: s_glBindAttribLocation: bind attrib 1 name inColor
+12-26 10:34:21.655  7180  7201 I RustStdoutStderr: s_glBindAttribLocation: bind attrib 2 name inCircleEdge
+12-26 10:34:21.727  7180  7201 I RustStdoutStderr: s_glBindAttribLocation: bind attrib 0 name position
+12-26 10:34:21.729  7180  7201 I RustStdoutStderr: s_glBindAttribLocation: bind attrib 1 name color
+12-26 10:34:21.729  7180  7201 I RustStdoutStderr: s_glBindAttribLocation: bind attrib 2 name localCoord
+12-26 10:34:21.800  7180  7201 I RustStdoutStderr: s_glBindAttribLocation: bind attrib 0 name inPosition
+12-26 10:34:21.800  7180  7201 I RustStdoutStderr: s_glBindAttribLocation: bind attrib 1 name inColor
+12-26 10:34:21.800  7180  7201 I RustStdoutStderr: s_glBindAttribLocation: bind attrib 2 name inCircleEdge
+12-26 10:34:45.219  7180  7202 I trainplanner: trainplanner_android: rows: 0 shown, pinned None
+12-26 10:34:56.610  7241  7241 D AndroidRuntime: >>>>>> START com.android.internal.os.RuntimeInit uid 2000 <<<<<<
+12-26 10:34:56.615  7241  7241 I AndroidRuntime: Using default boot image
+12-26 10:34:56.615  7241  7241 I AndroidRuntime: Leaving lock profiling enabled
+12-26 10:34:56.724  7241  7241 D AndroidRuntime: Calling main entry com.android.commands.uiautomator.Launcher
+12-26 10:34:57.748  7241  7241 D AndroidRuntime: Shutting down VM
+12-26 10:35:04.438  7180  7201 I RustStdoutStderr: s_glBindAttribLocation: bind attrib 0 name inPosition
+12-26 10:35:04.438  7180  7201 I RustStdoutStderr: s_glBindAttribLocation: bind attrib 1 name inColor
+12-26 10:35:04.438  7180  7201 I RustStdoutStderr: s_glBindAttribLocation: bind attrib 2 name inTextureCoords
+12-26 10:35:04.620  7180  7201 I RustStdoutStderr: s_glBindAttribLocation: bind attrib 0 name inPosition
+12-26 10:35:04.620  7180  7201 I RustStdoutStderr: s_glBindAttribLocation: bind attrib 1 name inColor
+12-26 10:35:04.620  7180  7201 I RustStdoutStderr: s_glBindAttribLocation: bind attrib 2 name inCircleEdge
+12-26 10:35:10.503   521  1994 W ActivityTaskManager: Force removing ActivityRecord{59d965 u0 au.roguesoftware.atp/au.trainplanner.rust.Icon_purple t9 f}}: app died, no saved state
+12-26 10:35:10.505   828   873 V WindowManagerShell: Transition requested: android.os.BinderProxy@79e4778 TransitionRequestInfo { type = CLOSE, triggerTask = TaskInfo{userId=0 taskId=9 displayId=0 isRunning=false baseIntent=Intent { act=android.intent.action.MAIN cat=[android.intent.category.LAUNCHER] flg=0x10200000 cmp=au.roguesoftware.atp/au.trainplanner.rust.Icon_purple } baseActivity=null topActivity=null origActivity=ComponentInfo{au.roguesoftware.atp/au.trainplanner.rust.Icon_purple} realActivity=ComponentInfo{au.roguesoftware.atp/android.app.NativeActivity} numActivities=0 lastActiveTime=634109 supportsMultiWindow=true resizeMode=1 isResizeable=true minWidth=-1 minHeight=-1 defaultMinSize=220 token=WCT{android.window.IWindowContainerToken$Stub$Proxy@6fb2e51} topActivityType=1 pictureInPictureParams=null shouldDockBigOverlays=false launchIntoPipHostTaskId=-1 lastParentTaskIdBeforePip=-1 displayCutoutSafeInsets=Rect(0, 128 - 0, 0) topActivityInfo=null launchCookies=[] positionInParent=Point(0, 0) parentTaskId=-1 isFocused=true isVisible=true isVisibleRequested=true isSleeping=false topActivityInSizeCompat=false topActivityEligibleForLetterboxEducation= false topActivityLetterboxed= false isFromDoubleTap= false topActivityLetterboxVerticalPosition= -1 topActivityLetterboxHorizontalPosition= -1 topActivityLetterboxWidth=-1 topActivityLetterboxHeight=-1 locusId=null displayAreaFeatureId=1 cameraCompatControlState=hidden}, remoteTransition = null, displayChange = null }
+12-26 10:35:10.593   521  1716 I WindowManager: WIN DEATH: Window{9d3d033 u0 au.roguesoftware.atp/au.trainplanner.rust.Icon_purple}
+12-26 10:35:10.593   521  1716 W InputManager-JNI: Input channel object '9d3d033 au.roguesoftware.atp/au.trainplanner.rust.Icon_purple (client)' was disposed without first being removed with the input manager!
+12-26 10:35:10.721   521   542 V WindowManager: Sent Transition #12 createdAt=12-26 10:35:10.503 via request=TransitionRequestInfo { type = CLOSE, triggerTask = TaskInfo{userId=0 taskId=9 displayId=0 isRunning=false baseIntent=Intent { act=android.intent.action.MAIN cat=[android.intent.category.LAUNCHER] flg=0x10200000 cmp=au.roguesoftware.atp/au.trainplanner.rust.Icon_purple } baseActivity=null topActivity=null origActivity=ComponentInfo{au.roguesoftware.atp/au.trainplanner.rust.Icon_purple} realActivity=ComponentInfo{au.roguesoftware.atp/android.app.NativeActivity} numActivities=0 lastActiveTime=634109 supportsMultiWindow=true resizeMode=1 isResizeable=true minWidth=-1 minHeight=-1 defaultMinSize=220 token=WCT{RemoteToken{41a6954 Task{f9c863a #9 type=standard A=10193:au.roguesoftware.atp}}} topActivityType=1 pictureInPictureParams=null shouldDockBigOverlays=false launchIntoPipHostTaskId=-1 lastParentTaskIdBeforePip=-1 displayCutoutSafeInsets=Rect(0, 128 - 0, 0) topActivityInfo=null launchCookies=[] positionInParent=Point(0, 0) parentTaskId=-1 isFocused=true isVisible=true isVisibleRequested=true isSleeping=false topActivityInSizeCompat=false topActivityEligibleForLetterboxEducation= false topActivityLetterboxed= false isFromDoubleTap= false topActivityLetterboxVerticalPosition= -1 topActivityLetterboxHorizontalPosition= -1 topActivityLetterboxWidth=-1 topActivityLetterboxHeight=-1 locusId=null displayAreaFeatureId=1 cameraCompatControlState=hidden}, remoteTransition = null, displayChange = null }
+12-26 10:35:10.760   521   546 W WindowManager: Failed to deliver inset control state change to w=Window{9d3d033 u0 au.roguesoftware.atp/au.trainplanner.rust.Icon_purple EXITING}
+12-26 10:35:10.996   521  2570 W WindowManager: Exception thrown during dispatchAppVisibility Window{9d3d033 u0 au.roguesoftware.atp/au.trainplanner.rust.Icon_purple EXITING}
+12-26 10:35:16.721  7311  7311 D AndroidRuntime: >>>>>> START com.android.internal.os.RuntimeInit uid 2000 <<<<<<
+12-26 10:35:16.726  7311  7311 I AndroidRuntime: Using default boot image
+12-26 10:35:16.726  7311  7311 I AndroidRuntime: Leaving lock profiling enabled
+12-26 10:35:16.824  7311  7311 D AndroidRuntime: Calling main entry com.android.commands.monkey.Monkey
+12-26 10:35:16.848   521   534 I ActivityTaskManager: START u0 {act=android.intent.action.MAIN cat=[android.intent.category.LAUNCHER] flg=0x10200000 cmp=au.roguesoftware.atp/au.trainplanner.rust.Icon_purple} with LAUNCH_MULTIPLE from uid 2000 (BAL_ALLOW_PERMISSION) result code=0
+12-26 10:35:16.880   521   555 I ActivityManager: Start proc 7324:au.roguesoftware.atp/u0a193 for next-top-activity {au.roguesoftware.atp/au.trainplanner.rust.Icon_purple}
+12-26 10:35:16.885   828   873 V WindowManagerShell: Transition requested: android.os.BinderProxy@fb52153 TransitionRequestInfo { type = OPEN, triggerTask = TaskInfo{userId=0 taskId=10 displayId=0 isRunning=true baseIntent=Intent { act=android.intent.action.MAIN cat=[android.intent.category.LAUNCHER] flg=0x10200000 cmp=au.roguesoftware.atp/au.trainplanner.rust.Icon_purple } baseActivity=ComponentInfo{au.roguesoftware.atp/android.app.NativeActivity} topActivity=ComponentInfo{au.roguesoftware.atp/android.app.NativeActivity} origActivity=ComponentInfo{au.roguesoftware.atp/au.trainplanner.rust.Icon_purple} realActivity=ComponentInfo{au.roguesoftware.atp/android.app.NativeActivity} numActivities=1 lastActiveTime=696268 supportsMultiWindow=true resizeMode=1 isResizeable=true minWidth=-1 minHeight=-1 defaultMinSize=220 token=WCT{android.window.IWindowContainerToken$Stub$Proxy@978aa90} topActivityType=1 pictureInPictureParams=null shouldDockBigOverlays=false launchIntoPipHostTaskId=-1 lastParentTaskIdBeforePip=-1 displayCutoutSafeInsets=Rect(0, 128 - 0, 0) topActivityInfo=ActivityInfo{da1387 au.trainplanner.rust.Icon_purple} launchCookies=[] positionInParent=Point(0, 0) parentTaskId=-1 isFocused=false isVisible=false isVisibleRequested=false isSleeping=false topActivityInSizeCompat=false topActivityEligibleForLetterboxEducation= false topActivityLetterboxed= false isFromDoubleTap= false topActivityLetterboxVerticalPosition= -1 topActivityLetterboxHorizontalPosition= -1 topActivityLetterboxWidth=-1 topActivityLetterboxHeight=-1 locusId=null displayAreaFeatureId=1 cameraCompatControlState=hidden}, remoteTransition = null, displayChange = null }
+12-26 10:35:16.935  7311  7311 I AndroidRuntime: VM exiting with result code 0.
+12-26 10:35:17.131   521   542 V WindowManager: Sent Transition #13 createdAt=12-26 10:35:16.841 via request=TransitionRequestInfo { type = OPEN, triggerTask = TaskInfo{userId=0 taskId=10 displayId=0 isRunning=true baseIntent=Intent { act=android.intent.action.MAIN cat=[android.intent.category.LAUNCHER] flg=0x10200000 cmp=au.roguesoftware.atp/au.trainplanner.rust.Icon_purple } baseActivity=ComponentInfo{au.roguesoftware.atp/android.app.NativeActivity} topActivity=ComponentInfo{au.roguesoftware.atp/android.app.NativeActivity} origActivity=ComponentInfo{au.roguesoftware.atp/au.trainplanner.rust.Icon_purple} realActivity=ComponentInfo{au.roguesoftware.atp/android.app.NativeActivity} numActivities=1 lastActiveTime=696268 supportsMultiWindow=true resizeMode=1 isResizeable=true minWidth=-1 minHeight=-1 defaultMinSize=220 token=WCT{RemoteToken{4205b5a Task{5ec9695 #10 type=standard A=10193:au.roguesoftware.atp}}} topActivityType=1 pictureInPictureParams=null shouldDockBigOverlays=false launchIntoPipHostTaskId=-1 lastParentTaskIdBeforePip=-1 displayCutoutSafeInsets=Rect(0, 128 - 0, 0) topActivityInfo=ActivityInfo{f38818b au.trainplanner.rust.Icon_purple} launchCookies=[] positionInParent=Point(0, 0) parentTaskId=-1 isFocused=false isVisible=false isVisibleRequested=false isSleeping=false topActivityInSizeCompat=false topActivityEligibleForLetterboxEducation= false topActivityLetterboxed= false isFromDoubleTap= false topActivityLetterboxVerticalPosition= -1 topActivityLetterboxHorizontalPosition= -1 topActivityLetterboxWidth=-1 topActivityLetterboxHeight=-1 locusId=null displayAreaFeatureId=1 cameraCompatControlState=hidden}, remoteTransition = null, displayChange = null }
+12-26 10:35:17.624   521  1922 D CoreBackPreview: Window{c30e37b u0 au.roguesoftware.atp/au.trainplanner.rust.Icon_purple}: Setting back callback OnBackInvokedCallbackInfo{mCallback=android.window.IOnBackInvokedCallback$Stub$Proxy@fb251d6, mPriority=0, mIsAnimationCallback=false}
+12-26 10:35:17.766   521   542 I ActivityTaskManager: Displayed au.roguesoftware.atp/au.trainplanner.rust.Icon_purple for user 0: +924ms
+12-26 10:35:18.576  7324  7345 I RustStdoutStderr: s_glBindAttribLocation: bind attrib 0 name resolveLevel_and_idx
+12-26 10:35:18.576  7324  7345 I RustStdoutStderr: s_glBindAttribLocation: bind attrib 1 name p01
+12-26 10:35:18.576  7324  7345 I RustStdoutStderr: s_glBindAttribLocation: bind attrib 2 name p23
+12-26 10:35:18.576  7324  7345 I RustStdoutStderr: s_glBindAttribLocation: bind attrib 3 name fanPointAttrib
+12-26 10:35:18.576  7324  7345 I RustStdoutStderr: s_glBindAttribLocation: bind attrib 4 name curveType
+12-26 10:35:18.859  7324  7345 I RustStdoutStderr: s_glBindAttribLocation: bind attrib 0 name position
+12-26 10:35:18.860  7324  7345 I RustStdoutStderr: s_glBindAttribLocation: bind attrib 1 name color
+12-26 10:35:19.036  7324  7345 I RustStdoutStderr: s_glBindAttribLocation: bind attrib 0 name position
+12-26 10:35:19.036  7324  7345 I RustStdoutStderr: s_glBindAttribLocation: bind attrib 1 name color
+12-26 10:35:19.147  7324  7345 I RustStdoutStderr: s_glBindAttribLocation: bind attrib 0 name position
+12-26 10:35:19.147  7324  7345 I RustStdoutStderr: s_glBindAttribLocation: bind attrib 1 name color
+12-26 10:35:19.147  7324  7345 I RustStdoutStderr: s_glBindAttribLocation: bind attrib 2 name localCoord
+12-26 10:35:19.267  7324  7345 I RustStdoutStderr: s_glBindAttribLocation: bind attrib 0 name position
+12-26 10:35:19.268  7324  7345 I RustStdoutStderr: s_glBindAttribLocation: bind attrib 1 name localCoord
+12-26 10:35:19.428  7324  7345 I RustStdoutStderr: s_glBindAttribLocation: bind attrib 0 name inPosition
+12-26 10:35:19.428  7324  7345 I RustStdoutStderr: s_glBindAttribLocation: bind attrib 1 name inColor
+12-26 10:35:19.428  7324  7345 I RustStdoutStderr: s_glBindAttribLocation: bind attrib 2 name inTextureCoords
+12-26 10:35:19.535  7324  7345 I RustStdoutStderr: s_glBindAttribLocation: bind attrib 0 name unitCoord
+12-26 10:35:19.537  7324  7345 I RustStdoutStderr: s_glBindAttribLocation: bind attrib 1 name fillBounds
+12-26 10:35:19.537  7324  7345 I RustStdoutStderr: s_glBindAttribLocation: bind attrib 2 name color
+12-26 10:35:19.537  7324  7345 I RustStdoutStderr: s_glBindAttribLocation: bind attrib 3 name locations
+12-26 10:35:19.655  7324  7345 I RustStdoutStderr: s_glBindAttribLocation: bind attrib 0 name inPosition
+12-26 10:35:19.656  7324  7345 I RustStdoutStderr: s_glBindAttribLocation: bind attrib 1 name inColor
+12-26 10:35:19.656  7324  7345 I RustStdoutStderr: s_glBindAttribLocation: bind attrib 2 name inCircleEdge
+12-26 10:35:19.790  7324  7345 I RustStdoutStderr: s_glBindAttribLocation: bind attrib 0 name inPosition
+12-26 10:35:19.791  7324  7345 I RustStdoutStderr: s_glBindAttribLocation: bind attrib 1 name inColor
+12-26 10:35:19.791  7324  7345 I RustStdoutStderr: s_glBindAttribLocation: bind attrib 2 name inTextureCoords
+12-26 10:35:20.779  7324  7345 I RustStdoutStderr: s_glBindAttribLocation: bind attrib 0 name position
+12-26 10:35:20.779  7324  7345 I RustStdoutStderr: s_glBindAttribLocation: bind attrib 1 name color
+12-26 10:35:23.078  7324  7345 I RustStdoutStderr: s_glBindAttribLocation: bind attrib 0 name inPosition
+12-26 10:35:23.080  7324  7345 I RustStdoutStderr: s_glBindAttribLocation: bind attrib 1 name inColor
+12-26 10:35:23.081  7324  7345 I RustStdoutStderr: s_glBindAttribLocation: bind attrib 2 name inCircleEdge
+12-26 10:35:47.541  7324  7346 I trainplanner: trainplanner_android: rows: 0 shown, pinned None
+12-26 10:35:59.153  7360  7360 D AndroidRuntime: >>>>>> START com.android.internal.os.RuntimeInit uid 2000 <<<<<<
+12-26 10:35:59.158  7360  7360 I AndroidRuntime: Using default boot image
+12-26 10:35:59.158  7360  7360 I AndroidRuntime: Leaving lock profiling enabled
+12-26 10:35:59.257  7360  7360 D AndroidRuntime: Calling main entry com.android.commands.uiautomator.Launcher
+12-26 10:36:00.282  7360  7360 D AndroidRuntime: Shutting down VM
+12-26 10:36:17.542  7324  7346 I trainplanner: trainplanner_android: rows: 0 shown, pinned None
+12-26 10:36:25.005  7324  7345 I RustStdoutStderr: s_glBindAttribLocation: bind attrib 0 name inPosition
+12-26 10:36:25.005  7324  7345 I RustStdoutStderr: s_glBindAttribLocation: bind attrib 1 name inColor
+12-26 10:36:25.005  7324  7345 I RustStdoutStderr: s_glBindAttribLocation: bind attrib 2 name inCircleEdge
+12-26 10:36:30.875  7324  7345 I RustStdoutStderr: s_glBindAttribLocation: bind attrib 0 name inPosition
+12-26 10:36:30.876  7324  7345 I RustStdoutStderr: s_glBindAttribLocation: bind attrib 1 name inColor
+12-26 10:36:30.876  7324  7345 I RustStdoutStderr: s_glBindAttribLocation: bind attrib 2 name inCircleEdge
+12-26 10:36:31.017  7324  7345 I RustStdoutStderr: s_glBindAttribLocation: bind attrib 0 name position
+12-26 10:36:31.017  7324  7345 I RustStdoutStderr: s_glBindAttribLocation: bind attrib 1 name localCoord
+12-26 10:36:31.156  7324  7345 I RustStdoutStderr: s_glBindAttribLocation: bind attrib 0 name position
+12-26 10:36:31.158  7324  7345 I RustStdoutStderr: s_glBindAttribLocation: bind attrib 1 name color
+12-26 10:36:31.158  7324  7345 I RustStdoutStderr: s_glBindAttribLocation: bind attrib 2 name localCoord
+12-26 10:36:31.292  7324  7345 I RustStdoutStderr: s_glBindAttribLocation: bind attrib 0 name inPosition
+12-26 10:36:31.292  7324  7345 I RustStdoutStderr: s_glBindAttribLocation: bind attrib 1 name inColor
+12-26 10:36:31.292  7324  7345 I RustStdoutStderr: s_glBindAttribLocation: bind attrib 2 name inCircleEdge
+12-26 10:36:40.685  7324  7345 I RustStdoutStderr: s_glBindAttribLocation: bind attrib 0 name inPosition
+12-26 10:36:40.685  7324  7345 I RustStdoutStderr: s_glBindAttribLocation: bind attrib 1 name inColor
+12-26 10:36:40.685  7324  7345 I RustStdoutStderr: s_glBindAttribLocation: bind attrib 2 name inQuadEdge
+12-26 10:36:47.049   521   586 W ActivityTaskManager: Force removing ActivityRecord{8b6d64c u0 au.roguesoftware.atp/au.trainplanner.rust.Icon_purple t10 f}}: app died, no saved state
+12-26 10:36:47.052   828   873 V WindowManagerShell: Transition requested: android.os.BinderProxy@a78184f TransitionRequestInfo { type = CLOSE, triggerTask = TaskInfo{userId=0 taskId=10 displayId=0 isRunning=false baseIntent=Intent { act=android.intent.action.MAIN cat=[android.intent.category.LAUNCHER] flg=0x10200000 cmp=au.roguesoftware.atp/au.trainplanner.rust.Icon_purple } baseActivity=null topActivity=null origActivity=ComponentInfo{au.roguesoftware.atp/au.trainplanner.rust.Icon_purple} realActivity=ComponentInfo{au.roguesoftware.atp/android.app.NativeActivity} numActivities=0 lastActiveTime=696510 supportsMultiWindow=true resizeMode=1 isResizeable=true minWidth=-1 minHeight=-1 defaultMinSize=220 token=WCT{android.window.IWindowContainerToken$Stub$Proxy@8a49bdc} topActivityType=1 pictureInPictureParams=null shouldDockBigOverlays=false launchIntoPipHostTaskId=-1 lastParentTaskIdBeforePip=-1 displayCutoutSafeInsets=Rect(0, 128 - 0, 0) topActivityInfo=null launchCookies=[] positionInParent=Point(0, 0) parentTaskId=-1 isFocused=true isVisible=true isVisibleRequested=true isSleeping=false topActivityInSizeCompat=false topActivityEligibleForLetterboxEducation= false topActivityLetterboxed= false isFromDoubleTap= false topActivityLetterboxVerticalPosition= -1 topActivityLetterboxHorizontalPosition= -1 topActivityLetterboxWidth=-1 topActivityLetterboxHeight=-1 locusId=null displayAreaFeatureId=1 cameraCompatControlState=hidden}, remoteTransition = null, displayChange = null }
+12-26 10:36:47.139   521   948 I WindowManager: WIN DEATH: Window{c30e37b u0 au.roguesoftware.atp/au.trainplanner.rust.Icon_purple}
+12-26 10:36:47.140   521   948 W InputManager-JNI: Input channel object 'c30e37b au.roguesoftware.atp/au.trainplanner.rust.Icon_purple (client)' was disposed without first being removed with the input manager!
+12-26 10:36:47.265   521   542 V WindowManager: Sent Transition #14 createdAt=12-26 10:36:47.049 via request=TransitionRequestInfo { type = CLOSE, triggerTask = TaskInfo{userId=0 taskId=10 displayId=0 isRunning=false baseIntent=Intent { act=android.intent.action.MAIN cat=[android.intent.category.LAUNCHER] flg=0x10200000 cmp=au.roguesoftware.atp/au.trainplanner.rust.Icon_purple } baseActivity=null topActivity=null origActivity=ComponentInfo{au.roguesoftware.atp/au.trainplanner.rust.Icon_purple} realActivity=ComponentInfo{au.roguesoftware.atp/android.app.NativeActivity} numActivities=0 lastActiveTime=696510 supportsMultiWindow=true resizeMode=1 isResizeable=true minWidth=-1 minHeight=-1 defaultMinSize=220 token=WCT{RemoteToken{4205b5a Task{5ec9695 #10 type=standard A=10193:au.roguesoftware.atp}}} topActivityType=1 pictureInPictureParams=null shouldDockBigOverlays=false launchIntoPipHostTaskId=-1 lastParentTaskIdBeforePip=-1 displayCutoutSafeInsets=Rect(0, 128 - 0, 0) topActivityInfo=null launchCookies=[] positionInParent=Point(0, 0) parentTaskId=-1 isFocused=true isVisible=true isVisibleRequested=true isSleeping=false topActivityInSizeCompat=false topActivityEligibleForLetterboxEducation= false topActivityLetterboxed= false isFromDoubleTap= false topActivityLetterboxVerticalPosition= -1 topActivityLetterboxHorizontalPosition= -1 topActivityLetterboxWidth=-1 topActivityLetterboxHeight=-1 locusId=null displayAreaFeatureId=1 cameraCompatControlState=hidden}, remoteTransition = null, displayChange = null }
+12-26 10:36:47.346   521   546 W WindowManager: Failed to deliver inset control state change to w=Window{c30e37b u0 au.roguesoftware.atp/au.trainplanner.rust.Icon_purple EXITING}
+12-26 10:36:47.744   521  1994 W WindowManager: Exception thrown during dispatchAppVisibility Window{c30e37b u0 au.roguesoftware.atp/au.trainplanner.rust.Icon_purple EXITING}
+12-26 10:36:53.237  7459  7459 D AndroidRuntime: >>>>>> START com.android.internal.os.RuntimeInit uid 2000 <<<<<<
+12-26 10:36:53.242  7459  7459 I AndroidRuntime: Using default boot image
+12-26 10:36:53.242  7459  7459 I AndroidRuntime: Leaving lock profiling enabled
+12-26 10:36:53.342  7459  7459 D AndroidRuntime: Calling main entry com.android.commands.monkey.Monkey
+12-26 10:36:53.364   521  1994 I ActivityTaskManager: START u0 {act=android.intent.action.MAIN cat=[android.intent.category.LAUNCHER] flg=0x10200000 cmp=au.roguesoftware.atp/au.trainplanner.rust.Icon_purple} with LAUNCH_MULTIPLE from uid 2000 (BAL_ALLOW_PERMISSION) result code=0
+12-26 10:36:53.369   828   873 V WindowManagerShell: Transition requested: android.os.BinderProxy@d99038a TransitionRequestInfo { type = OPEN, triggerTask = TaskInfo{userId=0 taskId=11 displayId=0 isRunning=true baseIntent=Intent { act=android.intent.action.MAIN cat=[android.intent.category.LAUNCHER] flg=0x10200000 cmp=au.roguesoftware.atp/au.trainplanner.rust.Icon_purple } baseActivity=ComponentInfo{au.roguesoftware.atp/android.app.NativeActivity} topActivity=ComponentInfo{au.roguesoftware.atp/android.app.NativeActivity} origActivity=ComponentInfo{au.roguesoftware.atp/au.trainplanner.rust.Icon_purple} realActivity=ComponentInfo{au.roguesoftware.atp/android.app.NativeActivity} numActivities=1 lastActiveTime=792784 supportsMultiWindow=true resizeMode=1 isResizeable=true minWidth=-1 minHeight=-1 defaultMinSize=220 token=WCT{android.window.IWindowContainerToken$Stub$Proxy@ff6bdfb} topActivityType=1 pictureInPictureParams=null shouldDockBigOverlays=false launchIntoPipHostTaskId=-1 lastParentTaskIdBeforePip=-1 displayCutoutSafeInsets=Rect(0, 128 - 0, 0) topActivityInfo=ActivityInfo{5138e18 au.trainplanner.rust.Icon_purple} launchCookies=[] positionInParent=Point(0, 0) parentTaskId=-1 isFocused=false isVisible=false isVisibleRequested=false isSleeping=false topActivityInSizeCompat=false topActivityEligibleForLetterboxEducation= false topActivityLetterboxed= false isFromDoubleTap= false topActivityLetterboxVerticalPosition= -1 topActivityLetterboxHorizontalPosition= -1 topActivityLetterboxWidth=-1 topActivityLetterboxHeight=-1 locusId=null displayAreaFeatureId=1 cameraCompatControlState=hidden}, remoteTransition = null, displayChange = null }
+12-26 10:36:53.407   521   555 I ActivityManager: Start proc 7473:au.roguesoftware.atp/u0a193 for next-top-activity {au.roguesoftware.atp/au.trainplanner.rust.Icon_purple}
+12-26 10:36:53.424  7459  7459 I AndroidRuntime: VM exiting with result code 0.
+12-26 10:36:53.684   521   542 V WindowManager: Sent Transition #15 createdAt=12-26 10:36:53.358 via request=TransitionRequestInfo { type = OPEN, triggerTask = TaskInfo{userId=0 taskId=11 displayId=0 isRunning=true baseIntent=Intent { act=android.intent.action.MAIN cat=[android.intent.category.LAUNCHER] flg=0x10200000 cmp=au.roguesoftware.atp/au.trainplanner.rust.Icon_purple } baseActivity=ComponentInfo{au.roguesoftware.atp/android.app.NativeActivity} topActivity=ComponentInfo{au.roguesoftware.atp/android.app.NativeActivity} origActivity=ComponentInfo{au.roguesoftware.atp/au.trainplanner.rust.Icon_purple} realActivity=ComponentInfo{au.roguesoftware.atp/android.app.NativeActivity} numActivities=1 lastActiveTime=792784 supportsMultiWindow=true resizeMode=1 isResizeable=true minWidth=-1 minHeight=-1 defaultMinSize=220 token=WCT{RemoteToken{843a3b6 Task{677efdd #11 type=standard A=10193:au.roguesoftware.atp}}} topActivityType=1 pictureInPictureParams=null shouldDockBigOverlays=false launchIntoPipHostTaskId=-1 lastParentTaskIdBeforePip=-1 displayCutoutSafeInsets=Rect(0, 128 - 0, 0) topActivityInfo=ActivityInfo{57258b7 au.trainplanner.rust.Icon_purple} launchCookies=[] positionInParent=Point(0, 0) parentTaskId=-1 isFocused=false isVisible=false isVisibleRequested=false isSleeping=false topActivityInSizeCompat=false topActivityEligibleForLetterboxEducation= false topActivityLetterboxed= false isFromDoubleTap= false topActivityLetterboxVerticalPosition= -1 topActivityLetterboxHorizontalPosition= -1 topActivityLetterboxWidth=-1 topActivityLetterboxHeight=-1 locusId=null displayAreaFeatureId=1 cameraCompatControlState=hidden}, remoteTransition = null, displayChange = null }
+12-26 10:36:54.388   521   807 D CoreBackPreview: Window{4f3c3a8 u0 au.roguesoftware.atp/au.trainplanner.rust.Icon_purple}: Setting back callback OnBackInvokedCallbackInfo{mCallback=android.window.IOnBackInvokedCallback$Stub$Proxy@414dda7, mPriority=0, mIsAnimationCallback=false}
+12-26 10:36:54.487   521   542 I ActivityTaskManager: Displayed au.roguesoftware.atp/au.trainplanner.rust.Icon_purple for user 0: +1s125ms
+12-26 10:36:55.082  7473  7494 I RustStdoutStderr: s_glBindAttribLocation: bind attrib 0 name resolveLevel_and_idx
+12-26 10:36:55.085  7473  7494 I RustStdoutStderr: s_glBindAttribLocation: bind attrib 1 name p01
+12-26 10:36:55.085  7473  7494 I RustStdoutStderr: s_glBindAttribLocation: bind attrib 2 name p23
+12-26 10:36:55.085  7473  7494 I RustStdoutStderr: s_glBindAttribLocation: bind attrib 3 name fanPointAttrib
+12-26 10:36:55.085  7473  7494 I RustStdoutStderr: s_glBindAttribLocation: bind attrib 4 name curveType
+12-26 10:36:55.419  7473  7494 I RustStdoutStderr: s_glBindAttribLocation: bind attrib 0 name position
+12-26 10:36:55.419  7473  7494 I RustStdoutStderr: s_glBindAttribLocation: bind attrib 1 name color
+12-26 10:36:55.597  7473  7494 I RustStdoutStderr: s_glBindAttribLocation: bind attrib 0 name position
+12-26 10:36:55.597  7473  7494 I RustStdoutStderr: s_glBindAttribLocation: bind attrib 1 name color
+12-26 10:36:55.683  7473  7494 I RustStdoutStderr: s_glBindAttribLocation: bind attrib 0 name position
+12-26 10:36:55.684  7473  7494 I RustStdoutStderr: s_glBindAttribLocation: bind attrib 1 name color
+12-26 10:36:55.684  7473  7494 I RustStdoutStderr: s_glBindAttribLocation: bind attrib 2 name localCoord
+12-26 10:36:55.819  7473  7494 I RustStdoutStderr: s_glBindAttribLocation: bind attrib 0 name position
+12-26 10:36:55.819  7473  7494 I RustStdoutStderr: s_glBindAttribLocation: bind attrib 1 name localCoord
+12-26 10:36:55.979  7473  7494 I RustStdoutStderr: s_glBindAttribLocation: bind attrib 0 name inPosition
+12-26 10:36:55.979  7473  7494 I RustStdoutStderr: s_glBindAttribLocation: bind attrib 1 name inColor
+12-26 10:36:55.979  7473  7494 I RustStdoutStderr: s_glBindAttribLocation: bind attrib 2 name inTextureCoords
+12-26 10:36:56.096  7473  7494 I RustStdoutStderr: s_glBindAttribLocation: bind attrib 0 name inPosition
+12-26 10:36:56.096  7473  7494 I RustStdoutStderr: s_glBindAttribLocation: bind attrib 1 name inColor
+12-26 10:36:56.096  7473  7494 I RustStdoutStderr: s_glBindAttribLocation: bind attrib 2 name inCircleEdge
+12-26 10:36:56.213  7473  7494 I RustStdoutStderr: s_glBindAttribLocation: bind attrib 0 name unitCoord
+12-26 10:36:56.213  7473  7494 I RustStdoutStderr: s_glBindAttribLocation: bind attrib 1 name fillBounds
+12-26 10:36:56.213  7473  7494 I RustStdoutStderr: s_glBindAttribLocation: bind attrib 2 name color
+12-26 10:36:56.213  7473  7494 I RustStdoutStderr: s_glBindAttribLocation: bind attrib 3 name locations
+12-26 10:36:56.348  7473  7494 I RustStdoutStderr: s_glBindAttribLocation: bind attrib 0 name inPosition
+12-26 10:36:56.348  7473  7494 I RustStdoutStderr: s_glBindAttribLocation: bind attrib 1 name inColor
+12-26 10:36:56.348  7473  7494 I RustStdoutStderr: s_glBindAttribLocation: bind attrib 2 name inTextureCoords
+12-26 10:36:57.389  7473  7494 I RustStdoutStderr: s_glBindAttribLocation: bind attrib 0 name position
+12-26 10:36:57.392  7473  7494 I RustStdoutStderr: s_glBindAttribLocation: bind attrib 1 name color
+12-26 10:37:01.868  7473  7494 I RustStdoutStderr: s_glBindAttribLocation: bind attrib 0 name inPosition
+12-26 10:37:01.868  7473  7494 I RustStdoutStderr: s_glBindAttribLocation: bind attrib 1 name inColor
+12-26 10:37:01.868  7473  7494 I RustStdoutStderr: s_glBindAttribLocation: bind attrib 2 name inCircleEdge
+12-26 10:37:24.312  7473  7495 I trainplanner: trainplanner_android: rows: 0 shown, pinned None
+12-26 10:37:35.536  7519  7519 D AndroidRuntime: >>>>>> START com.android.internal.os.RuntimeInit uid 2000 <<<<<<
+12-26 10:37:35.541  7519  7519 I AndroidRuntime: Using default boot image
+12-26 10:37:35.541  7519  7519 I AndroidRuntime: Leaving lock profiling enabled
+12-26 10:37:35.643  7519  7519 D AndroidRuntime: Calling main entry com.android.commands.uiautomator.Launcher
+12-26 10:37:36.715  7519  7519 D AndroidRuntime: Shutting down VM
+12-26 10:37:54.312  7473  7495 I trainplanner: trainplanner_android: rows: 0 shown, pinned None
+12-26 10:38:01.486  7473  7494 I RustStdoutStderr: s_glBindAttribLocation: bind attrib 0 name inPosition
+12-26 10:38:01.486  7473  7494 I RustStdoutStderr: s_glBindAttribLocation: bind attrib 1 name inColor
+12-26 10:38:01.487  7473  7494 I RustStdoutStderr: s_glBindAttribLocation: bind attrib 2 name inCircleEdge
+12-26 10:38:07.298  7473  7494 I RustStdoutStderr: s_glBindAttribLocation: bind attrib 0 name inPosition
+12-26 10:38:07.298  7473  7494 I RustStdoutStderr: s_glBindAttribLocation: bind attrib 1 name inColor
+12-26 10:38:07.298  7473  7494 I RustStdoutStderr: s_glBindAttribLocation: bind attrib 2 name inCircleEdge
+12-26 10:38:07.471  7473  7494 I RustStdoutStderr: s_glBindAttribLocation: bind attrib 0 name position
+12-26 10:38:07.476  7473  7494 I RustStdoutStderr: s_glBindAttribLocation: bind attrib 1 name localCoord
+12-26 10:38:07.587  7473  7494 I RustStdoutStderr: s_glBindAttribLocation: bind attrib 0 name position
+12-26 10:38:07.587  7473  7494 I RustStdoutStderr: s_glBindAttribLocation: bind attrib 1 name color
+12-26 10:38:07.587  7473  7494 I RustStdoutStderr: s_glBindAttribLocation: bind attrib 2 name localCoord
+12-26 10:38:07.688  7473  7494 I RustStdoutStderr: s_glBindAttribLocation: bind attrib 0 name inPosition
+12-26 10:38:07.688  7473  7494 I RustStdoutStderr: s_glBindAttribLocation: bind attrib 1 name inColor
+12-26 10:38:07.689  7473  7494 I RustStdoutStderr: s_glBindAttribLocation: bind attrib 2 name inCircleEdge
+12-26 10:38:17.116  7473  7494 I RustStdoutStderr: s_glBindAttribLocation: bind attrib 0 name inPosition
+12-26 10:38:17.116  7473  7494 I RustStdoutStderr: s_glBindAttribLocation: bind attrib 1 name inColor
+12-26 10:38:17.116  7473  7494 I RustStdoutStderr: s_glBindAttribLocation: bind attrib 2 name inQuadEdge
+12-26 10:38:23.488   521  2564 W ActivityTaskManager: Force removing ActivityRecord{fae27b4 u0 au.roguesoftware.atp/au.trainplanner.rust.Icon_purple t11 f}}: app died, no saved state
+12-26 10:38:23.492   828   873 V WindowManagerShell: Transition requested: android.os.BinderProxy@bd6978b TransitionRequestInfo { type = CLOSE, triggerTask = TaskInfo{userId=0 taskId=11 displayId=0 isRunning=false baseIntent=Intent { act=android.intent.action.MAIN cat=[android.intent.category.LAUNCHER] flg=0x10200000 cmp=au.roguesoftware.atp/au.trainplanner.rust.Icon_purple } baseActivity=null topActivity=null origActivity=ComponentInfo{au.roguesoftware.atp/au.trainplanner.rust.Icon_purple} realActivity=ComponentInfo{au.roguesoftware.atp/android.app.NativeActivity} numActivities=0 lastActiveTime=793218 supportsMultiWindow=true resizeMode=1 isResizeable=true minWidth=-1 minHeight=-1 defaultMinSize=220 token=WCT{android.window.IWindowContainerToken$Stub$Proxy@d0d1068} topActivityType=1 pictureInPictureParams=null shouldDockBigOverlays=false launchIntoPipHostTaskId=-1 lastParentTaskIdBeforePip=-1 displayCutoutSafeInsets=Rect(0, 128 - 0, 0) topActivityInfo=null launchCookies=[] positionInParent=Point(0, 0) parentTaskId=-1 isFocused=true isVisible=true isVisibleRequested=true isSleeping=false topActivityInSizeCompat=false topActivityEligibleForLetterboxEducation= false topActivityLetterboxed= false isFromDoubleTap= false topActivityLetterboxVerticalPosition= -1 topActivityLetterboxHorizontalPosition= -1 topActivityLetterboxWidth=-1 topActivityLetterboxHeight=-1 locusId=null displayAreaFeatureId=1 cameraCompatControlState=hidden}, remoteTransition = null, displayChange = null }
+12-26 10:38:23.567   521   586 I WindowManager: WIN DEATH: Window{4f3c3a8 u0 au.roguesoftware.atp/au.trainplanner.rust.Icon_purple}
+12-26 10:38:23.568   521   586 W InputManager-JNI: Input channel object '4f3c3a8 au.roguesoftware.atp/au.trainplanner.rust.Icon_purple (client)' was disposed without first being removed with the input manager!
+12-26 10:38:23.764   521   542 V WindowManager: Sent Transition #16 createdAt=12-26 10:38:23.488 via request=TransitionRequestInfo { type = CLOSE, triggerTask = TaskInfo{userId=0 taskId=11 displayId=0 isRunning=false baseIntent=Intent { act=android.intent.action.MAIN cat=[android.intent.category.LAUNCHER] flg=0x10200000 cmp=au.roguesoftware.atp/au.trainplanner.rust.Icon_purple } baseActivity=null topActivity=null origActivity=ComponentInfo{au.roguesoftware.atp/au.trainplanner.rust.Icon_purple} realActivity=ComponentInfo{au.roguesoftware.atp/android.app.NativeActivity} numActivities=0 lastActiveTime=793218 supportsMultiWindow=true resizeMode=1 isResizeable=true minWidth=-1 minHeight=-1 defaultMinSize=220 token=WCT{RemoteToken{843a3b6 Task{677efdd #11 type=standard A=10193:au.roguesoftware.atp}}} topActivityType=1 pictureInPictureParams=null shouldDockBigOverlays=false launchIntoPipHostTaskId=-1 lastParentTaskIdBeforePip=-1 displayCutoutSafeInsets=Rect(0, 128 - 0, 0) topActivityInfo=null launchCookies=[] positionInParent=Point(0, 0) parentTaskId=-1 isFocused=true isVisible=true isVisibleRequested=true isSleeping=false topActivityInSizeCompat=false topActivityEligibleForLetterboxEducation= false topActivityLetterboxed= false isFromDoubleTap= false topActivityLetterboxVerticalPosition= -1 topActivityLetterboxHorizontalPosition= -1 topActivityLetterboxWidth=-1 topActivityLetterboxHeight=-1 locusId=null displayAreaFeatureId=1 cameraCompatControlState=hidden}, remoteTransition = null, displayChange = null }
+12-26 10:38:23.801   521   546 W WindowManager: Failed to deliver inset control state change to w=Window{4f3c3a8 u0 au.roguesoftware.atp/au.trainplanner.rust.Icon_purple EXITING}
+12-26 10:38:24.053   521  1608 W WindowManager: Exception thrown during dispatchAppVisibility Window{4f3c3a8 u0 au.roguesoftware.atp/au.trainplanner.rust.Icon_purple EXITING}
